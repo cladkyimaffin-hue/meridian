@@ -29,6 +29,7 @@ import sdesign as D
 # slug отчёта -> тема оформления
 MAP = {
     "wms-attention": "Требует внимания",
+    "wms-pulse": "Движение",
     "wms-stock-parallel": "Остатки",
     "wms-stock-issues": "Остатки",
     "wms-places": "Остатки",

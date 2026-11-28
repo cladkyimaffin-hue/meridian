@@ -7,7 +7,7 @@ import re, sys
 from sscli import SS, clean
 APPLY = "--apply" in sys.argv
 s = SS()
-st, r = s.call("GET", "/api/v1/dataset/?q=(page_size:200,columns:!(id,table_name))")
+st, r = 200, {"result": s.list_all("/api/v1/dataset/", "id,table_name")}
 n = 0
 for x in sorted(r["result"], key=lambda x: x["id"]):
     d = s.call("GET", f"/api/v1/dataset/{x['id']}")[1]["result"]; sql = d["sql"] or ""

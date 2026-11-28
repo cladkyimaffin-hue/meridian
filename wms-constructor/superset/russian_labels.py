@@ -102,7 +102,7 @@ DATASETS = (
 
 def main() -> None:
     s = SS()
-    st, r = s.call("GET", "/api/v1/dataset/?q=" + json.dumps({"page_size": 200}))
+    st, r = 200, {"result": s.list_all("/api/v1/dataset/", "id,table_name")}   # сервер отдаёт максимум 100 за раз
     if st >= 300:
         sys.exit("список наборов: " + clean(r)[:300])
     by_name = {(d.get("table_name") or ""): d for d in r.get("result", [])}

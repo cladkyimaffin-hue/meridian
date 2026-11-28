@@ -48,7 +48,7 @@ AGG_KEEP = {("wms-stock-parallel", "Остатки по товарам")}  # «�
 SORT_KEY_200 = {"expressionType": "SQL", "sqlExpression": "MAX(CONCAT(product_code, '|', unit))", "label": "Ключ сортировки", "hasCustomLabel": True}
 
 s = SS()
-st, r = s.call("GET", "/api/v1/chart/?q=(page_size:200,columns:!(id,slice_name,viz_type,params,datasource_id,query_context))")
+st, r = 200, {"result": s.list_all("/api/v1/chart/", "id,slice_name,viz_type,params,datasource_id,query_context")}   # не page_size:200: сервер отдаёт максимум 100
 charts = {x["id"]: x for x in r["result"] if x["viz_type"] == "table"}
 # ключ графика = (slug дашборда, название): номера графиков меняются при пересборке построителями
 KEY_OF = {}

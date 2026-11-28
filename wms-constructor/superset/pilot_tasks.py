@@ -55,7 +55,7 @@ TITLE = "Задачи склада"
 SLUG = "tasks-pilot"
 
 # ---------- очистка при пересборке: только свои объекты
-st, r = s.call("GET", "/api/v1/dataset/?q=" + json.dumps({"page_size": 200}))
+st, r = 200, {"result": s.list_all("/api/v1/dataset/", "id,table_name")}   # сервер отдаёт максимум 100 за раз
 have = {d["table_name"]: d["id"] for d in r.get("result", [])}
 if REBUILD:
     st, r = s.call("GET", "/api/v1/dashboard/?q=" + json.dumps({"page_size": 100}))

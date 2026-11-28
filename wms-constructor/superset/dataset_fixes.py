@@ -11,7 +11,7 @@
 import json, re
 from sscli import SS, clean
 s = SS()
-st, r = s.call("GET", "/api/v1/dataset/?q=(page_size:200,columns:!(id,table_name))")
+st, r = 200, {"result": s.list_all("/api/v1/dataset/", "id,table_name")}
 ID = {d["table_name"]: d["id"] for d in r["result"]}
 
 def get(name):
@@ -43,7 +43,7 @@ for name, how, text in ADD:
 i, d = get("dm_rpt_wms_km_07")
 if d and "[Сумма KMCount]" in d["sql"]:
     print("  dm_rpt_wms_km_07: переименование столбца", put_sql(i, d["sql"].replace("[Сумма KMCount]", "[Сумма счётчиков КМ]")))
-    for c in s.call("GET", "/api/v1/chart/?q=(page_size:200,columns:!(id,params,datasource_id))")[1]["result"]:
+    for c in s.list_all("/api/v1/chart/", "id,params,datasource_id"):
         p = json.loads(c["params"])
         if c["datasource_id"] == i and "Сумма KMCount" in (p.get("all_columns") or []):
             p["all_columns"] = [("Сумма счётчиков КМ" if x == "Сумма KMCount" else x) for x in p["all_columns"]]

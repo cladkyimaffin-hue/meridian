@@ -62,7 +62,7 @@ def source_sql(slug, title):
 # ---------- очистка при пересборке: только свои объекты
 if REBUILD:
     if SLUG in dash: print("удаляю свой дашборд", s.call("DELETE", f"/api/v1/dashboard/{dash[SLUG]}")[0])
-    for d in s.call("GET", "/api/v1/dataset/?q=(page_size:200,columns:!(id,table_name))")[1]["result"]:
+    for d in s.list_all("/api/v1/dataset/", "id,table_name"):
         if d["table_name"] == DSNAME:
             for c in s.call("GET", "/api/v1/chart/?q=" + json.dumps({"filters": [{"col": "datasource_id", "opr": "eq", "value": d["id"]}], "page_size": 100}))[1].get("result", []):
                 s.call("DELETE", f"/api/v1/chart/{c['id']}")

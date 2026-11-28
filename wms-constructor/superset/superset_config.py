@@ -1,14 +1,20 @@
 """Настройки Superset (пробная установка). Секреты берутся из переменных окружения (файл вне репозитория)."""
 import os
+import re
 
 SECRET_KEY = os.environ["SUPERSET_SECRET_KEY"]
 SQLALCHEMY_DATABASE_URI = "postgresql+psycopg2://superset:%s@superset-db:5432/superset" % os.environ["SUPERSET_DB_PASS"]
 
-_cache = {"CACHE_TYPE": "SimpleCache", "CACHE_DEFAULT_TIMEOUT": 300}
-CACHE_CONFIG = _cache
-DATA_CACHE_CONFIG = _cache
-FILTER_STATE_CACHE_CONFIG = _cache
-EXPLORE_FORM_DATA_CACHE_CONFIG = _cache
+# Кэш на общем томе (superset_home): воркеров два, а SimpleCache у каждого свой — из-за этого
+# состояние фильтров «терялось» между воркерами и через 5 минут. Файловый кэш общий и переживает перезапуск.
+def _fs(sub, timeout):
+    return {"CACHE_TYPE": "FileSystemCache", "CACHE_DIR": "/app/superset_home/cache/" + sub,
+            "CACHE_DEFAULT_TIMEOUT": timeout, "CACHE_THRESHOLD": 3000}
+
+CACHE_CONFIG = _fs("meta", 300)
+DATA_CACHE_CONFIG = _fs("data", 300)                  # данные графиков: 5 минут
+FILTER_STATE_CACHE_CONFIG = _fs("filter", 86400)      # состояние фильтров: сутки
+EXPLORE_FORM_DATA_CACHE_CONFIG = _fs("explore", 86400)
 
 # Просмотр без пароля: аноним получает роль Public с правами Gamma (потом ограничиваем до нужных наборов данных)
 AUTH_ROLE_PUBLIC = "Public"
@@ -19,7 +25,7 @@ HTML_SANITIZATION = False
 
 BABEL_DEFAULT_LOCALE = "ru"
 LANGUAGES = {"ru": {"flag": "ru", "name": "Русский"}, "en": {"flag": "us", "name": "English"}}
-ROW_LIMIT = 5000
+ROW_LIMIT = 100000  # потолок и для счётчика «всего строк» при постраничном выводе (при 5000 он обрезал число)
 SQL_MAX_ROW = 100000
 SQLLAB_TIMEOUT = 90
 SUPERSET_WEBSERVER_TIMEOUT = 120
@@ -27,6 +33,92 @@ SUPERSET_WEBSERVER_TIMEOUT = 120
 # Права на уровне дашборда: роль Public видит данные только тех дашбордов, где она указана
 # Шаблоны Jinja в SQL наборов данных (периоды, фильтры)
 FEATURE_FLAGS = {"DASHBOARD_RBAC": True, "ENABLE_TEMPLATE_PROCESSING": True}
+
+# --- Режим «портал»: из отчётов нельзя уйти никуда, кроме главной ----------
+# Аноним (роль Public) получает доступ только к страницам дашбордов и к тем
+# вызовам API, без которых диаграммы не рисуются. Всё остальное — редакторы,
+# списки, SQL Lab, API управления — закрыто на уровне приложения, поэтому
+# обойти это через другой порт или прямой запрос нельзя.
+#
+# Список задан регулярными выражениями: префикс «/api/v1/dashboard/» закрывал
+# бы и список дашбордов, а «/api/v1/chart/» — список диаграмм. Поэтому для
+# каждого адреса описано ровно то, что нужно странице отчёта.
+PORTAL_MODE = os.environ.get("SUPERSET_PORTAL_MODE", "1") != "0"
+PORTAL_HOME = "/superset/dashboard/home/?standalone=2"
+PORTAL_ALLOW = (
+    # страница отчёта
+    r"^/superset/dashboard/[^/]+/?$",
+    # метаданные дашборда и его состав (чем нарисован отчёт).
+    # /colors — запись палитры подписей. Без неё фронтенд Superset при открытии
+    # отчёта сам пытается сохранить цвета, получает 403 и оставляет таблицы без
+    # цветных полос на числах. Адрес открывает только запись цветов одного
+    # дашборда: id или slug стоит в пути, редакторов и данных за ним нет.
+    r"^/api/v1/dashboard/[^/]+$",
+    r"^/api/v1/dashboard/[^/]+/colors$",
+    r"^/api/v1/dashboard/[^/]+/(charts|datasets)$",
+    # данные диаграмм (в том числе cross-filter)
+    r"^/api/v1/chart/data",
+    r"^/api/v1/chart/[0-9]+/data/?$",
+    r"^/api/v1/chart/[0-9]+$",
+    # описания наборов не открываем: странице отчёта хватает
+    # /api/v1/dashboard/<slug>/datasets (см. выше), а в /api/v1/dataset/<id>
+    # лежит SQL витрины — анониму он не нужен
+    # кто я и меню (фронтенд запрашивает при загрузке; у Public меню пустое)
+    r"^/api/v1/me/?$",
+    r"^/api/v1/menu/?$",
+    # токены для POST-запросов данных
+    r"^/api/v1/security/(csrf_token|guest_token|login|refresh)/?$",
+    # телеметрия фронтенда и переводы — не данные
+    r"^/superset/log/?",
+    r"^/superset/language_pack/",
+    # вход администратора (нужен, чтобы владелец мог собирать отчёты)
+    r"^/login/?$",
+    r"^/logout/?$",
+    # статика интерфейса
+    r"^/static/",
+    # проверки живости
+    r"^/health",
+    r"^/_health",
+)
+# корень и «приветствие» ведут прямо на портал (без промежуточного редиректа)
+PORTAL_LANDING = ("/", "/superset/welcome/", "/superset/welcome")
+
+
+def _portal_allowed(path: str) -> bool:
+    return any(re.match(p, path) for p in PORTAL_ALLOW)
+
+
+def FLASK_APP_MUTATOR(app):  # noqa: N802 — имя задано конфигом Superset
+    """Ограничивает анонимного пользователя страницами дашбордов.
+
+    Проверка стоит на `before_request`, поэтому действует на любые адреса,
+    включая прямые вызовы API. Вошедший пользователь (администратор) не
+    затрагивается: сборка дашбордов и отладка работают как раньше.
+    """
+    if not PORTAL_MODE:
+        return
+
+    from flask import jsonify, redirect, request
+    from flask_login import current_user
+
+    @app.before_request
+    def _limit_anonymous():
+        # вошедший пользователь (администратор) ходит везде
+        if current_user and current_user.is_authenticated:
+            return None
+
+        path = request.path or "/"
+        if _portal_allowed(path):
+            return None
+
+        # всё остальное для анонима закрыто: страницы — на портал, API — отказ
+        if path.startswith("/api/"):
+            return jsonify({
+                "message": "В режиме просмотра доступны только отчёты портала.",
+                "redirect": PORTAL_HOME,
+            }), 403
+        return redirect(PORTAL_HOME, code=302)
+
 
 # Свои цветовые палитры (для зон тахометров и графиков по темам)
 EXTRA_CATEGORICAL_COLOR_SCHEMES = [

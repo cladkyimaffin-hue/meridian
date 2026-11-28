@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Фильтры (панель слева) на всех дашбордах, кроме главной.
+
+Фильтр Superset применяется к графикам, у набора данных которых есть столбец с таким же именем; к остальным он
+не применяется и ошибок не даёт (проверено: reason=not_in_datasource). Поэтому фильтр по «Зона» действует сразу на все
+графики дашборда, где есть «Зона». Существующий фильтр «Период» не трогается.
+
+Идемпотентен: фильтры с теми же названиями заменяются, чужие остаются. Столбцы, которых нет ни в одном наборе дашборда,
+пропускаются с предупреждением. Режим по умолчанию пробный; запись: `--apply`.
+Запуск: SUPERSET_URL=http://<адрес>:8088 python3 add_filters.py [--apply]
+"""
+import hashlib, json, sys
+from sscli import SS, clean
+APPLY = "--apply" in sys.argv
+
+# slug -> [(название фильтра, [варианты имени столбца])]
+SPEC = {
+    "tasks-pilot": [("Тип задачи", ["Тип задачи"]), ("Статус", ["Статус"])],
+    "wms-stock-parallel": [("Зона", ["Зона", "Зона ячеек", "Зона ячейки", "Код зоны"]), ("Код товара", ["Код товара"])],
+    "wms-movement": [("Операция", ["Операция"]), ("Зона", ["Код зоны", "Зона"]), ("Пользователь", ["Пользователь"]), ("Код товара", ["Код товара"])],
+    "wms-receipts": [("Тип прихода", ["Тип прихода"]), ("Поставщик", ["Поставщик"]), ("Статус", ["Статус"])],
+    "wms-orders": [("Тип заказа", ["Тип расходного заказа"]), ("Клиент", ["Клиент"]), ("Статус", ["Статус"])],
+    "wms-exchange": [("Направление обмена", ["Направление обмена"]), ("Тип сообщения", ["Тип сообщения"]), ("Причина ошибки", ["Причина ошибки"])],
+    "wms-stock-issues": [("Зона", ["Зона"])],
+    "wms-places": [("Зона", ["Зона"])],
+    "wms-inventory": [("Зона", ["Зона"])],
+    "wms-reconcile-receipts": [("Код прихода", ["Код прихода"])],
+    "wms-reconcile-orders": [("Код заказа клиента", ["Код заказа клиента"])],
+    "wms-staff-workload": [("Исполнитель", ["Исполнитель"])],
+    "wms-product-movement": [("Код товара", ["Код товара"])],
+    "wms-km": [("Тип выгрузки", ["Тип выгрузки"]), ("Статус", ["Статус (по логике процедур)"])],
+}
+
+s = SS()
+dl = s.call("GET", "/api/v1/dashboard/?q=(page_size:100,columns:!(id,slug))")[1]["result"]
+for d in sorted(dl, key=lambda d: d["id"]):
+    spec = SPEC.get(d["slug"])
+    if not spec: continue
+    full = s.call("GET", f"/api/v1/dashboard/{d['id']}")[1]["result"]
+    meta = json.loads(full.get("json_metadata") or "{}")
+    dsets = s.call("GET", f"/api/v1/dashboard/{d['id']}/datasets")[1]["result"]
+    where = {}   # имя столбца -> id первого набора дашборда, где он есть
+    for ds in dsets:   # полный список столбцов набора (эндпоинт дашборда отдаёт только уже используемые графиками)
+        for c in s.call("GET", f"/api/v1/dataset/{ds['id']}")[1]["result"]["columns"]: where.setdefault(c["column_name"], ds["id"])
+    mine, made = {}, []
+    for name, cands in spec:
+        col = next((c for c in cands if c in where), None)
+        if not col: print(f"  {d['slug']}: фильтр «{name}» — столбца нет ни в одном наборе {cands}, пропуск"); continue
+        fid = "NATIVE_FILTER-ru-" + hashlib.md5(name.encode()).hexdigest()[:8]
+        mine[fid] = {"id": fid, "name": name, "filterType": "filter_select", "description": "",
+                     "targets": [{"datasetId": where[col], "column": {"name": col}}],
+                     "defaultDataMask": {"extraFormData": {}, "filterState": {}, "ownState": {}},
+                     "controlValues": {"multiSelect": True, "enableEmptyFilter": False, "defaultToFirstItem": False,
+                                       "inverseSelection": False, "searchAllOptions": True},
+                     "cascadeParentIds": [], "scope": {"rootPath": ["ROOT_ID"], "excluded": []}, "type": "NATIVE_FILTER"}
+        made.append(f"{name} ({col})")
+    keep = [f for f in meta.get("native_filter_configuration", []) if f["id"] not in mine]
+    new = keep + list(mine.values())
+    changed = meta.get("native_filter_configuration") != new
+    print(f"{d['slug']}: фильтров {len(new)} (мои: {', '.join(made) or '—'})", "" if changed else "— без изменений")
+    if APPLY and changed:
+        meta["native_filter_configuration"] = new; meta["cross_filters_enabled"] = True
+        st, res = s.call("PUT", f"/api/v1/dashboard/{d['id']}", {"json_metadata": json.dumps(meta, ensure_ascii=False)})
+        print("   ", "записано" if st < 300 else "ОШИБКА " + clean(res)[:200])

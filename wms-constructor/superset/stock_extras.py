@@ -61,7 +61,7 @@ def ensure(name, viz, params, old=()):
     return r["id"]
 
 
-BIG = {"adhoc_filters": [], "header_font_size": 0.4, "subheader_font_size": 0.125, "y_axis_format": "SMART_NUMBER", "time_range": "No filter"}
+BIG = {"adhoc_filters": [], "header_font_size": 0.4, "subheader_font_size": 0.2, "y_axis_format": "SMART_NUMBER", "time_range": "No filter"}
 TABLE = {"adhoc_filters": [], "row_limit": 100_000_000, "server_pagination": True, "server_page_length": 10, "include_search": True,
          "show_cell_bars": True, "color_pn": True, "align_pn": False, "table_timestamp_format": "smart_date", "page_length": 0, "color_scheme": "t_ostatki"}
 KEY = lambda e: {"expressionType": "SQL", "sqlExpression": e, "label": "Ключ сортировки", "hasCustomLabel": True}

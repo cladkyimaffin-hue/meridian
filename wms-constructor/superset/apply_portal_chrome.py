@@ -31,6 +31,7 @@ MAP = {
     "wms-attention": "Требует внимания",
     "wms-pulse": "Движение",
     "wms-stock-parallel": "Остатки",
+    "wms-stock-zones": "Остатки",
     "wms-stock-issues": "Остатки",
     "wms-places": "Остатки",
     "wms-inventory": "Остатки",

@@ -106,7 +106,7 @@ def build_query(params: dict) -> dict:
 def _untop(sql: str) -> str:
     """Снять обрезающий `SELECT TOP 50/100/200` в начале запроса: отчёт показывает все строки (ORDER BY остаётся допустимым)."""
     import re
-    return re.sub(r"^(\s*SELECT\s+)TOP\s+(?:50|100|200)\b", r"\1TOP 2147483647", sql, count=1, flags=re.I)
+    return re.sub(r"^(\s*SELECT\s+)TOP\s+(?:30|50|100|200)\b", r"\1TOP 2147483647", sql, count=1, flags=re.I)
 
 
 def table_params(columns: list[str], row_limit: int, palette: str) -> dict:

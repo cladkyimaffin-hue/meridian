@@ -14,7 +14,7 @@ if not os.environ.get("SUPERSET_URL"): sys.exit("задайте SUPERSET_URL=htt
 here = os.path.dirname(os.path.abspath(__file__))
 # (скрипт, поддерживает ли --apply, делает ли запись сам)
 STEPS = [("dataset_fixes.py", False), ("untop_datasets.py", True), ("add_ru_columns.py", False),
-         ("tidy_titles.py", True), ("paginate_tables.py", True), ("add_filters.py", True), ("apply_portal_chrome.py", False)]
+         ("tidy_titles.py", True), ("clean_descriptions.py", True), ("stock_extras.py", True), ("unlimit_charts.py", True), ("paginate_tables.py", True), ("add_filters.py", True), ("apply_portal_chrome.py", False)]
 for name, has_apply in STEPS:
     if CHECK and not has_apply:
         print(f"== {name}: пропуск в пробном режиме (нет режима проверки)"); continue

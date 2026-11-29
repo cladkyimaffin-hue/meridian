@@ -76,6 +76,7 @@ RAW_KEEP = {      # уже «сырые» таблицы: только сорт�
     ('wms-reconcile-orders', 'Повторно загруженные заказы'): [("Раз загружен", DESC), ("Код заказа клиента", ASC)],
     ('wms-reconcile-orders', 'Смена статуса заказа: очередь выгрузки'): [("Статус выгрузки", ASC), ("Статус заказа", ASC), ("Код выгрузки", ASC)],
     ('wms-km', 'Обменные таблицы КМ: объём'): [("Порядок", ASC)],
+    ('wms-product-movement', 'Товары по движению за период'): [("Операций", DESC), ("Код товара", ASC), ("Единица", ASC)],
 }
 AGG_KEEP = {("wms-stock-parallel", "Остатки по товарам")}  # «Остатки по товарам»: сумма по товару; сортировка скрытой метрикой-ключом
 SORT_KEY_200 = {"expressionType": "SQL", "sqlExpression": "MAX(CONCAT(product_code, '|', unit))", "label": "Ключ сортировки", "hasCustomLabel": True}
@@ -130,9 +131,13 @@ for cid, x in charts.items():
             p["order_by_cols"] = [json.dumps([c, a]) for c, a in orderby]
         else:   # агрегированная: сортировка метрикой-ключом по измерениям (устойчиво; прежний порядок по метрике не сохраняется)
             gb = [tr(c) for c in p.get("groupby") or []]; p["groupby"] = gb
-            key_m = {"expressionType": "SQL", "sqlExpression": "MAX(CONCAT(" + ", '|', ".join(f"[{c}]" for c in gb) + "))", "label": "Ключ сортировки", "hasCustomLabel": True}
-            p["timeseries_limit_metric"] = key_m; p["order_desc"] = False
-            orderby, metrics, paged, qcols = [(key_m, ASC)], p.get("metrics") or [], True, gb
+            if isinstance(p.get("timeseries_limit_metric"), dict) and p["timeseries_limit_metric"].get("label") == "Ключ сортировки":
+                key_m = p["timeseries_limit_metric"]   # готовая устойчивая сортировка (unlimit_charts.py): число по убыванию, затем название
+                orderby = [(key_m, not p.get("order_desc", False))]
+            else:
+                key_m = {"expressionType": "SQL", "sqlExpression": "MAX(CONCAT(" + ", '|', ".join(f"[{c}]" for c in gb) + "))", "label": "Ключ сортировки", "hasCustomLabel": True}
+                p["timeseries_limit_metric"] = key_m; p["order_desc"] = False; orderby = [(key_m, ASC)]
+            metrics, paged, qcols = p.get("metrics") or [], True, gb
     if paged:
         # сортировать можно только по выбранным столбцам: недостающие добавляем скрытыми (в таблице их не видно)
         hidden = [c for c, _ in orderby if isinstance(c, str) and c not in qcols]

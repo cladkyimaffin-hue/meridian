@@ -11,7 +11,7 @@ st, r = 200, {"result": s.list_all("/api/v1/dataset/", "id,table_name")}
 n = 0
 for x in sorted(r["result"], key=lambda x: x["id"]):
     d = s.call("GET", f"/api/v1/dataset/{x['id']}")[1]["result"]; sql = d["sql"] or ""
-    m = re.match(r'(\s*SELECT\s+)TOP\s+(50|100|200)\b', sql, re.I)
+    m = re.match(r'(\s*SELECT\s+)TOP\s+(30|50|100|200)\b', sql, re.I)
     if not m: continue
     n += 1; print(x["id"], d["table_name"], f"TOP {m.group(2)} -> без лимита")
     if APPLY:

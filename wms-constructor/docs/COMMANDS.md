@@ -39,18 +39,39 @@
 | [W] | `docker cp superset/backfill_query_context.py superset:/tmp/ && docker exec superset python /tmp/backfill_query_context.py` | заполнить пустой `query_context` у диаграмм (без него API отвечает «Chart has no query context saved»); ключ `--force` перезаписывает всем |
 | [W] | `docker exec -i superset-db psql -U superset -d superset < superset/fix_fab_permissions.sql && docker restart superset` | вернуть последовательности таблицам прав FAB и выдать `datasource_access` на наборы данных; после — перезапуск Superset (дашборды недоступны ~30 с) |
 | [R] | `curl -s -H "Authorization: Bearer <токен>" http://<адрес>:8088/api/v1/chart/<id>/data/?format=json` | проверка, что диаграмма отдаёт данные (в ответе `result[0].error` должно быть `null`) |
+| [W] | `docker exec superset-db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' \| gzip > /opt/wms-constructor-secrets/backups/superset_meta_<дата>.sql.gz` (права 600) | резервная копия внутренней базы Superset (наборы, диаграммы, дашборды) перед массовыми правками; откат: восстановить дамп в `superset-db` |
+| [W] | `SUPERSET_URL=http://<адрес>:8088 python3 superset/finalize.py` (`--check` — пробный прогон) | довести отчёты до рабочего вида после ЛЮБОГО построителя: правки запросов, снятие TOP, русские имена столбцов, названия без повторов, страницы по 10 строк + сортировка, шапка «← Главная». Идемпотентен |
+| [W] | `... python3 superset/dataset_fixes.py` | номер записи в списках (иначе «сырой» режим склеивает одинаковые строки), переименование «Сумма KMCount», log_line_id; по имени набора |
+| [W] | `... python3 superset/untop_datasets.py --apply` | снять обрезающий `SELECT TOP 50/100/200` (TOP 30 «Топ-30» не трогает) |
+| [W] | `... python3 superset/add_ru_columns.py` | русские вычисляемые столбцы (список «Search by» в таблицах) |
+| [W] | `... python3 superset/tidy_titles.py --apply` | убрать повтор названия дашборда и технические слова из названий графиков и дашбордов |
+| [W] | `... python3 superset/paginate_tables.py --apply` | 18 больших таблиц: страницы на сервере, поиск, явная сортировка; остальные — потолок 5000. Прежние параметры пишет в `/opt/wms-constructor-secrets/backups/charts_before_pagination_*.json` |
+| [W] | `... python3 superset/add_filters.py --apply` (без ключа — пробный) | фильтры слева на 14 дашбордах (Зона, Статус, Тип, Код товара и т. д.); «Период» не трогает; фильтр действует на графики, где есть столбец с таким именем |
+| [W] | `SUPERSET_URL=http://<адрес>:8088 python3 superset/build_attention.py --rebuild` | дашборд «Требует внимания» (`wms-attention`): 8 тахометров-светофоров; числа считаются теми же запросами, что и подробные отчёты. Удаляет и пересоздаёт только свои дашборд, набор и диаграммы. Затем `finalize.py` |
+| [W] | `SUPERSET_URL=http://<адрес>:8088 python3 superset/build_pulse.py --rebuild` | дашборд «Пульс склада» (`wms-pulse`): когда в каждой области последний раз что-то происходило, сравнение 7 и 7 дней, динамика по дням. Свои объекты пересоздаёт; затем `finalize.py` |
+| [W] | `SUPERSET_URL=http://<адрес>:8088 python3 superset/build_home.py` | пересоздать главную (с карточкой «Требует внимания»); затем `finalize.py` |
+| [W] | `... python3 superset/apply_portal_chrome.py` | баннер «← Главная» и CSS темы (в т.ч. снятие рамки-карточки с баннера, подпись «Искать по:») |
+| [R] | `f=/opt/wms-constructor-secrets/app.env; SQLCMDPASSWORD="$(grep ^MSSQL_PASSWORD= $f \| cut -d= -f2-)" sqlcmd -S "<хост>,<порт>" -U constructor_ro -C -W -Q "SELECT name, is_read_committed_snapshot_on, snapshot_isolation_state_desc FROM sys.databases WHERE name IN ('LV_MERIDIAN','MRDN_Exchange')"` | режим снимков баз (на 2026-11-28 у обеих выключен: RCSI=0). Пароль не выводить и не писать в командной строке |
+| [W] | `PUT /api/v1/database/1` с `{"extra":"{\"engine_params\":{\"isolation_level\":\"READ UNCOMMITTED\"}}"}` (через `sscli.SS`) | чтение отчётов Superset без ожидания блокировок WMS (как NOLOCK). Откат: `{"extra": null}`. Допускает чтение ещё не подтверждённых изменений |
+| [W] | правка `superset/superset_config.py` (кэш `FileSystemCache` на томе `superset_home`; `ROW_LIMIT = 100000`) и `docker restart superset` | общий кэш для 2 воркеров, состояние фильтров хранится сутки; перезапуск ~1 минута; откат: вернуть файл из `/opt/wms-constructor-secrets/backups/` и перезапустить |
 | [R] | `curl -s -o /dev/null -w '%{http_code}' "http://<адрес>:8090/superset/dashboard/<slug>/?standalone=2"` | проверка анонимного просмотра конкретного отчёта (ждём 200) |
 | [R] | `curl -s -o /dev/null -w '%{http_code}' http://<адрес>:8090/api/v1/dataset/18` | проверка, что данные и редакторы для анонима закрыты (ждём 403) |
 
 **Порядок полной пересборки отчётов** (важен: шаги 3 и 4 восстанавливают то, что стирают построители):
 
 ```
-1. build_stock_dashboard.py / build_operation_dashboards.py / build_exchange_dashboard.py
+1. build_stock_dashboard.py / build_operation_dashboards.py / build_exchange_dashboard.py / build_mb_reports.py / pilot_tasks.py --rebuild
 2. russian_labels.py          — русские подписи полей витрин
-3. apply_portal_chrome.py     — шапки «← Главная» и CSS тем
+3. finalize.py                — страницы и сортировка таблиц, снятие TOP, русские имена столбцов, названия без повторов,
+                                фильтры слева, шапки «← Главная» и CSS тем (в него входит apply_portal_chrome.py)
 4. paint_labels.py            — цвета подписей метрик
-5. build_home.py              — главная страница (ссылки по факту существования отчётов)
+5. build_attention.py --rebuild, build_pulse.py --rebuild — дашборды «Требует внимания» и «Пульс склада» (если пересобирали основные отчёты)
+6. build_home.py              — главная страница (ссылки по факту существования отчётов)
+7. finalize.py ещё раз        — если пересобирали п. 5 (подхватит шапку и названия новых дашбордов)
 ```
+
+**Не запускать после п. 3:** `repair_chart_fields.py` — это одноразовый ремонт; он возвращает в диаграммы технические имена полей
+(`receipt_code`) и откатил бы русские вычисляемые столбцы («Номер прихода») в таблицах со страницами.
 
 Секреты: `/opt/wms-constructor-secrets/app.env` (права 600, вне репозитория). Создание учётной записи БД `constructor_ro`
 выполнял администратор БД: `CREATE LOGIN` + `CREATE USER` + роли `db_datareader` и `db_denydatawriter` в `LV_MERIDIAN` и `MRDN_Exchange`.

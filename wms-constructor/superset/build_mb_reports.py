@@ -20,6 +20,8 @@
 Применяются палитры и оформление из sdesign.py (как у остальных отчётов),
 включая баннер с кнопкой «← Главная» (его ставит apply_portal_chrome.py).
 
+После пересборки запустите finalize.py (страницы, русские имена столбцов, шапка).
+
 Скрипт идемпотентен: наборы обновляются по имени, диаграммы с префиксом темы
 и дашборды с теми же slug пересоздаются.
 
@@ -101,6 +103,12 @@ def build_query(params: dict) -> dict:
     }
 
 
+def _untop(sql: str) -> str:
+    """Снять обрезающий `SELECT TOP 50/100/200` в начале запроса: отчёт показывает все строки (ORDER BY остаётся допустимым)."""
+    import re
+    return re.sub(r"^(\s*SELECT\s+)TOP\s+(?:50|100|200)\b", r"\1TOP 2147483647", sql, count=1, flags=re.I)
+
+
 def table_params(columns: list[str], row_limit: int, palette: str) -> dict:
     """params диаграммы-таблицы в «сыром» режиме: все столбцы запроса как есть."""
     return {
@@ -163,7 +171,7 @@ def main() -> None:
                 ds_name = f"dm_rpt_{key.replace('-', '_')}_{n:02d}"
                 ds = SqlaTable(
                     table_name=ds_name, schema="dbo", database_id=database.id,
-                    sql=(c.get("sql_ss") or c["sql_fixed"]).strip(),
+                    sql=_untop((c.get("sql_ss") or c["sql_fixed"]).strip()),
                     description=f"{title}: {c['title']} (перенесено из Metabase)",
                 )
                 db.session.add(ds)
@@ -175,10 +183,10 @@ def main() -> None:
                     print(f"  !! {c['mid']} {c['title']}: набор без колонок, пропускаю")
                     continue
 
-                params = table_params(cols, 1000, palette)
+                params = table_params(cols, 5000, palette)   # потолок 5000; страницы по 50 включает finalize.py
                 full = {"datasource": f"{ds.id}__table", **params}
                 chart = Slice(
-                    slice_name=f"{title}: {c['title']}",
+                    slice_name=c["title"],   # без повтора названия дашборда (в узких блоках не помещался)
                     viz_type="table",
                     datasource_type="table", datasource_id=ds.id,
                     params=json.dumps(full, ensure_ascii=False),

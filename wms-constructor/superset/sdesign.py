@@ -7,6 +7,7 @@ THEMES = {  # тема: (тёмный, светлый, фоновый оттен
     "Задачи": ("#6C3FB0", "#B08EE3", "#F3ECFB", "t_zadachi"),
     "Движение": ("#13867F", "#5CCBC2", "#E6F6F4", "t_dvizhenie"),
     "Обмен с 1С": ("#B23A48", "#EE8497", "#FCEBEE", "t_obmen"),
+    "Требует внимания": ("#B23A48", "#EE8497", "#FCEBEE", "t_obmen"),   # красная гамма: «разобрать сегодня»
 }
 HOME_URL = "/superset/dashboard/home/?standalone=2"
 NAVY = ("#1F3A5F", "#3C78B8")
@@ -40,6 +41,15 @@ body,.dashboard{{background:#F5F7FB}}
 #main-menu,.navbar,.app-menu{{display:none!important}}
 .dashboard-header-container{{display:none!important}}
 .dashboard-component-chart-holder{{border-radius:16px;border-top:4px solid {d};box-shadow:0 2px 10px rgba(0,0,0,.10);background:#fff}}
+/* Баннер и подзаголовки — Markdown-блоки. Superset кладёт их в тот же контейнер, что и графики
+   (.dashboard-component-chart-holder), поэтому они получали рамку-карточку: белый фон, тень,
+   цветную полосу сверху и внутренние отступы, из-за чего баннер «болтался» внутри карточки.
+   Для Markdown снимаем оформление карточки, баннер занимает блок целиком. */
+.dashboard-markdown .dashboard-component-chart-holder{{border:0!important;box-shadow:none!important;background:transparent!important;border-radius:0!important;padding:0!important;margin:0!important}}
+.dashboard-markdown .dashboard-component-chart-holder>div{{padding:0!important;margin:0!important;width:100%!important;max-width:100%!important}}
+/* Подпись «Search by:» у поиска по таблице не переведена в Superset; подменяем текст через CSS */
+.search-by-label{{font-size:0!important}}
+.search-by-label::before{{content:"Искать по:";font-size:13px}}
 /* заголовки диаграмм по центру */
 .dashboard-component-chart-holder .slice-header,.dashboard-component-chart-holder .chart-header{{position:relative;display:flex!important;justify-content:center!important}}
 .dashboard-component-chart-holder .header-title,.dashboard-component-chart-holder .header-title *{{text-align:center!important;font-weight:700!important;font-size:16px!important;color:{d}!important;justify-content:center}}

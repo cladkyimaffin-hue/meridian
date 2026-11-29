@@ -5,11 +5,16 @@ import re
 SECRET_KEY = os.environ["SUPERSET_SECRET_KEY"]
 SQLALCHEMY_DATABASE_URI = "postgresql+psycopg2://superset:%s@superset-db:5432/superset" % os.environ["SUPERSET_DB_PASS"]
 
-_cache = {"CACHE_TYPE": "SimpleCache", "CACHE_DEFAULT_TIMEOUT": 300}
-CACHE_CONFIG = _cache
-DATA_CACHE_CONFIG = _cache
-FILTER_STATE_CACHE_CONFIG = _cache
-EXPLORE_FORM_DATA_CACHE_CONFIG = _cache
+# Кэш на общем томе (superset_home): воркеров два, а SimpleCache у каждого свой — из-за этого
+# состояние фильтров «терялось» между воркерами и через 5 минут. Файловый кэш общий и переживает перезапуск.
+def _fs(sub, timeout):
+    return {"CACHE_TYPE": "FileSystemCache", "CACHE_DIR": "/app/superset_home/cache/" + sub,
+            "CACHE_DEFAULT_TIMEOUT": timeout, "CACHE_THRESHOLD": 3000}
+
+CACHE_CONFIG = _fs("meta", 300)
+DATA_CACHE_CONFIG = _fs("data", 300)                  # данные графиков: 5 минут
+FILTER_STATE_CACHE_CONFIG = _fs("filter", 86400)      # состояние фильтров: сутки
+EXPLORE_FORM_DATA_CACHE_CONFIG = _fs("explore", 86400)
 
 # Просмотр без пароля: аноним получает роль Public с правами Gamma (потом ограничиваем до нужных наборов данных)
 AUTH_ROLE_PUBLIC = "Public"
@@ -20,7 +25,7 @@ HTML_SANITIZATION = False
 
 BABEL_DEFAULT_LOCALE = "ru"
 LANGUAGES = {"ru": {"flag": "ru", "name": "Русский"}, "en": {"flag": "us", "name": "English"}}
-ROW_LIMIT = 5000
+ROW_LIMIT = 100000  # потолок и для счётчика «всего строк» при постраничном выводе (при 5000 он обрезал число)
 SQL_MAX_ROW = 100000
 SQLLAB_TIMEOUT = 90
 SUPERSET_WEBSERVER_TIMEOUT = 120

@@ -28,6 +28,8 @@ import sdesign as D
 
 # slug отчёта -> тема оформления
 MAP = {
+    "wms-attention": "Требует внимания",
+    "wms-pulse": "Движение",
     "wms-stock-parallel": "Остатки",
     "wms-stock-issues": "Остатки",
     "wms-places": "Остатки",
@@ -81,7 +83,7 @@ def put_banner(slug, theme):
         "id": BANNER_ID,
         "children": [],
         "parents": ["ROOT_ID", "GRID_ID", BANNER_ROW],
-        "meta": {"width": 12, "height": 10,
+        "meta": {"width": 12, "height": 8,
                  "code": D.banner(title, colors, back=True, size=24)},
     }
     pos[BANNER_ROW] = {

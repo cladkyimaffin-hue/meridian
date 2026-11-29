@@ -26,6 +26,17 @@ class SS:
         x=self.op.open(r,timeout=60)
         assert "login" not in x.geturl().split("/")[-2:], "вход не удался"
         self.csrf=self.call("GET","/api/v1/security/csrf_token/")[1]["result"]
+    def list_all(self, path, columns):
+        """Все записи списка (Superset отдаёт максимум 100 на страницу: запрос page_size:200 молча вернул бы только 100)."""
+        out, page = [], 0
+        while True:
+            st, r = self.call("GET", f"{path}?q=(columns:!({columns}),page:{page},page_size:100)")
+            if st >= 300 or not r.get("result"): break
+            out += r["result"]
+            if len(out) >= r.get("count", 0): break
+            page += 1
+        return out
+
     def call(self,m,p,body=None,t=180):
         h={"Content-Type":"application/json"} if body is not None else {}
         if m!="GET": h["X-CSRFToken"]=self.csrf; h["Referer"]=B

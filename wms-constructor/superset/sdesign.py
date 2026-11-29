@@ -47,9 +47,6 @@ body,.dashboard{{background:#F5F7FB}}
    Для Markdown снимаем оформление карточки, баннер занимает блок целиком. */
 .dashboard-markdown .dashboard-component-chart-holder{{border:0!important;box-shadow:none!important;background:transparent!important;border-radius:0!important;padding:0!important;margin:0!important}}
 .dashboard-markdown .dashboard-component-chart-holder>div{{padding:0!important;margin:0!important;width:100%!important;max-width:100%!important}}
-/* Подпись «Search by:» у поиска по таблице не переведена в Superset; подменяем текст через CSS */
-.search-by-label{{font-size:0!important}}
-.search-by-label::before{{content:"Искать по:";font-size:13px}}
 /* заголовки диаграмм по центру */
 .dashboard-component-chart-holder .slice-header,.dashboard-component-chart-holder .chart-header{{position:relative;display:flex!important;justify-content:center!important}}
 .dashboard-component-chart-holder .header-title,.dashboard-component-chart-holder .header-title *{{text-align:center!important;font-weight:700!important;font-size:16px!important;color:{d}!important;justify-content:center}}

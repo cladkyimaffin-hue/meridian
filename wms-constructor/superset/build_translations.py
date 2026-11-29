@@ -42,6 +42,14 @@ import sys
 
 BASE = "/app/superset/translations"
 LOCALES = ("ru",)
+# Дополнения к стандартному переводу: строки, которых в messages.po нет (проверено по исходному тексту интерфейса 2026-11-28).
+# Значение — строка или список форм множественного числа (русский: 1 / 2-4 / 5+).
+# «Search by» — подпись списка столбцов поиска в таблицах (двоеточие интерфейс добавляет сам);
+# «%s record...» — подсказка в поле поиска («50 записей…»).
+EXTRA = {
+    "Search by": "Искать по",
+    "%s record...": ["%s запись…", "%s записи…", "%s записей…"],
+}
 PROBES = ("No filter", "Apply filters", "Filters and controls", "Clear all", "Filters")
 
 
@@ -123,7 +131,7 @@ def gettext_pack(locale, entries):
                                     "n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2)",
                 },
                 # i18next ждёт МАССИВ вариантов: [перевод] (+ формы множественного)
-                **{msgid: [msgstr] for msgid, msgstr in entries.items()},
+                **{msgid: (msgstr if isinstance(msgstr, list) else [msgstr]) for msgid, msgstr in entries.items()},
             }
         },
     }
@@ -139,6 +147,7 @@ def main():
             sys.exit(f"нет файла перевода: {po}")
 
         entries = parse_po(po)
+        entries.update(EXTRA)   # дополнения: стандартный перевод их не содержит
         with open(js, "w", encoding="utf-8") as f:
             json.dump(gettext_pack(locale, entries), f, ensure_ascii=False, sort_keys=True)
         total = compile_mo(po, mo)

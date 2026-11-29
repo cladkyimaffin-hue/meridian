@@ -25,8 +25,8 @@ HTML_SANITIZATION = False
 
 BABEL_DEFAULT_LOCALE = "ru"
 LANGUAGES = {"ru": {"flag": "ru", "name": "Русский"}, "en": {"flag": "us", "name": "English"}}
-ROW_LIMIT = 100000  # потолок и для счётчика «всего строк» при постраничном выводе (при 5000 он обрезал число)
-SQL_MAX_ROW = 100000
+ROW_LIMIT = 100_000_000  # без потолка: страничные таблицы сами берут по 10-200 строк, потолок резал бы и счётчик «всего строк»
+SQL_MAX_ROW = 100_000_000
 SQLLAB_TIMEOUT = 90
 SUPERSET_WEBSERVER_TIMEOUT = 120
 

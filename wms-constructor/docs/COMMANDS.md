@@ -45,7 +45,7 @@
 | [W] | `... python3 superset/untop_datasets.py --apply` | снять обрезающий `SELECT TOP 50/100/200` (TOP 30 «Топ-30» не трогает) |
 | [W] | `... python3 superset/add_ru_columns.py` | русские вычисляемые столбцы (список «Search by» в таблицах) |
 | [W] | `... python3 superset/tidy_titles.py --apply` | убрать повтор названия дашборда и технические слова из названий графиков и дашбордов |
-| [W] | `... python3 superset/paginate_tables.py --apply` | 18 больших таблиц: страницы на сервере, поиск, явная сортировка; остальные — потолок 5000. Прежние параметры пишет в `/opt/wms-constructor-secrets/backups/charts_before_pagination_*.json` |
+| [W] | `... python3 superset/paginate_tables.py --apply` | ВСЕ таблицы отчётов постранично и без потолка (по 10 строк, выбор 10/20/50/100/200, счётчик «всего», поиск); сортировка: свой ORDER BY запроса, затем все столбцы. Прежние параметры пишет в `/opt/wms-constructor-secrets/backups/charts_before_pagination_*.json` |
 | [W] | `... python3 superset/add_filters.py --apply` (без ключа — пробный) | фильтры слева на 14 дашбордах (Зона, Статус, Тип, Код товара и т. д.); «Период» не трогает; фильтр действует на графики, где есть столбец с таким именем |
 | [W] | `SUPERSET_URL=http://<адрес>:8088 python3 superset/build_attention.py --rebuild` | дашборд «Требует внимания» (`wms-attention`): 8 тахометров-светофоров; числа считаются теми же запросами, что и подробные отчёты. Удаляет и пересоздаёт только свои дашборд, набор и диаграммы. Затем `finalize.py` |
 | [W] | `SUPERSET_URL=http://<адрес>:8088 python3 superset/build_pulse.py --rebuild` | дашборд «Пульс склада» (`wms-pulse`): когда в каждой области последний раз что-то происходило, сравнение 7 и 7 дней, динамика по дням. Свои объекты пересоздаёт; затем `finalize.py` |

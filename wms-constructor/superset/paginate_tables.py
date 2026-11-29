@@ -3,7 +3,8 @@
 
 Большие таблицы: постраничный вывод на стороне сервера (по 50 строк) с общим числом строк в подвале
 («1-50 из M»), поиск и явная сортировка (SQL Server не умеет страницы без ORDER BY — Superset падает с ошибкой 500).
-Остальные таблицы: потолок 5000 строк вместо 1000 (таблицы до 50 строк не пострадают, а рост не обрежет их молча).
+ВСЕ таблицы выводятся постранично и без потолка: сколько бы строк ни было, они доступны листанием и поиском (требование заказчика:
+вывод не обрезается). Порядок строк: свой ORDER BY запроса набора, если он есть, затем все столбцы по возрастанию (устойчивые страницы).
 Несколько таблиц приведены из «агрегированного» режима к «сырому» (список строк): иначе одинаковые значения
 сортировки давали бы неустойчивые страницы.
 
@@ -15,6 +16,37 @@ from sscli import SS, clean
 APPLY = "--apply" in sys.argv
 PAGE = 10   # строк на странице по умолчанию (в списке «Показать» пользователь может выбрать 20/50/100)
 ASC, DESC = True, False
+ROWCAP = 100_000_000   # лимит запроса «сколько всего строк» и выгрузки; должен совпадать с ROW_LIMIT / SQL_MAX_ROW в superset_config.py
+import re
+
+
+def outer_order(sql, cols):
+    """Порядок из последнего ORDER BY верхнего уровня запроса набора (только по выводимым столбцам-псевдонимам [Имя])."""
+    sql = sql or ""; up = sql.upper(); depth, last, instr = 0, -1, False
+    for i, ch in enumerate(sql):
+        if ch == "'": instr = not instr
+        elif not instr:
+            if ch == "(": depth += 1
+            elif ch == ")": depth -= 1
+            elif depth == 0 and up.startswith("ORDER BY", i) and (i == 0 or not up[i - 1].isalnum()): last = i
+    if last < 0: return []
+    items, cur, depth = [], "", 0
+    for ch in sql[last + 8:]:
+        if ch == "(": depth += 1
+        elif ch == ")": depth -= 1
+        if ch == "," and depth == 0: items.append(cur); cur = ""
+        else: cur += ch
+    items.append(cur); out = []
+    for it in items:
+        m = re.fullmatch(r"\s*\[([^\]]+)\]\s*(ASC|DESC)?\s*", it, re.I)
+        if m and m.group(1) in cols and m.group(1) not in [c for c, _ in out]: out.append((m.group(1), (m.group(2) or "ASC").upper() == "ASC"))
+    return out
+
+
+def default_order(sql, cols):
+    first = outer_order(sql, cols); used = {c for c, _ in first}
+    return first + [(c, ASC) for c in cols if c not in used]
+
 
 # id графика -> (колонки или None чтобы оставить, сортировка [(колонка, по возрастанию)])
 RAW_CONVERT = {   # были «агрегированными» списками -> сырой список строк
@@ -43,6 +75,7 @@ RAW_KEEP = {      # уже «сырые» таблицы: только сорт�
     ('wms-product-movement', 'История движения по товару'): [("Время", DESC), ("Номер записи", DESC)],
     ('wms-reconcile-orders', 'Повторно загруженные заказы'): [("Раз загружен", DESC), ("Код заказа клиента", ASC)],
     ('wms-reconcile-orders', 'Смена статуса заказа: очередь выгрузки'): [("Статус выгрузки", ASC), ("Статус заказа", ASC), ("Код выгрузки", ASC)],
+    ('wms-km', 'Обменные таблицы КМ: объём'): [("Порядок", ASC)],
 }
 AGG_KEEP = {("wms-stock-parallel", "Остатки по товарам")}  # «Остатки по товарам»: сумма по товару; сортировка скрытой метрикой-ключом
 SORT_KEY_200 = {"expressionType": "SQL", "sqlExpression": "MAX(CONCAT(product_code, '|', unit))", "label": "Ключ сортировки", "hasCustomLabel": True}
@@ -69,7 +102,7 @@ def qobj(cols, metrics, orderby, limit, offset=0, rowcount=False):
 
 def make_context(p, cols, metrics, orderby, paged):
     ds = {"id": int(p["datasource"].split("__")[0]), "type": "table"}
-    if paged: qs = [qobj(cols, metrics, orderby, PAGE), qobj(cols, metrics, [], 0, rowcount=True)]
+    if paged: qs = [qobj(cols, metrics, orderby, PAGE), qobj(cols, metrics, [], ROWCAP, rowcount=True)]
     else: qs = [qobj(cols, metrics, orderby, p["row_limit"])]
     return {"datasource": ds, "force": False, "queries": qs, "form_data": p, "result_format": "json", "result_type": "full"}
 
@@ -91,10 +124,15 @@ for cid, x in charts.items():
         p["timeseries_limit_metric"] = SORT_KEY_200; p["order_desc"] = False
         p["groupby"] = [tr(c) for c in p["groupby"]]
         orderby, metrics, paged, qcols = [(SORT_KEY_200, ASC)], p["metrics"], True, p["groupby"]
-    else:
-        p["row_limit"] = 5000
-        orderby, metrics, paged = [], p.get("metrics") or [], False
-        qcols = p.get("all_columns") if p.get("query_mode") == "raw" else (p.get("groupby") or [])
+    else:   # любая другая таблица: тоже постранично и без потолка
+        if p.get("query_mode") == "raw":
+            qcols = list(p["all_columns"]); orderby, metrics, paged = default_order(s.call("GET", f"/api/v1/dataset/{x['datasource_id']}")[1]["result"]["sql"], qcols), [], True
+            p["order_by_cols"] = [json.dumps([c, a]) for c, a in orderby]
+        else:   # агрегированная: сортировка метрикой-ключом по измерениям (устойчиво; прежний порядок по метрике не сохраняется)
+            gb = [tr(c) for c in p.get("groupby") or []]; p["groupby"] = gb
+            key_m = {"expressionType": "SQL", "sqlExpression": "MAX(CONCAT(" + ", '|', ".join(f"[{c}]" for c in gb) + "))", "label": "Ключ сортировки", "hasCustomLabel": True}
+            p["timeseries_limit_metric"] = key_m; p["order_desc"] = False
+            orderby, metrics, paged, qcols = [(key_m, ASC)], p.get("metrics") or [], True, gb
     if paged:
         # сортировать можно только по выбранным столбцам: недостающие добавляем скрытыми (в таблице их не видно)
         hidden = [c for c, _ in orderby if isinstance(c, str) and c not in qcols]
@@ -107,12 +145,12 @@ for cid, x in charts.items():
         p["column_config"] = {k: v for k, v in (p.get("column_config") or {}).items() if k in qcols}
         # row_limit у страничной таблицы — это лимит запроса «сколько всего строк» (его берёт и выгрузка в Excel): должен быть большим,
         # иначе браузер считает «всего» равным ему и прячет варианты размера страницы. Размер страницы — server_page_length.
-        p.update(server_pagination=True, server_page_length=PAGE, row_limit=100000, include_search=True)
+        p.update(server_pagination=True, server_page_length=PAGE, row_limit=ROWCAP, include_search=True)
     plan[cid] = (x, old, p, make_context(p, qcols, metrics, orderby, paged), paged)
 
 _known = set(KEY_OF.values()); _miss = [k for k in list(RAW_CONVERT) + list(RAW_KEEP) + list(AGG_KEEP) if k not in _known]
 if _miss: print("ВНИМАНИЕ: не найдены графики для страничного вывода:", _miss)
-print(f"таблиц: {len(plan)}; постранично: {sum(1 for v in plan.values() if v[4])}; с потолком 5000: {sum(1 for v in plan.values() if not v[4])}")
+print(f"таблиц: {len(plan)}; постранично: {sum(1 for v in plan.values() if v[4])}; не страничных: {sum(1 for v in plan.values() if not v[4])}")
 for cid, v in plan.items():
     if v[4]: print(f"  страницы: {cid} {v[0]['slice_name'][:48]}")
 if not APPLY: sys.exit("пробный прогон: ничего не записано")
@@ -128,7 +166,14 @@ for cid, (x, old, p, qc, paged) in plan.items():
 print("записано, ошибок:", bad)
 
 # высота блоков: чтобы 10 строк помещались без внутренней прокрутки (единица сетки = 8 px)
-paged_ids = {cid for cid, v in plan.items() if v[4]}
+paged_ids = set()
+for cid, v in plan.items():
+    if not v[4]: continue
+    q2 = dict(v[3]); q2["queries"] = [v[3]["queries"][1]]
+    st_, d_ = s.call("POST", "/api/v1/chart/data", q2)
+    try: n_ = d_["result"][0]["data"][0]["rowcount"]
+    except Exception: n_ = PAGE + 1
+    if n_ > PAGE: paged_ids.add(cid)   # блок увеличиваем, только если строк больше страницы
 st, dl = s.call("GET", "/api/v1/dashboard/?q=(page_size:100,columns:!(id,slug))")
 for d in dl["result"]:
     full = s.call("GET", f"/api/v1/dashboard/{d['id']}")[1]["result"]

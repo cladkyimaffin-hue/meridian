@@ -95,6 +95,17 @@ def FLASK_APP_MUTATOR(app):  # noqa: N802 — имя задано конфиго
     включая прямые вызовы API. Вошедший пользователь (администратор) не
     затрагивается: сборка дашбордов и отладка работают как раньше.
     """
+    # Языковой пакет Superset отдаётся с Cache-Control: max-age=31536000 (год) по неизменному адресу, поэтому браузеры не видели правок
+    # перевода (build_translations.py): «Search by:» и «50 records…» оставались английскими. «no-cache» = проверять по ETag при каждом открытии.
+    from flask import request as _req
+
+    @app.after_request
+    def _language_pack_revalidate(resp):
+        if _req.path.startswith("/superset/language_pack/"):
+            resp.headers["Cache-Control"] = "no-cache"
+            resp.headers.pop("Expires", None)
+        return resp
+
     if not PORTAL_MODE:
         return
 

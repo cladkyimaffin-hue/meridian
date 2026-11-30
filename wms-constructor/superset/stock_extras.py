@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
-"""«Остатки склада» (wms-stock-parallel): единицы измерения не складываются, остатки видны по ячейкам.
+"""«Остатки склада» (wms-stock-parallel): понятная главная таблица, остальное — подробности.
 
-Что делает (идемпотентно, по названиям графиков, не по номерам):
-  1. Тахометр «Всего единиц» (сумма штук + метров + пар + комплектов, да ещё и с отрицательными остатками — смысла не имеет,
-     и нормы у остатка нет) -> три «больших числа»: «Товаров на остатке», «Ячеек занято», «Строк остатка».
-  2. Таблица «Остатки по единицам измерения» (товаров, количество, свободно, резерв по каждой единице).
-  3. «По зонам» -> «Остатки по зонам и единицам измерения» (столбики сложены по единицам).
-  4. «Свободно и резерв» -> «Свободно и резерв по зонам (все единицы вместе)» (честная подпись: единицы здесь смешаны).
-  5. «Остатки по товарам»: добавлены «Резерв» и «Ячеек».
-  6. Новая таблица «Остатки по ячейкам» (адреса хранения): зона, ячейка, товар, количество, свободно, резерв.
-Только метаданные Superset; запросы к базе WMS — только чтение. Запуск: SUPERSET_URL=... python3 stock_extras.py [--apply]
+Схема (одна «материнская» таблица, всё остальное её детали):
+  ① ГЛАВНАЯ ТАБЛИЦА «Остатки по единицам измерения» — единственная, на которую реагируют клики: нажимаете на название единицы
+     (штука, метр, пара, комплект) — ниже остаются остатки только по ней. Столбцы с числами не кликабельны (это агрегированная таблица).
+  ② ПОДРОБНОСТИ — плитки, столбики по зонам, «Остатки по товарам», «Остатки по ячейкам»: на клики НЕ реагируют (emit_filter выключен),
+     только показывают выбранное; ничего не выбрано — весь склад.
+  Возврат к исходному виду: повторный клик по выбранной единице ИЛИ кнопка «↺ Показать весь склад» (открывает дашборд заново).
+  Единицы измерения (штуки, метры, пары, комплекты) нигде не складываются между собой.
+Идемпотентно, по названиям, не по номерам. Только метаданные Superset. Запуск: SUPERSET_URL=... python3 stock_extras.py [--apply]
 """
 import json, os, subprocess, sys
 from sscli import SS, clean
+import sdesign as D
 APPLY = "--apply" in sys.argv
 SLUG = "wms-stock-parallel"
+COL = D.THEMES["Остатки"]
+MASTER = "Главная таблица: остатки по единицам измерения"
 s = SS()
 dash = {d["slug"]: d["id"] for d in s.list_all("/api/v1/dashboard/", "id,slug") if d.get("slug")}
 if SLUG not in dash: sys.exit(f"нет дашборда {SLUG}")
@@ -23,34 +25,26 @@ DS = next(d["id"] for d in s.list_all("/api/v1/dataset/", "id,table_name") if d[
 charts = {c["slice_name"]: c for c in s.call("GET", f"/api/v1/dashboard/{DID}/charts")[1]["result"]}
 
 
-def find(*names):
-    return next((charts[n]["id"] for n in names if n in charts), None)
-
-
+def find(*names): return next((charts[n]["id"] for n in names if n in charts), None)
 def simple(col, agg, label): return {"expressionType": "SIMPLE", "column": {"column_name": col}, "aggregate": agg, "label": label}
-
-
 def sql_metric(expr, label): return {"expressionType": "SQL", "sqlExpression": expr, "label": label, "hasCustomLabel": True}
+def get_params(cid): return json.loads(s.call("GET", f"/api/v1/chart/{cid}")[1]["result"]["params"])
 
 
 def put(cid, name=None, params=None):
     body = {}
     if name: body["slice_name"] = name
-    if params is not None: body["params"] = json.dumps(params, ensure_ascii=False)
-    if params is not None: body["query_context"] = None   # устаревший контекст пересоберёт backfill_query_context.py (таблицам — paginate_tables.py)
+    if params is not None: body["params"] = json.dumps(params, ensure_ascii=False); body["query_context"] = None   # устаревший контекст пересоберёт backfill / paginate_tables
     st, r = s.call("PUT", f"/api/v1/chart/{cid}", body)
     if st >= 300: print("  ОШИБКА", cid, clean(r)[:200])
 
 
-def get_params(cid): return json.loads(s.call("GET", f"/api/v1/chart/{cid}")[1]["result"]["params"])
-
-
-def ensure(name, viz, params, old=()):
-    """Находит график по названию (или прежнему) и обновляет, иначе создаёт. Возвращает id."""
+def ensure(name, viz, params, old=(), emit=False):
+    """Находит график по названию (или прежнему) и обновляет, иначе создаёт. emit=True — только у главной таблицы."""
     cid = find(name, *old)
-    params = dict(params, viz_type=viz, datasource=f"{DS}__table", emit_filter=True)
+    params = dict(params, viz_type=viz, datasource=f"{DS}__table", emit_filter=emit)
     if cid:
-        print(f"  обновляю «{name}» (#{cid})")
+        print(f"  обновляю «{name}» (#{cid})" + ("  [реагирует на клики]" if emit else ""))
         if APPLY: put(cid, name, params)
         return cid
     print(f"  создаю «{name}»")
@@ -66,7 +60,12 @@ TABLE = {"adhoc_filters": [], "row_limit": 100_000_000, "server_pagination": Tru
          "show_cell_bars": True, "color_pn": True, "align_pn": False, "table_timestamp_format": "smart_date", "page_length": 0, "color_scheme": "t_ostatki"}
 KEY = lambda e: {"expressionType": "SQL", "sqlExpression": e, "label": "Ключ сортировки", "hasCustomLabel": True}
 
-# 1) большие числа вместо тахометра
+# ① главная таблица — единственная кликабельная
+units = ensure(MASTER, "table", dict(TABLE, query_mode="aggregate", groupby=["Единица измерения"],
+               metrics=[simple("product_code", "COUNT_DISTINCT", "Товаров"), simple("qty", "SUM", "Количество"), simple("qty_free", "SUM", "Свободно"), simple("qty_reserved", "SUM", "Резерв")],
+               timeseries_limit_metric=KEY("MAX([unit])"), order_desc=False), old=("Остатки по единицам измерения",), emit=True)
+
+# ② подробности: не кликабельны
 big = [ensure("Товаров на остатке", "big_number_total", dict(BIG, metric=simple("product_code", "COUNT_DISTINCT", "Товаров"), subheader="разных кодов товара")),
        ensure("Ячеек занято", "big_number_total", dict(BIG, metric=simple("loc_code", "COUNT_DISTINCT", "Ячеек"), subheader="ячеек с остатком")),
        ensure("Строк остатка", "big_number_total", dict(BIG, metric=sql_metric("COUNT(1)", "Строк"), subheader="записей остатка (товар в ячейке)"))]
@@ -74,61 +73,63 @@ gauge = find("Всего единиц")
 if gauge:
     print(f"  удаляю тахометр «Всего единиц» (#{gauge})")
     if APPLY: s.call("DELETE", f"/api/v1/chart/{gauge}")
-
-# 2) таблица по единицам
-units = ensure("Остатки по единицам измерения", "table", dict(TABLE, query_mode="aggregate", groupby=["Единица измерения"],
-               metrics=[simple("product_code", "COUNT_DISTINCT", "Товаров"), simple("qty", "SUM", "Количество"), simple("qty_free", "SUM", "Свободно"), simple("qty_reserved", "SUM", "Резерв")],
-               timeseries_limit_metric=KEY("MAX([unit])"), order_desc=False))
-
-# 3-4) переименования и разбивка по единицам
 zones = find("Остатки по зонам и единицам измерения", "По зонам")
 if zones:
-    p = get_params(zones); p.update(groupby=["unit"], stack="Stack", show_value=False, emit_filter=True)
-    print(f"  «По зонам» -> «Остатки по зонам и единицам измерения» (#{zones})")
+    p = get_params(zones); p.update(groupby=["unit"], stack="Stack", show_value=False, emit_filter=False)
+    print(f"  «Остатки по зонам и единицам измерения» (#{zones})  [клики выключены]")
     if APPLY: put(zones, "Остатки по зонам и единицам измерения", p)
 free = find("Свободно и резерв по зонам (все единицы вместе)", "Свободно и резерв")
 if free:
-    print(f"  «Свободно и резерв» -> «… по зонам (все единицы вместе)» (#{free})")
-    if APPLY: put(free, "Свободно и резерв по зонам (все единицы вместе)")
-
-# 5) таблица по товарам: резерв и ячейки
+    p = get_params(free); p["emit_filter"] = False
+    print(f"  «Свободно и резерв по зонам (все единицы вместе)» (#{free})  [клики выключены]")
+    if APPLY: put(free, "Свободно и резерв по зонам (все единицы вместе)", p)
 prod = find("Остатки по товарам")
 if prod:
     p = get_params(prod)
-    p["metrics"] = [simple("qty", "SUM", "Количество"), simple("qty_free", "SUM", "Свободно"), simple("qty_reserved", "SUM", "Резерв"), simple("loc_code", "COUNT_DISTINCT", "Ячеек")]
-    print(f"  «Остатки по товарам»: + Резерв, Ячеек (#{prod})")
+    p["metrics"] = [simple("qty", "SUM", "Количество"), simple("qty_free", "SUM", "Свободно"), simple("qty_reserved", "SUM", "Резерв"), simple("loc_code", "COUNT_DISTINCT", "Ячеек")]; p["emit_filter"] = False
+    print(f"  «Остатки по товарам»: + Резерв, Ячеек; клики выключены (#{prod})")
     if APPLY: put(prod, None, p)
-
-# 6) остатки по ячейкам
 CELL_COLS = ["Зона ячеек", "Код ячейки", "Код товара", "Наименование товара", "Единица измерения", "Количество", "Свободный остаток", "Резерв", "Идентификатор остатка"]
 cells = ensure("Остатки по ячейкам", "table", dict(TABLE, query_mode="raw", all_columns=CELL_COLS, groupby=[], metrics=[], column_config={"Идентификатор остатка": {"visible": False}}))
 
 if not APPLY: sys.exit("пробный прогон: ничего не записано")
 
-# раскладка
+# --- раскладка: ① главная таблица, ② подробности
+RESET = ('<a href="/superset/dashboard/wms-stock-parallel/?standalone=2" style="display:inline-block;padding:6px 14px;border-radius:10px;font-weight:700;'
+         'text-decoration:none;white-space:nowrap;background:%s;color:%s;border:2px solid %s">↺ Показать весь склад</a>')
+badge = lambda text, bg, fg: f'<span style="display:inline-block;padding:4px 12px;border-radius:10px;font-weight:800;white-space:nowrap;background:{bg};color:{fg}">{text}</span>'
+STRIP1 = (f'<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:12px 16px;border-radius:14px;background:{COL[0]};color:#fff;font-size:15px">'
+          + badge("① ГЛАВНАЯ ТАБЛИЦА", "#fff", COL[0]) + '<span>Нажмите на <b>название единицы</b> (штука, метр, пара, комплект) — ниже останутся остатки только по ней.</span>'
+          + RESET % ("#fff", COL[0], "#fff") + '</div>')
+STRIP2 = (f'<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:12px 16px;border-radius:14px;background:{COL[2]};color:{COL[0]};border:2px dashed {COL[1]};font-size:14px;line-height:1.4">'
+          + badge("② ПОДРОБНОСТИ", COL[0], "#fff") + '<span>Ниже показано <b>только выбранное</b>; ничего не выбрано — весь склад. Нажатия на эти таблицы и графики ничего не меняют. '
+          'Снять выбор: нажмите ещё раз на выбранную единицу в главной таблице или</span>' + RESET % (COL[0], "#fff", COL[0]) + '</div>')
+
 full = s.call("GET", f"/api/v1/dashboard/{DID}")[1]["result"]; pos = json.loads(full["position_json"])
-nav = [r for r in pos["GRID_ID"]["children"] if r == "ROW-NAVBAR"]
-for k in [k for k, v in pos.items() if isinstance(v, dict) and (v.get("type") in ("CHART",) or (v.get("type") == "ROW" and k != "ROW-NAVBAR"))]: del pos[k]
-rows = list(nav)
+for k in [k for k, v in pos.items() if isinstance(v, dict) and (v.get("type") == "CHART" or (v.get("type") == "ROW" and k != "ROW-NAVBAR") or k.startswith("MARKDOWN-stock-"))]: del pos[k]
+rows = [r for r in pos["GRID_ID"]["children"] if r == "ROW-NAVBAR"]
+names = {c["id"]: c["slice_name"] for c in s.call("GET", f"/api/v1/dashboard/{DID}/charts")[1]["result"]}
 
 
 def add_row(children):
-    rid = f"ROW-S{len(rows)}"; rows.append(rid)
-    pos[rid] = {"type": "ROW", "id": rid, "children": [f"CHART-{c[0]}" for c in children], "parents": ["ROOT_ID", "GRID_ID"], "meta": {"background": "BACKGROUND_TRANSPARENT"}}
-    for cid, w, h, name in children:
-        pos[f"CHART-{cid}"] = {"type": "CHART", "id": f"CHART-{cid}", "children": [], "parents": ["ROOT_ID", "GRID_ID", rid], "meta": {"chartId": cid, "width": w, "height": h, "sliceName": name}}
+    rid = f"ROW-S{len(rows)}"; rows.append(rid); pos[rid] = {"type": "ROW", "id": rid, "children": [], "parents": ["ROOT_ID", "GRID_ID"], "meta": {"background": "BACKGROUND_TRANSPARENT"}}
+    for kind, ref, w, h in children:
+        if kind == "md":
+            cid = f"MARKDOWN-stock-{len(rows)}"; meta = {"width": w, "height": h, "code": ref}; typ = "MARKDOWN"
+        else:
+            cid = f"CHART-{ref}"; meta = {"chartId": ref, "width": w, "height": h, "sliceName": names.get(ref, "")}; typ = "CHART"
+        pos[cid] = {"type": typ, "id": cid, "children": [], "parents": ["ROOT_ID", "GRID_ID", rid], "meta": meta}; pos[rid]["children"].append(cid)
 
 
-names = {c: n for n, c in ((c["slice_name"], c["id"]) for c in s.call("GET", f"/api/v1/dashboard/{DID}/charts")[1]["result"])}
-nm = lambda cid: names.get(cid, "")
-add_row([(b, 4, 18, nm(b)) for b in big if b])
-add_row([(c, 6, 50, nm(c)) for c in (zones, free) if c])
-add_row([(c, 12, 30, nm(c)) for c in (units,) if c])
-add_row([(c, 12, 60, nm(c)) for c in (prod,) if c])
-add_row([(c, 12, 60, nm(c)) for c in (cells,) if c])
+add_row([("md", STRIP1, 12, 9)])
+add_row([("chart", units, 12, 30)])
+add_row([("md", STRIP2, 12, 9)])
+add_row([("chart", b, 4, 18) for b in big if b])
+add_row([("chart", c, 6, 50) for c in (zones, free) if c])
+add_row([("chart", prod, 12, 60)] if prod else [])
+add_row([("chart", cells, 12, 60)] if cells else [])
 pos["GRID_ID"]["children"] = rows
 st, r = s.call("PUT", f"/api/v1/dashboard/{DID}", {"position_json": json.dumps(pos, ensure_ascii=False)}); print("раскладка: HTTP", st)
-# query_context для новых «больших чисел» (таблицам его делает paginate_tables.py)
 here = os.path.dirname(os.path.abspath(__file__))
 subprocess.run(["docker", "cp", os.path.join(here, "backfill_query_context.py"), "superset:/tmp/"], check=False)
 out = subprocess.run(["docker", "exec", "superset", "python", "/tmp/backfill_query_context.py"], capture_output=True, text=True)

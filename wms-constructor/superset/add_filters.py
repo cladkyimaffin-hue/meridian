@@ -16,7 +16,7 @@ APPLY = "--apply" in sys.argv
 # slug -> [(название фильтра, [варианты имени столбца])]
 SPEC = {
     "tasks-pilot": [("Тип задачи", ["Тип задачи"]), ("Статус", ["Статус"])],
-    "wms-stock-parallel": [("Зона", ["Зона", "Зона ячеек", "Зона ячейки", "Код зоны"]), ("Код товара", ["Код товара"]), ("Единица измерения", ["Единица измерения"])],
+    "wms-stock-parallel": [("Зона", ["Зона", "Зона ячеек", "Зона ячейки", "Код зоны"]), ("Код товара", ["Код товара"])],
     "wms-movement": [("Операция", ["Операция"]), ("Зона", ["Код зоны", "Зона"]), ("Пользователь", ["Пользователь"]), ("Код товара", ["Код товара"])],
     "wms-receipts": [("Тип прихода", ["Тип прихода"]), ("Поставщик", ["Поставщик"]), ("Статус", ["Статус"])],
     "wms-orders": [("Тип заказа", ["Тип расходного заказа"]), ("Клиент", ["Клиент"]), ("Статус", ["Статус"])],
@@ -30,6 +30,9 @@ SPEC = {
     "wms-product-movement": [("Код товара", ["Код товара"])],
     "wms-km": [("Тип выгрузки", ["Тип выгрузки"]), ("Статус", ["Статус (по логике процедур)"])],
 }
+
+# фильтры, которые надо УБРАТЬ из дашборда (заменены другим способом выбора)
+REMOVE = {"wms-stock-parallel": ["Единица измерения"]}   # выбор единицы теперь делается кликом по главной таблице
 
 s = SS()
 dl = s.call("GET", "/api/v1/dashboard/?q=(page_size:100,columns:!(id,slug))")[1]["result"]
@@ -54,7 +57,7 @@ for d in sorted(dl, key=lambda d: d["id"]):
                                        "inverseSelection": False, "searchAllOptions": True},
                      "cascadeParentIds": [], "scope": {"rootPath": ["ROOT_ID"], "excluded": []}, "type": "NATIVE_FILTER"}
         made.append(f"{name} ({col})")
-    keep = [f for f in meta.get("native_filter_configuration", []) if f["id"] not in mine]
+    keep = [f for f in meta.get("native_filter_configuration", []) if f["id"] not in mine and f.get("name") not in REMOVE.get(d["slug"], [])]
     new = keep + list(mine.values())
     changed = meta.get("native_filter_configuration") != new
     print(f"{d['slug']}: фильтров {len(new)} (мои: {', '.join(made) or '—'})", "" if changed else "— без изменений")

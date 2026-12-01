@@ -16,7 +16,8 @@ import sdesign as D
 APPLY = "--apply" in sys.argv
 SLUG = "wms-stock-parallel"
 COL = D.THEMES["Остатки"]
-MASTER = "Главная таблица: остатки по единицам измерения"
+RED = D.THEMES["Требует внимания"]   # красная гамма главной таблицы и полосы ① (оформление таблицы — apply_portal_chrome.py)
+MASTER = "Главная таблица: остатки по единицам измерения"   # то же название — в apply_portal_chrome.py (MASTER_TABLE)
 s = SS()
 dash = {d["slug"]: d["id"] for d in s.list_all("/api/v1/dashboard/", "id,slug") if d.get("slug")}
 if SLUG not in dash: sys.exit(f"нет дашборда {SLUG}")
@@ -63,7 +64,7 @@ KEY = lambda e: {"expressionType": "SQL", "sqlExpression": e, "label": "Ключ
 # ① главная таблица — единственная кликабельная
 units = ensure(MASTER, "table", dict(TABLE, query_mode="aggregate", groupby=["Единица измерения"],
                metrics=[simple("product_code", "COUNT_DISTINCT", "Товаров"), simple("qty", "SUM", "Количество"), simple("qty_free", "SUM", "Свободно"), simple("qty_reserved", "SUM", "Резерв")],
-               timeseries_limit_metric=KEY("MAX([unit])"), order_desc=False), old=("Остатки по единицам измерения",), emit=True)
+               timeseries_limit_metric=KEY("MAX([unit])"), order_desc=False, show_cell_bars=False), old=("Остатки по единицам измерения",), emit=True)
 
 # ② подробности: не кликабельны
 big = [ensure("Товаров на остатке", "big_number_total", dict(BIG, metric=simple("product_code", "COUNT_DISTINCT", "Товаров"), subheader="разных кодов товара")),
@@ -95,15 +96,12 @@ cells = ensure("Остатки по ячейкам", "table", dict(TABLE, query_
 if not APPLY: sys.exit("пробный прогон: ничего не записано")
 
 # --- раскладка: ① главная таблица, ② подробности
-RESET = ('<a href="/superset/dashboard/wms-stock-parallel/?standalone=2" style="display:inline-block;padding:6px 14px;border-radius:10px;font-weight:700;'
-         'text-decoration:none;white-space:nowrap;background:%s;color:%s;border:2px solid %s">↺ Показать весь склад</a>')
 badge = lambda text, bg, fg: f'<span style="display:inline-block;padding:4px 12px;border-radius:10px;font-weight:800;white-space:nowrap;background:{bg};color:{fg}">{text}</span>'
-STRIP1 = (f'<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:12px 16px;border-radius:14px;background:{COL[0]};color:#fff;font-size:15px">'
-          + badge("① ГЛАВНАЯ ТАБЛИЦА", "#fff", COL[0]) + '<span>Нажмите на <b>название единицы</b> (штука, метр, пара, комплект) — ниже останутся остатки только по ней.</span>'
-          + RESET % ("#fff", COL[0], "#fff") + '</div>')
+# кнопка «↺ Показать весь склад» теперь в правом верхнем углу шапки (apply_portal_chrome.py, RIGHT_BUTTON)
+STRIP1 = (f'<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:12px 16px;border-radius:14px;background:linear-gradient(90deg,{RED[0]},{RED[1]});color:#fff;font-size:15px">'
+          + badge("① ГЛАВНАЯ ТАБЛИЦА", "#fff", RED[0]) + '<span>Нажмите на <b>название единицы</b> — ниже останутся остатки только по ней.</span></div>')
 STRIP2 = (f'<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:12px 16px;border-radius:14px;background:{COL[2]};color:{COL[0]};border:2px dashed {COL[1]};font-size:14px;line-height:1.4">'
-          + badge("② ПОДРОБНОСТИ", COL[0], "#fff") + '<span>Ниже показано <b>только выбранное</b>; ничего не выбрано — весь склад. Нажатия на эти таблицы и графики ничего не меняют. '
-          'Снять выбор: нажмите ещё раз на выбранную единицу в главной таблице или</span>' + RESET % (COL[0], "#fff", COL[0]) + '</div>')
+          + badge("② ПОДРОБНОСТИ", COL[0], "#fff") + '<span>Ниже только выбранное; ничего не выбрано — весь склад. Здесь нажатия ничего не меняют. Снять выбор: ещё раз нажмите на единицу или «↺ Показать весь склад» вверху.</span></div>')
 
 full = s.call("GET", f"/api/v1/dashboard/{DID}")[1]["result"]; pos = json.loads(full["position_json"])
 for k in [k for k, v in pos.items() if isinstance(v, dict) and (v.get("type") == "CHART" or (v.get("type") == "ROW" and k != "ROW-NAVBAR") or k.startswith("MARKDOWN-stock-"))]: del pos[k]

@@ -57,6 +57,10 @@ if st >= 300:
 by_slug = {d["slug"]: d for d in r.get("result", []) if d.get("slug")}
 
 
+# Особые элементы шапки и оформления отдельных дашбордов
+RIGHT_BUTTON = {"wms-stock-parallel": ("↺ Показать весь склад", "/superset/dashboard/wms-stock-parallel/?standalone=2")}   # возврат к исходному виду
+MASTER_TABLE = {"wms-stock-parallel": ("Главная таблица: остатки по единицам измерения", "Требует внимания")}   # (название графика, тема цветов): красная гамма
+
 def put_banner(slug, theme):
     dash = by_slug.get(slug)
     if dash is None:
@@ -84,7 +88,7 @@ def put_banner(slug, theme):
         "children": [],
         "parents": ["ROOT_ID", "GRID_ID", BANNER_ROW],
         "meta": {"width": 12, "height": 8,
-                 "code": D.banner(title, colors, back=True, size=24)},
+                 "code": D.banner(title, colors, back=True, size=24, right=RIGHT_BUTTON.get(slug))},
     }
     pos[BANNER_ROW] = {
         "type": "ROW",
@@ -99,9 +103,14 @@ def put_banner(slug, theme):
     grid["children"] = [BANNER_ROW] + children
     pos["GRID_ID"] = grid
 
+    css = D.dashboard_css(theme)
+    if slug in MASTER_TABLE:   # главная таблица: красное оформление по номеру графика, найденному по названию
+        mname, mtheme = MASTER_TABLE[slug]
+        for c in s.call("GET", f"/api/v1/dashboard/{dash['id']}/charts")[1].get("result", []):
+            if c["slice_name"] == mname: css += D.master_css(c["id"], D.THEMES[mtheme]); break
     body = {
         "position_json": json.dumps(pos, ensure_ascii=False),
-        "css": D.dashboard_css(theme),
+        "css": css,
     }
     st, res = s.call("PUT", f"/api/v1/dashboard/{dash['id']}", body)
     ok = st < 300

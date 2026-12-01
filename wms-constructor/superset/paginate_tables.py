@@ -94,18 +94,23 @@ for _ds in (10, 15, 16, 17, 18, 19, 21):
     _st, _r = s.call("GET", f"/api/v1/dataset/{_ds}")
     RU[_ds] = {c["column_name"]: c["verbose_name"] for c in _r["result"]["columns"] if c.get("verbose_name") and not c.get("expression")}
 
-def qobj(cols, metrics, orderby, limit, offset=0, rowcount=False):
+def qobj(cols, metrics, orderby, limit, offset=0, rowcount=False, filters=None):
     q = {"columns": cols, "metrics": metrics, "orderby": [[c, a] for c, a in orderby], "row_limit": limit, "row_offset": offset,
-         "filters": [], "extras": {"having": "", "where": ""}, "annotation_layers": [], "series_limit": 0, "order_desc": False,
+         "filters": filters or [], "extras": {"having": "", "where": ""}, "annotation_layers": [], "series_limit": 0, "order_desc": False,
          "url_params": {}, "custom_form_data": {}, "is_timeseries": False, "post_processing": []}
     if rowcount: q["is_rowcount"] = True
     return q
 
 def make_context(p, cols, metrics, orderby, paged):
     ds = {"id": int(p["datasource"].split("__")[0]), "type": "table"}
-    if paged: qs = [qobj(cols, metrics, orderby, PAGE), qobj(cols, metrics, [], ROWCAP, rowcount=True)]
-    else: qs = [qobj(cols, metrics, orderby, p["row_limit"])]
+    # простые фильтры графика («только закупки» и т. п.) должны попадать и в сохранённый контекст запроса (его читают проверки и API);
+    # интерфейс строит запрос из настроек графика сам
+    flt = [{"col": f["subject"], "op": f["operator"], "val": f["comparator"]} for f in (p.get("adhoc_filters") or [])
+           if f.get("expressionType") == "SIMPLE" and f.get("subject") and f.get("operator") and "comparator" in f]
+    if paged: qs = [qobj(cols, metrics, orderby, PAGE, filters=flt), qobj(cols, metrics, [], ROWCAP, rowcount=True, filters=flt)]
+    else: qs = [qobj(cols, metrics, orderby, p["row_limit"], filters=flt)]
     return {"datasource": ds, "force": False, "queries": qs, "form_data": p, "result_format": "json", "result_type": "full"}
+
 
 plan = {}
 for cid, x in charts.items():
@@ -151,11 +156,21 @@ for cid, x in charts.items():
         # row_limit у страничной таблицы — это лимит запроса «сколько всего строк» (его берёт и выгрузка в Excel): должен быть большим,
         # иначе браузер считает «всего» равным ему и прячет варианты размера страницы. Размер страницы — server_page_length.
         p.update(server_pagination=True, server_page_length=PAGE, row_limit=ROWCAP, include_search=True)
-    plan[cid] = (x, old, p, make_context(p, qcols, metrics, orderby, paged), paged)
+    ctx = make_context(p, qcols, metrics, orderby, paged)
+    if paged:
+        # таблицы, где строк не больше одной страницы, — без страниц и поиска (иначе «Показать 0 записей на странице»). ВСЕ строки всё равно
+        # выводятся (лимит 100 млн); страницы включатся сами при следующем запуске finalize.py, когда строк станет больше страницы
+        st_, d_ = s.call("POST", "/api/v1/chart/data", dict(ctx, queries=[ctx["queries"][1]]))
+        try: n_ = d_["result"][0]["data"][0]["rowcount"]
+        except Exception: n_ = PAGE + 1
+        if n_ <= PAGE:
+            p.update(server_pagination=False, include_search=False, page_length=0, row_limit=ROWCAP)
+            paged = False; ctx = make_context(p, qcols, metrics, orderby, False)
+    plan[cid] = (x, old, p, ctx, paged)
 
 _known = set(KEY_OF.values()); _miss = [k for k in list(RAW_CONVERT) + list(RAW_KEEP) + list(AGG_KEEP) if k not in _known]
 if _miss: print("ВНИМАНИЕ: не найдены графики для страничного вывода:", _miss)
-print(f"таблиц: {len(plan)}; постранично: {sum(1 for v in plan.values() if v[4])}; не страничных: {sum(1 for v in plan.values() if not v[4])}")
+print(f"таблиц: {len(plan)}; постранично: {sum(1 for v in plan.values() if v[4])}; без страниц (строк не больше страницы): {sum(1 for v in plan.values() if not v[4])}")
 for cid, v in plan.items():
     if v[4]: print(f"  страницы: {cid} {v[0]['slice_name'][:48]}")
 if not APPLY: sys.exit("пробный прогон: ничего не записано")
@@ -171,14 +186,7 @@ for cid, (x, old, p, qc, paged) in plan.items():
 print("записано, ошибок:", bad)
 
 # высота блоков: чтобы 10 строк помещались без внутренней прокрутки (единица сетки = 8 px)
-paged_ids = set()
-for cid, v in plan.items():
-    if not v[4]: continue
-    q2 = dict(v[3]); q2["queries"] = [v[3]["queries"][1]]
-    st_, d_ = s.call("POST", "/api/v1/chart/data", q2)
-    try: n_ = d_["result"][0]["data"][0]["rowcount"]
-    except Exception: n_ = PAGE + 1
-    if n_ > PAGE: paged_ids.add(cid)   # блок увеличиваем, только если строк больше страницы
+paged_ids = {cid for cid, v in plan.items() if v[4]}   # страничными стали только таблицы, где строк больше страницы
 st, dl = s.call("GET", "/api/v1/dashboard/?q=(page_size:100,columns:!(id,slug))")
 for d in dl["result"]:
     full = s.call("GET", f"/api/v1/dashboard/{d['id']}")[1]["result"]

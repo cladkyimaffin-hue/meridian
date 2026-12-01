@@ -5,6 +5,8 @@
    и теряются (были потеряны 2 строки «Отрицательных остатков», 2 «Непригодного товара», 386 «Истории движения»).
 2. «Сумма KMCount» -> «Сумма счётчиков КМ» (без латиницы для пользователя), с правкой столбца в диаграммах.
 3. Номер строки операции (log_line_id) в dm_movement — для устойчивой сортировки страниц журнала.
+6. Окна «последние 90/365 дней» заменены периодом из фильтра «Период» (по умолчанию — вся история).
+5. Заглушка «-» у поставщика, клиента и типа документа заменена на «(не указан)».
 4. «Обменные таблицы КМ»: понятное название первым, техническое имя (IFC_…) — последним столбцом «для специалистов».
 
 Идемпотентен. Запуск: SUPERSET_URL=http://<адрес>:8088 python3 dataset_fixes.py
@@ -61,6 +63,41 @@ if d and OLD_HEAD in d["sql"]:
         if c["datasource_id"] == i and (p.get("all_columns") or [])[:1] == ["Таблица"]:
             p["all_columns"] = ["Что это", "Записей", "Имя в базе обмена (для специалистов)"]
             s.call("PUT", f"/api/v1/chart/{c['id']}", {"params": json.dumps(p, ensure_ascii=False)}); print("    график", c["id"], "обновлён")
+
+# 5) заглушка «-» в поставщике, клиенте и типе документа -> «(не указан)»: пропуск в WMS, а не название контрагента
+PLACEHOLDERS = {
+    "dm_receipts": ["ISNULL(t.rtt_Description, '-')", "ISNULL(s.spl_Code, '-')"],
+    "dm_receipt_lines": ["ISNULL(t.rtt_Description, '-')"],
+    "dm_orders": ["ISNULL(t.ort_Description, '-')", "ISNULL(u.cus_Code, '-')"],
+    "dm_order_lines": ["ISNULL(t.ort_Description, '-')"],
+}
+for name, pats in PLACEHOLDERS.items():
+    i, d = get(name)
+    if not d: continue
+    new = d["sql"]
+    for pat in pats: new = new.replace(pat, pat.replace("'-'", "N'(не указан)'"))
+    if new != d["sql"]:
+        st, res = s.call("PUT", f"/api/v1/dataset/{i}", {"sql": new})   # без override_columns: русские подписи столбцов сохраняются
+        print(f"  {name}: «-» -> «(не указан)»", "ОК" if st < 300 else "ОШИБКА " + clean(res)[:150])
+    else: print(f"  {name}: заглушка уже заменена")
+
+# 6) фиксированные окна «последние 90/365 дней» -> период из фильтра «Период» (Superset подставляет границы в from_dttm / to_dttm,
+#    даже у запросов без столбца даты; «Без фильтрации» = пусто = вся история). Раньше 82% операций журнала в этих отчётах не видно.
+PERIOD_LOW = "'{{ from_dttm or \"1753-01-01T00:00:00\" }}'"
+PERIOD_HIGH = "'{{ to_dttm or \"9999-12-31T00:00:00\" }}'"
+WINDOW = re.compile(r"(?P<col>[\w.\[\]]+)\s*>=\s*DATEADD\(\s*day\s*,\s*-\s*(?:90|365)\s*,\s*CAST\(GETDATE\(\)\s+AS\s+date\)\s*\)"
+                    r"(?P<up>\s+AND\s+(?P=col)\s*<\s*DATEADD\(\s*day\s*,\s*1\s*,\s*CAST\(GETDATE\(\)\s+AS\s+date\)\s*\))?", re.I)
+for dd in s.list_all("/api/v1/dataset/", "id,table_name"):
+    if dd["table_name"].startswith(("Пульс", "Требует")): continue
+    sql0 = s.call("GET", f"/api/v1/dataset/{dd['id']}")[1]["result"]["sql"] or ""
+    if not WINDOW.search(sql0): continue
+    new = WINDOW.sub(lambda m: f"{m.group('col')} >= {PERIOD_LOW} AND {m.group('col')} < {PERIOD_HIGH}", sql0)
+    st, res = s.call("PUT", f"/api/v1/dataset/{dd['id']}", {"sql": new})
+    print(f"  {dd['table_name']}: окно -> период из фильтра", "ОК" if st < 300 else "ОШИБКА " + clean(res)[:150])
+i, d = get("dm_rpt_wms_product_movement_06")   # «История движения по товару»: условия не было — период добавляем
+if d and "WHERE (1=1 )" in d["sql"]:
+    new = d["sql"].replace("WHERE (1=1 )", f"WHERE l.log_DateTime >= {PERIOD_LOW} AND l.log_DateTime < {PERIOD_HIGH} ", 1)
+    st, res = s.call("PUT", f"/api/v1/dataset/{i}", {"sql": new}); print("  dm_rpt_wms_product_movement_06: период из фильтра", "ОК" if st < 300 else "ОШИБКА " + clean(res)[:150])
 
 # 3) log_line_id в dm_movement (с русской подписью; override_columns стёр бы подписи, поэтому добавляем столбец отдельно)
 i, d = get("dm_movement")

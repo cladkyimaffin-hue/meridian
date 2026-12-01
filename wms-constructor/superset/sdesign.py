@@ -13,17 +13,20 @@ HOME_URL = "/superset/dashboard/home/?standalone=2"
 NAVY = ("#1F3A5F", "#3C78B8")
 
 
-def banner(text, colors, back=True, size=28):
+def banner(text, colors, back=True, size=28, right=None):
     """Баннер по центру; фиксированная высота и flex-центровка (без ползунков)."""
     d, l = colors[0], colors[1]
     link = (f'<a href="{HOME_URL}" style="position:absolute;left:16px;top:50%;transform:translateY(-50%);color:#fff;'
             f'font-size:14px;font-weight:600;text-decoration:none;background:rgba(255,255,255,.22);padding:5px 12px;border-radius:14px">← Главная</a>') if back else ""
+    # right = (подпись, адрес): кнопка в правом верхнем углу шапки (например «↺ Показать весь склад» — возврат к исходному виду)
+    rlink = (f'<a href="{right[1]}" style="position:absolute;right:16px;top:50%;transform:translateY(-50%);color:#fff;font-size:14px;'
+             f'font-weight:600;text-decoration:none;background:rgba(255,255,255,.22);padding:5px 12px;border-radius:14px;white-space:nowrap">{right[0]}</a>') if right else ""
     # text-overflow: при узком окне длинный заголовок сжимается многоточием,
     # а не вылезает за границы баннера
     return (f'<div style="position:relative;display:flex;align-items:center;justify-content:center;height:52px;margin:0;color:#fff;'
             f'font-size:{size}px;font-weight:700;letter-spacing:1px;border-radius:14px;background:linear-gradient(90deg,{d},{l});'
             f'box-shadow:0 2px 8px rgba(0,0,0,.15);overflow:hidden">'
-            f'{link}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 8px">{text}</span></div>')
+            f'{link}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 8px">{text}</span>{rlink}</div>')
 
 
 def subheader(text, theme):
@@ -31,6 +34,22 @@ def subheader(text, theme):
     return (f'<div style="display:flex;align-items:center;justify-content:center;height:38px;margin:0;color:{d};font-size:19px;font-weight:700;'
             f'background:{tint};border-left:6px solid {d};border-right:6px solid {l};border-radius:10px;overflow:hidden">'
             f'<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 8px">{text}</span></div>')
+
+
+def master_css(chart_id, colors):
+    """Главная («материнская») таблица в красной гамме: рамка, шапка, зебра, подсветка строки — выделяется на общем синем фоне."""
+    d, l, tint = colors[0], colors[1], colors[2]
+    sel = f".dashboard-chart-id-{chart_id}"
+    return f"""
+/* ГЛАВНАЯ ТАБЛИЦА: красная гамма, чтобы выделялась на общем фоне; номер графика подставляет apply_portal_chrome.py по названию */
+{sel}{{border:2px solid {l}!important;border-top:6px solid {d}!important;box-shadow:0 4px 18px {d}55!important;background:{tint}!important}}
+{sel} .header-title,{sel} .header-title *{{color:{d}!important}}
+{sel} table thead th{{background:linear-gradient(90deg,{d},{l})!important}}
+{sel} table tbody tr:nth-of-type(even) td{{background:{tint}!important}}
+{sel} table tbody tr:nth-of-type(odd) td{{background:#fff!important}}
+{sel} table tbody tr:hover td{{background:{l}88!important}}
+{sel} table tbody tr td{{cursor:pointer}}
+"""
 
 
 def dashboard_css(theme):

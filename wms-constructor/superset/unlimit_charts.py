@@ -13,17 +13,19 @@ import json, os, subprocess, sys
 from sscli import SS, clean
 APPLY = "--apply" in sys.argv
 ROWCAP = 100_000_000   # = ROW_LIMIT / SQL_MAX_ROW в superset_config.py
-# (slug дашборда, возможные названия графика, новое название, русское имя столбца, метрика, настоящий столбец набора для ключа сортировки:
+# (slug дашборда, возможные названия графика, новое название, русское имя столбца, метрика, настоящий столбец набора для ключа сортировки, фильтры:
+#  поставщики считаются ТОЛЬКО по закупкам — иначе в рейтинг попадают производство, перемещения и приходы без контрагента;
 #  внутри агрегата SQL Server не видит русский псевдоним)
-CONVERT = [("wms-receipts", ("Топ поставщиков", "Поставщики по числу приходов"), "Поставщики по числу приходов", "Поставщик", "Приходов", "supplier"),
-           ("wms-orders", ("Топ клиентов", "Клиенты по числу заказов"), "Клиенты по числу заказов", "Клиент", "Заказов", "customer")]
+CONVERT = [("wms-receipts", ("Топ поставщиков", "Поставщики по числу приходов", "Поставщики по числу закупок"), "Поставщики по числу закупок", "Поставщик", "Закупок", "supplier",
+     [{"expressionType": "SIMPLE", "clause": "WHERE", "subject": "receipt_type", "operator": "==", "comparator": "Закупка у поставщика"}]),
+           ("wms-orders", ("Топ клиентов", "Клиенты по числу заказов"), "Клиенты по числу заказов", "Клиент", "Заказов", "customer", [])]
 s = SS()
 KEY = {}
 for d in s.call("GET", "/api/v1/dashboard/?q=(page_size:100,columns:!(id,slug))")[1]["result"]:
     for c in s.call("GET", f"/api/v1/dashboard/{d['id']}/charts")[1]["result"]: KEY[(d["slug"], c["slice_name"])] = c["id"]
 changed_bars = []
 
-for slug, names, new_name, dim, metric, base in CONVERT:
+for slug, names, new_name, dim, metric, base, extra_filters in CONVERT:
     cid = next((KEY[(slug, n)] for n in names if (slug, n) in KEY), None)
     if not cid: print(f"  {slug}: график {names} не найден, пропуск"); continue
     ch = s.call("GET", f"/api/v1/chart/{cid}")[1]["result"]; p = json.loads(ch["params"])
@@ -32,7 +34,7 @@ for slug, names, new_name, dim, metric, base in CONVERT:
     sort_key = {"expressionType": "SQL", "label": "Ключ сортировки", "hasCustomLabel": True,
                 "sqlExpression": f"RIGHT('0000000000' + CAST(({expr}) AS varchar(10)), 10) + '|' + MAX([{base}])"}
     new = {"viz_type": "table", "datasource": p["datasource"], "query_mode": "aggregate", "groupby": [dim], "metrics": [metric_obj],
-           "all_columns": [], "percent_metrics": [], "adhoc_filters": p.get("adhoc_filters", []) if ch["viz_type"] != "table" else p.get("adhoc_filters", []), "timeseries_limit_metric": sort_key, "order_desc": True,
+           "all_columns": [], "percent_metrics": [], "adhoc_filters": extra_filters, "timeseries_limit_metric": sort_key, "order_desc": True,
            "server_pagination": True, "server_page_length": 10, "row_limit": ROWCAP, "include_search": True, "show_cell_bars": True,
            "emit_filter": True, "color_pn": True, "align_pn": False, "table_timestamp_format": "smart_date", "page_length": 0,
            "color_scheme": p.get("color_scheme", "supersetColors")}

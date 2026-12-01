@@ -15,7 +15,7 @@ APPLY = "--apply" in sys.argv
 
 # slug -> [(название фильтра, [варианты имени столбца])]
 SPEC = {
-    "tasks-pilot": [("Тип задачи", ["Тип задачи"]), ("Статус", ["Статус"])],
+    "tasks-pilot": [("Тип задачи", ["Тип задачи"]), ("Статус", ["Статус"]), ("Период", None)],   # None = фильтр времени (границы подставляются в запросы без окон)
     "wms-stock-parallel": [("Зона", ["Зона", "Зона ячеек", "Зона ячейки", "Код зоны"]), ("Код товара", ["Код товара"])],
     "wms-movement": [("Операция", ["Операция"]), ("Зона", ["Код зоны", "Зона"]), ("Пользователь", ["Пользователь"]), ("Код товара", ["Код товара"])],
     "wms-receipts": [("Тип прихода", ["Тип прихода"]), ("Поставщик", ["Поставщик"]), ("Статус", ["Статус"])],
@@ -26,8 +26,8 @@ SPEC = {
     "wms-inventory": [("Зона", ["Зона"])],
     "wms-reconcile-receipts": [("Код прихода", ["Код прихода"])],
     "wms-reconcile-orders": [("Код заказа клиента", ["Код заказа клиента"])],
-    "wms-staff-workload": [("Исполнитель", ["Исполнитель"])],
-    "wms-product-movement": [("Код товара", ["Код товара"])],
+    "wms-staff-workload": [("Исполнитель", ["Исполнитель"]), ("Период", None)],
+    "wms-product-movement": [("Код товара", ["Код товара"]), ("Период", None)],
     "wms-km": [("Тип выгрузки", ["Тип выгрузки"]), ("Статус", ["Статус (по логике процедур)"])],
 }
 
@@ -47,6 +47,12 @@ for d in sorted(dl, key=lambda d: d["id"]):
         for c in s.call("GET", f"/api/v1/dataset/{ds['id']}")[1]["result"]["columns"]: where.setdefault(c["column_name"], ds["id"])
     mine, made = {}, []
     for name, cands in spec:
+        if cands is None:   # фильтр времени: действует на запросы, где в SQL есть from_dttm / to_dttm (см. dataset_fixes.py)
+            fid = "NATIVE_FILTER-ru-period"
+            mine[fid] = {"id": fid, "name": name, "filterType": "filter_time", "description": "Период: по умолчанию вся история; выберите период, чтобы ограничить",
+                         "targets": [{}], "defaultDataMask": {"extraFormData": {}, "filterState": {}, "ownState": {}}, "controlValues": {},
+                         "cascadeParentIds": [], "scope": {"rootPath": ["ROOT_ID"], "excluded": []}, "type": "NATIVE_FILTER"}
+            made.append(f"{name} (время)"); continue
         col = next((c for c in cands if c in where), None)
         if not col: print(f"  {d['slug']}: фильтр «{name}» — столбца нет ни в одном наборе {cands}, пропуск"); continue
         fid = "NATIVE_FILTER-ru-" + hashlib.md5(name.encode()).hexdigest()[:8]

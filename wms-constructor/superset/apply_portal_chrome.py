@@ -103,6 +103,18 @@ def put_banner(slug, theme):
     grid["children"] = [BANNER_ROW] + children
     pos["GRID_ID"] = grid
 
+    # дубль шапки: построители (build_attention/build_pulse/pilot_tasks) когда-то клали свою шапку «← Главная»; общая — MARKDOWN-NAVBAR, остальные убираем
+    dups = [k for k, v in pos.items() if isinstance(v, dict) and v.get("type") == "MARKDOWN" and k != BANNER_ID and "← Главная" in (v.get("meta", {}).get("code") or "")]
+    for k in dups:
+        del pos[k]
+        for v in pos.values():
+            if isinstance(v, dict) and k in (v.get("children") or []): v["children"].remove(k)
+    for k in [k for k, v in pos.items() if isinstance(v, dict) and v.get("type") == "ROW" and not v.get("children") and k != BANNER_ROW]:
+        del pos[k]
+        for v in pos.values():
+            if isinstance(v, dict) and k in (v.get("children") or []): v["children"].remove(k)
+    if dups: print(f"  {slug}: убрано лишних шапок: {len(dups)}")
+
     css = D.dashboard_css(theme)
     if slug in MASTER_TABLE:   # главная таблица: красное оформление по номеру графика, найденному по названию
         mname, mtheme = MASTER_TABLE[slug]

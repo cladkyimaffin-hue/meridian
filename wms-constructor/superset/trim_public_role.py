@@ -13,7 +13,8 @@ REMOVE_PAIRS = {("Chart", "export"), ("Chart", "tag"), ("Chart", "write"), ("Cur
                 ("Dashboard", "put_chart_customizations"), ("Dashboard", "tag"), ("Dashboard", "write"), ("Dashboard", "view_query"), ("Dashboard", "get_embedded"),
                 ("DashboardPermalinkRestApi", "write"), ("SQLLab", "export_streaming_csv"), ("Theme", "export"), ("Theme", "write"),
                 ("Superset", "csv"), ("Superset", "explore"), ("Superset", "explore_json"), ("Superset", "share_chart"), ("Superset", "share_dashboard"),
-                ("Superset", "file_handler"), ("Superset", "fetch_datasource_metadata"), ("Superset", "slice")}
+                ("Superset", "file_handler"), ("Superset", "fetch_datasource_metadata"), ("Superset", "slice"),
+                ("Dashboard", "drill"), ("Dataset", "get_drill_info")}   # «Перейти к детализации» — технический вывод строк набора, обычному пользователю не нужен
 with app.app_context():
     from superset import db
     role = app.appbuilder.sm.find_role("Public")

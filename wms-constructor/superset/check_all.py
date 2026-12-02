@@ -4,7 +4,7 @@
 
 Проверяет: (1) каждый график отдаёт данные; (2) у каждой таблицы число показанных строк = числу строк запроса набора (ничего не обрезано
 и не склеено); (3) на каждом дашборде ровно одна шапка «← Главная»; (4) защита обычного пользователя (редакторы, SQL Lab, API наборов закрыты,
-отчёты и данные открыты); (5) на экране нет технических текстов (dm_, LV_, Metabase) в описаниях и подписях; (6) русский перевод поиска на месте.
+отчёты и данные открыты); (4б) выгрузка таблиц в Excel у обычного пользователя полная, а выгрузка описаний графиков (zip) закрыта; (5) на экране нет технических текстов (dm_, LV_, Metabase) в описаниях и подписях; (6) русский перевод поиска на месте.
 Код возврата 1, если что-то не так.
 """
 import json, os, re, sys, urllib.request, urllib.error
@@ -51,6 +51,26 @@ closed = {u: code(u) for u in ("/explore/?slice_id=1", "/sqllab/", "/chart/list/
 (bad if any(v != 403 for v in closed.values()) else ok)("редакторы, списки, SQL Lab и API наборов закрыты (403)" + ("" if all(v == 403 for v in closed.values()) else f": {closed}"))
 openp = code("/superset/dashboard/home/?standalone=2")
 (ok if openp == 200 else bad)(f"стартовая страница открывается: {openp}")
+
+print("== 4б. выгрузка в Excel у обычного пользователя")
+import http.cookiejar, io, zipfile
+try:
+    vop = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    vtok = json.loads(vop.open(viewer + "/api/v1/security/csrf_token/", timeout=15).read())["result"]
+    tabs = [c for c in sorted(charts, key=lambda x: x["id"]) if c["viz_type"] == "table"][:5]
+    bad_exp = []
+    for c in tabs:
+        full = s.call("GET", f"/api/v1/chart/{c['id']}")[1]["result"]; qc = json.loads(full["query_context"]); q0 = dict(qc["queries"][0])
+        q0["row_limit"] = json.loads(full["params"]).get("row_limit"); q0["row_offset"] = 0
+        want = len(s.call("POST", "/api/v1/chart/data", dict(qc, queries=[q0], result_type="full", result_format="json"))[1]["result"][0]["data"])
+        rq = urllib.request.Request(viewer + "/api/v1/chart/data", data=json.dumps(dict(qc, queries=[q0], result_type="full", result_format="xlsx")).encode(), method="POST",
+                                    headers={"Content-Type": "application/json", "X-CSRFToken": vtok, "Referer": viewer + "/"})
+        got = zipfile.ZipFile(io.BytesIO(vop.open(rq, timeout=180).read())).read("xl/worksheets/sheet1.xml").decode().count("<row ") - 1
+        if got != want: bad_exp.append((c["id"], want, got))
+    (bad if bad_exp else ok)(f"выгрузка в Excel у пользователя полная: {len(tabs) - len(bad_exp)} из {len(tabs)} проверенных таблиц" + (f"; расхождения (id, в данных, в Excel): {bad_exp}" if bad_exp else ""))
+except Exception as e: bad(f"выгрузка в Excel у пользователя не работает: {e}")
+exp_code = code("/api/v1/chart/export/?q=!(1)")
+(ok if exp_code == 403 else bad)(f"выгрузка описаний графиков (zip) у пользователя закрыта: {exp_code}")
 
 print("== 5–6. тексты на экране")
 TECH = re.compile(r"(?i)\bdm_\w+|\bLV_\w+|\bMRDN_\w+|Metabase|витрин")

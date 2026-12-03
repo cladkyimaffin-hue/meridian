@@ -103,11 +103,12 @@ if not APPLY: sys.exit("пробный прогон: ничего не запи�
 
 # --- раскладка: ① главная таблица, ② подробности
 badge = lambda text, bg, fg: f'<span style="display:inline-block;padding:4px 12px;border-radius:10px;font-weight:800;white-space:nowrap;background:{bg};color:{fg}">{text}</span>'
+# отступы подсказок: padding у внешнего div в Markdown не применяется, поэтому рамка и фон на внешнем div, а отступы через margin внутреннего
 # кнопка «↺ Показать весь склад» теперь в правом верхнем углу шапки (apply_portal_chrome.py, RIGHT_BUTTON)
-STRIP1 = (f'<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:12px 16px;border-radius:14px;background:linear-gradient(90deg,{RED[0]},{RED[1]});color:#fff;font-size:15px">'
-          + badge("① ГЛАВНАЯ ТАБЛИЦА", "#fff", RED[0]) + '<span>Нажмите на <b>название единицы</b> — ниже останутся остатки только по ней.</span></div>')
-STRIP2 = (f'<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:12px 16px;border-radius:14px;background:{COL[2]};color:{COL[0]};border:2px dashed {COL[1]};font-size:14px;line-height:1.4">'
-          + badge("② ПОДРОБНОСТИ", COL[0], "#fff") + '<span>Ниже только выбранное; ничего не выбрано — весь склад. Нажмите на товар — в «Остатки по ячейкам» останутся его ячейки; нажмите на ячейку — в «Содержимое выбранной ячейки» останутся её записи. Главная таблица от этого не меняется. Снять выбор: ещё раз нажмите на то же значение или «↺ Показать весь склад» вверху.</span></div>')
+STRIP1 = (f'<div style="border-radius:14px;background:linear-gradient(90deg,{RED[0]},{RED[1]});color:#fff;font-size:15px"><div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:10px 16px">'
+          + badge("① ГЛАВНАЯ ТАБЛИЦА", "#fff", RED[0]) + '<span>Нажмите на <b>название единицы</b> — ниже останутся остатки только по ней.</span></div></div>')
+STRIP2 = (f'<div style="border-radius:14px;background:{COL[2]};color:{COL[0]};border:2px dashed {COL[1]};font-size:14px;line-height:1.4"><div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:12px 16px">'
+          + badge("② ПОДРОБНОСТИ", COL[0], "#fff") + '<span style="flex:1 1 360px">Ниже только выбранное; ничего не выбрано — весь склад. Нажмите на товар — в «Остатки по ячейкам» останутся его ячейки; нажмите на ячейку — в «Содержимое выбранной ячейки» останутся её записи. Главная таблица от этого не меняется. Снять выбор: ещё раз нажмите на то же значение или «↺ Показать весь склад» вверху.</span></div></div>')
 
 full = s.call("GET", f"/api/v1/dashboard/{DID}")[1]["result"]; pos = json.loads(full["position_json"])
 for k in [k for k, v in pos.items() if isinstance(v, dict) and (v.get("type") == "CHART" or (v.get("type") == "ROW" and k != "ROW-NAVBAR") or k.startswith("MARKDOWN-stock-"))]: del pos[k]
@@ -126,7 +127,7 @@ def add_row(children):
 
 
 add_row([("md", STRIP1, 12, 9)])
-add_row([("chart", units, 12, 34)])   # 34*8=272 px: заголовок и 4 единицы без ползунка (~200 px), запас на 2 новые единицы; строки поиска нет (paginate_tables.py убирает её у малых таблиц)
+add_row([("chart", units, 12, 28)])   # 28*8=224 px: заголовок и 4 единицы (~200 px) без ползунка и с зазором ~25 px; строки поиска нет (paginate_tables.py убирает её у малых таблиц); пятая единица измерения потребует ~30 px (29–31 единицу)
 add_row([("md", STRIP2, 12, 14)])   # 14*8=112 px: подсказка в 3–4 строки не обрезается
 add_row([("chart", b, 4, 18) for b in big if b])
 add_row([("chart", c, 6, 50) for c in (zones, free) if c])

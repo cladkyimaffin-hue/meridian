@@ -63,7 +63,18 @@ RAW_CONVERT = {   # были «агрегированными» списками
     ('wms-exchange', 'Записи в ошибке'): (["request_datetime", "direction_ru", "message_type", "error_group", "age_days", "tries"],
           [("age_days", DESC), ("queue_id", ASC)]),
 }
+ISSUES = "wms-stock-issues"
+PAGE_OF = {      # размер страницы по умолчанию для отдельных таблиц (остальные — PAGE); все строки всё равно выводятся, это только стартовая страница
+    (ISSUES, 'Проблемные остатки по зонам'): 20,      # 14 зон целиком на одной странице
+    (ISSUES, 'Остатки по причинам'): 50, (ISSUES, 'Отрицательные остатки'): 50, (ISSUES, 'Непригодный товар'): 50,
+    (ISSUES, 'Резерв: ошибка запаса и другие причины'): 50,
+}
+SHOW_COLS = {    # столбец, скрытый технически, показать пользователю под понятным названием (customColumnName; сортировка идёт по исходному имени)
+    (ISSUES, 'Отрицательные остатки'): {"Номер записи": "Номер записи остатка"},
+    (ISSUES, 'Непригодный товар'): {"Номер записи": "Номер записи остатка"},
+}
 RAW_KEEP = {      # уже «сырые» таблицы: только сортировка
+    (ISSUES, 'Проблемные остатки по зонам'): [("Ячеек с проблемами", DESC), ("Отрицательных", DESC), ("Непригодных", DESC), ("С причиной резерва", DESC), ("Зона", ASC)],
     ('wms-stock-issues', 'Отрицательные остатки'): [("Количество", ASC), ("Ячейка", ASC), ("Код товара", ASC), ("Номер записи", ASC)],
     ('wms-stock-issues', 'Непригодный товар'): [("Причина непригодности", ASC), ("Количество", DESC), ("Ячейка", ASC), ("Код товара", ASC), ("Номер записи", ASC)],
     ('wms-places', 'Зона: ряды (стеллажи)'): [("Ряд", ASC)],
@@ -107,7 +118,7 @@ def make_context(p, cols, metrics, orderby, paged):
     # интерфейс строит запрос из настроек графика сам
     flt = [{"col": f["subject"], "op": f["operator"], "val": f["comparator"]} for f in (p.get("adhoc_filters") or [])
            if f.get("expressionType") == "SIMPLE" and f.get("subject") and f.get("operator") and "comparator" in f]
-    if paged: qs = [qobj(cols, metrics, orderby, PAGE, filters=flt), qobj(cols, metrics, [], ROWCAP, rowcount=True, filters=flt)]
+    if paged: qs = [qobj(cols, metrics, orderby, p.get("server_page_length") or PAGE, filters=flt), qobj(cols, metrics, [], ROWCAP, rowcount=True, filters=flt)]
     else: qs = [qobj(cols, metrics, orderby, p["row_limit"], filters=flt)]
     return {"datasource": ds, "force": False, "queries": qs, "form_data": p, "result_format": "json", "result_type": "full"}
 
@@ -155,15 +166,18 @@ for cid, x in charts.items():
         p["column_config"] = {k: v for k, v in (p.get("column_config") or {}).items() if k in qcols}
         # row_limit у страничной таблицы — это лимит запроса «сколько всего строк» (его берёт и выгрузка в Excel): должен быть большим,
         # иначе браузер считает «всего» равным ему и прячет варианты размера страницы. Размер страницы — server_page_length.
-        p.update(server_pagination=True, server_page_length=PAGE, row_limit=ROWCAP, include_search=True)
+        page_n = PAGE_OF.get(key, PAGE)
+        for c_, name_ in SHOW_COLS.get(key, {}).items():
+            if c_ in qcols: p["column_config"][c_] = dict(p["column_config"].get(c_, {}), visible=True, customColumnName=name_)
+        p.update(server_pagination=True, server_page_length=page_n, row_limit=ROWCAP, include_search=True)
     ctx = make_context(p, qcols, metrics, orderby, paged)
     if paged:
         # таблицы, где строк не больше одной страницы, — без страниц и поиска (иначе «Показать 0 записей на странице»). ВСЕ строки всё равно
         # выводятся (лимит 100 млн); страницы включатся сами при следующем запуске finalize.py, когда строк станет больше страницы
         st_, d_ = s.call("POST", "/api/v1/chart/data", dict(ctx, queries=[ctx["queries"][1]]))
         try: n_ = d_["result"][0]["data"][0]["rowcount"]
-        except Exception: n_ = PAGE + 1
-        if n_ <= PAGE:
+        except Exception: n_ = page_n + 1
+        if n_ <= page_n:
             p.update(server_pagination=False, include_search=False, page_length=0, row_limit=ROWCAP)
             paged = False; ctx = make_context(p, qcols, metrics, orderby, False)
     plan[cid] = (x, old, p, ctx, paged)

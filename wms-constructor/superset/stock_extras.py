@@ -126,7 +126,7 @@ def add_row(children):
 
 
 add_row([("md", STRIP1, 12, 9)])
-add_row([("chart", units, 12, 40)])   # 40*8=320 px: заголовок, строка поиска и 4 единицы без ползунка (запас на 1–2 новые единицы)
+add_row([("chart", units, 12, 34)])   # 34*8=272 px: заголовок и 4 единицы без ползунка (~200 px), запас на 2 новые единицы; строки поиска нет (paginate_tables.py убирает её у малых таблиц)
 add_row([("md", STRIP2, 12, 14)])   # 14*8=112 px: подсказка в 3–4 строки не обрезается
 add_row([("chart", b, 4, 18) for b in big if b])
 add_row([("chart", c, 6, 50) for c in (zones, free) if c])

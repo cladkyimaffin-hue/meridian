@@ -91,7 +91,11 @@ if prod:
     print(f"  «Остатки по товарам»: + Резерв, Ячеек; клики выключены (#{prod})")
     if APPLY: put(prod, None, p)
 CELL_COLS = ["Зона ячеек", "Код ячейки", "Код товара", "Наименование товара", "Единица измерения", "Количество", "Свободный остаток", "Резерв", "Идентификатор остатка"]
-cells = ensure("Остатки по ячейкам", "table", dict(TABLE, query_mode="raw", all_columns=CELL_COLS, groupby=[], metrics=[], column_config={"Идентификатор остатка": {"visible": False}}))
+# сводно: одна строка на ячейку + товар + единицу (записи остатка одной ячейки суммируются; отдельные записи — в «Содержимое выбранной ячейки»)
+CELL_GROUP = ["Зона ячеек", "Код ячейки", "Код товара", "Наименование товара", "Единица измерения"]
+cells = ensure("Остатки по ячейкам", "table", dict(TABLE, query_mode="aggregate", groupby=CELL_GROUP, all_columns=[],
+               metrics=[simple("qty", "SUM", "Количество"), simple("qty_free", "SUM", "Свободно"), simple("qty_reserved", "SUM", "Резерв"), sql_metric("COUNT(1)", "Записей")],
+               timeseries_limit_metric=KEY("MIN([loc_code])"), order_desc=False, column_config={}))
 
 DETAIL = ensure("Содержимое выбранной ячейки", "table", dict(TABLE, query_mode="raw", all_columns=CELL_COLS, groupby=[], metrics=[], column_config={}))   # отдельные записи остатка, «Идентификатор остатка» виден
 

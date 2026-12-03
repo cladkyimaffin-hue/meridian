@@ -4,8 +4,8 @@
 Схема (одна «материнская» таблица, всё остальное её детали):
   ① ГЛАВНАЯ ТАБЛИЦА «Остатки по единицам измерения» — единственная, на которую реагируют клики: нажимаете на название единицы
      (штука, метр, пара, комплект) — ниже остаются остатки только по ней. Столбцы с числами не кликабельны (это агрегированная таблица).
-  ② ПОДРОБНОСТИ — плитки, столбики по зонам, «Остатки по товарам», «Остатки по ячейкам»: на клики НЕ реагируют (emit_filter выключен),
-     только показывают выбранное; ничего не выбрано — весь склад.
+  ② ПОДРОБНОСТИ — плитки, столбики по зонам, «Остатки по товарам», «Остатки по ячейкам», «Содержимое выбранной ячейки». Кто кого фильтрует, задаёт
+     stock_scopes.py (область действия кросс-фильтров; флаг emit_filter в этой версии Superset клики не ограничивает); ничего не выбрано — весь склад.
   Возврат к исходному виду: повторный клик по выбранной единице ИЛИ кнопка «↺ Показать весь склад» (открывает дашборд заново).
   Единицы измерения (штуки, метры, пары, комплекты) нигде не складываются между собой.
 Идемпотентно, по названиям, не по номерам. Только метаданные Superset. Запуск: SUPERSET_URL=... python3 stock_extras.py [--apply]
@@ -93,6 +93,8 @@ if prod:
 CELL_COLS = ["Зона ячеек", "Код ячейки", "Код товара", "Наименование товара", "Единица измерения", "Количество", "Свободный остаток", "Резерв", "Идентификатор остатка"]
 cells = ensure("Остатки по ячейкам", "table", dict(TABLE, query_mode="raw", all_columns=CELL_COLS, groupby=[], metrics=[], column_config={"Идентификатор остатка": {"visible": False}}))
 
+DETAIL = ensure("Содержимое выбранной ячейки", "table", dict(TABLE, query_mode="raw", all_columns=CELL_COLS, groupby=[], metrics=[], column_config={}))   # отдельные записи остатка, «Идентификатор остатка» виден
+
 if not APPLY: sys.exit("пробный прогон: ничего не записано")
 
 # --- раскладка: ① главная таблица, ② подробности
@@ -101,7 +103,7 @@ badge = lambda text, bg, fg: f'<span style="display:inline-block;padding:4px 12p
 STRIP1 = (f'<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:12px 16px;border-radius:14px;background:linear-gradient(90deg,{RED[0]},{RED[1]});color:#fff;font-size:15px">'
           + badge("① ГЛАВНАЯ ТАБЛИЦА", "#fff", RED[0]) + '<span>Нажмите на <b>название единицы</b> — ниже останутся остатки только по ней.</span></div>')
 STRIP2 = (f'<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:12px 16px;border-radius:14px;background:{COL[2]};color:{COL[0]};border:2px dashed {COL[1]};font-size:14px;line-height:1.4">'
-          + badge("② ПОДРОБНОСТИ", COL[0], "#fff") + '<span>Ниже только выбранное; ничего не выбрано — весь склад. Здесь нажатия ничего не меняют. Снять выбор: ещё раз нажмите на единицу или «↺ Показать весь склад» вверху.</span></div>')
+          + badge("② ПОДРОБНОСТИ", COL[0], "#fff") + '<span>Ниже только выбранное; ничего не выбрано — весь склад. Нажмите на товар — в «Остатки по ячейкам» останутся его ячейки; нажмите на ячейку — в «Содержимое выбранной ячейки» останутся её записи. Главная таблица от этого не меняется. Снять выбор: ещё раз нажмите на то же значение или «↺ Показать весь склад» вверху.</span></div>')
 
 full = s.call("GET", f"/api/v1/dashboard/{DID}")[1]["result"]; pos = json.loads(full["position_json"])
 for k in [k for k, v in pos.items() if isinstance(v, dict) and (v.get("type") == "CHART" or (v.get("type") == "ROW" and k != "ROW-NAVBAR") or k.startswith("MARKDOWN-stock-"))]: del pos[k]
@@ -126,6 +128,7 @@ add_row([("chart", b, 4, 18) for b in big if b])
 add_row([("chart", c, 6, 50) for c in (zones, free) if c])
 add_row([("chart", prod, 12, 60)] if prod else [])
 add_row([("chart", cells, 12, 60)] if cells else [])
+add_row([("chart", DETAIL, 12, 60)] if DETAIL else [])
 pos["GRID_ID"]["children"] = rows
 st, r = s.call("PUT", f"/api/v1/dashboard/{DID}", {"position_json": json.dumps(pos, ensure_ascii=False)}); print("раскладка: HTTP", st)
 here = os.path.dirname(os.path.abspath(__file__))

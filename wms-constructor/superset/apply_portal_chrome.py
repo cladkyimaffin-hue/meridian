@@ -60,7 +60,8 @@ by_slug = {d["slug"]: d for d in r.get("result", []) if d.get("slug")}
 # Особые элементы шапки и оформления отдельных дашбордов
 RIGHT_BUTTON = {"wms-stock-parallel": ("↺ Показать весь склад", "/superset/dashboard/wms-stock-parallel/?standalone=2")}   # возврат к исходному виду
 MASTER_TABLE = {"wms-stock-parallel": ("Главная таблица: остатки по единицам измерения", "Требует внимания"),
-                "wms-stock-issues": ("Проблемные остатки по зонам", "Требует внимания")}   # (название графика, тема цветов): красная гамма
+                "wms-stock-issues": ("Проблемные остатки по зонам", "Требует внимания"),
+                "wms-receipts": ("Список документов", "Требует внимания")}   # (название графика, тема цветов): красная гамма
 
 def put_banner(slug, theme):
     dash = by_slug.get(slug)

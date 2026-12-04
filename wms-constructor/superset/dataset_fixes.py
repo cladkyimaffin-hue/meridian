@@ -8,6 +8,7 @@
 6. Окна «последние 90/365 дней» заменены периодом из фильтра «Период» (по умолчанию — вся история).
 5. Заглушка «-» у поставщика, клиента и типа документа заменена на «(не указан)».
 4. «Обменные таблицы КМ»: понятное название первым, техническое имя (IFC_…) — последним столбцом «для специалистов».
+7. «Приходы»: в строки приходов (dm_receipt_lines) добавлены «Поставщик» и «Статус» документа — чтобы левые фильтры сужали и строки.
 
 Идемпотентен. Запуск: SUPERSET_URL=http://<адрес>:8088 python3 dataset_fixes.py
 """
@@ -110,3 +111,26 @@ if d and "log_line_id" not in d["sql"]:
         cols.append({"column_name": "log_line_id", "verbose_name": "Номер строки операции", "type": "BIGINT", "filterable": True, "groupby": True, "is_dttm": False})
         st, res = s.call("PUT", f"/api/v1/dataset/{i}", {"sql": new, "columns": cols}); print("  dm_movement: + log_line_id", "ОК" if st < 300 else "ОШИБКА " + clean(res)[:150])
 elif d: print("  dm_movement: log_line_id уже есть")
+
+# 7) «Приходы»: поставщик и статус документа в строках приходов (решение заказчика 2026-12-04): фильтр Superset действует на набор, где есть столбец
+#    с таким же именем, поэтому левые фильтры «Поставщик» и «Статус» теперь сужают и «Строки приходов». Те же соединения, что в dm_receipts
+#    (там документ даёт ровно одну строку, лишних строк не появляется). Столбцы добавляются отдельно, чтобы сохранились русские подписи.
+i, d = get("dm_receipt_lines")
+if d and " AS supplier" not in d["sql"]:
+    if "AS retained_qty" not in d["sql"] or re.search(r"\b(WHERE|GROUP\s+BY|ORDER\s+BY)\b", d["sql"], re.I):
+        print("  dm_receipt_lines: запрос изменился, поставщик/статус НЕ добавлены (нужна ручная правка)")
+    else:
+        SUP = "ISNULL(NULLIF(c.cmp_FullName, ''), ISNULL(c.cmp_ShortName, ISNULL(s.spl_Code, N'(не указан)')))"
+        STA = "LTRIM(RTRIM(ISNULL(m.msg_Greek, ps.pst_MessageCode)))"
+        new = d["sql"].replace("AS retained_qty", f"AS retained_qty,\n       {SUP} AS supplier,\n       {STA} AS status", 1).rstrip() + (
+            "\nLEFT JOIN dbo.LV_Supplier s ON s.spl_ID = r.rct_SupplierID"
+            "\nLEFT JOIN dbo.LV_Company c ON c.cmp_ID = s.spl_CompanyID"
+            "\nLEFT JOIN dbo.LV_ProgressStatus ps ON ps.pst_ID = r.rct_ProgressID"
+            "\nLEFT JOIN dbo.LV_Messages m ON m.msg_code = ps.pst_MessageCode AND m.msg_languageID = 4")
+        keep = ("id", "column_name", "verbose_name", "type", "filterable", "groupby", "is_dttm", "expression", "description")
+        cols = [{k: c[k] for k in keep if k in c} for c in d["columns"]]
+        cols += [{"column_name": "supplier", "verbose_name": "Поставщик", "type": "VARCHAR", "filterable": True, "groupby": True, "is_dttm": False},
+                 {"column_name": "status", "verbose_name": "Статус", "type": "VARCHAR", "filterable": True, "groupby": True, "is_dttm": False}]
+        st, res = s.call("PUT", f"/api/v1/dataset/{i}", {"sql": new, "columns": cols})
+        print("  dm_receipt_lines: + поставщик, статус", "ОК" if st < 300 else "ОШИБКА " + clean(res)[:200])
+elif d: print("  dm_receipt_lines: поставщик и статус уже есть")

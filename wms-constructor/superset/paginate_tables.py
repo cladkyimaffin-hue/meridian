@@ -94,7 +94,7 @@ SORT_KEY_200 = {"expressionType": "SQL", "sqlExpression": "MAX(CONCAT(product_co
 
 s = SS()
 st, r = 200, {"result": s.list_all("/api/v1/chart/", "id,slice_name,viz_type,params,datasource_id,query_context")}   # не page_size:200: сервер отдаёт максимум 100
-charts = {x["id"]: x for x in r["result"] if x["viz_type"] == "table"}
+charts = {x["id"]: x for x in r["result"] if x["viz_type"] == "table" and not json.loads(x["params"] or "{}").get("wms_skip_paginate")}   # метки «Показано …» (receipts_extras.py) — таблицы из одной строки, им страницы не нужны
 # ключ графика = (slug дашборда, название): номера графиков меняются при пересборке построителями
 KEY_OF = {}
 for _d in s.call("GET", "/api/v1/dashboard/?q=(page_size:100,columns:!(id,slug))")[1]["result"]:

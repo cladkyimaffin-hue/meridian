@@ -96,9 +96,9 @@ def add_row(children):
         pos[rid]["children"].append(cid)
 add_row([("chart", ST, 4, 60), ("chart", TY, 4, 60), ("chart", SUP, 4, 60)])   # источники: клик сужает «Список документов»; 60 — как нужно таблице поставщиков (ровный нижний край)
 add_row([("md", HINT, 12, 8)])                                                  # 8*8 = 64 px: подсказка в 1–2 строки
-add_row([("chart", LBL_LIST, 12, 12)])                                           # что сужает список документов
+add_row([("chart", LBL_LIST, 12, 16)])                                           # что сужает список документов
 add_row([("chart", LIST, 12, 60)])                                              # материнская таблица
-add_row([("chart", LBL_LINES, 12, 12)])                                          # что сужает строки приходов
+add_row([("chart", LBL_LINES, 12, 16)])                                          # что сужает строки приходов
 add_row([("chart", LINES, 12, 60)])                                             # детали
 pos["GRID_ID"]["children"] = rows
 if json.dumps(pos, sort_keys=True) == old: print("раскладка уже такая: изменений нет")

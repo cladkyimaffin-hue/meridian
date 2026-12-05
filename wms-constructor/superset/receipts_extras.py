@@ -32,7 +32,20 @@ RED = D.THEMES["Требует внимания"]
 
 # 1) параметры блоков: клики исходят только от источников и списка; «По типам» — вертикальные столбцы (см. выше)
 EMIT = {ST: True, TY: True, SUP: True, LIST: True, LINES: False}
-PARAMS = {TY: {"orientation": "vertical"}}
+# цвета (решение заказчика 2026-12-05): у каждого статуса и типа свой цвет — на графике, в строках списка и в метках; выбор одного столбца сужает таблицу до него,
+# и таблица получается цвета выбранного: строка списка тонируется по СТАТУСУ, ячейка «Тип прихода» красится по ТИПУ (больше одного цвета на строку правила Superset не дают)
+STATUS_COLORS = {"Выполнен": "#2E8B3E", "В работе": "#2F7FD1", "В ожидании": "#F0A92E", "Приостановлен": "#8A8F98", "Отменен": "#C0392B"}
+TYPE_COLORS = {"Закупка у поставщика": "#6A1B9A", "Собственное производство": "#00838F", "Давальческое производство": "#AD1457", "Перемещение": "#5D4037",
+               "Комплектация": "#9E9D24", "Возврат": "#E64A19", "Из производства": "#283593", "(не указан)": "#90A4AE"}
+def tint(h, a):   # смесь цвета с белым: a — доля цвета
+    r, g, b = (int(h[i:i + 2], 16) for i in (1, 3, 5)); f = lambda c: round(255 - (255 - c) * a)
+    return "#%02X%02X%02X" % (f(r), f(g), f(b))
+def cf(column, colors, a, row=False):   # условное форматирование таблицы по тексту ячейки (оператор «содержит»: полные названия друг в друге не встречаются)
+    return [{"column": column, "operator": "containing", "targetValue": v, "colorScheme": tint(c, a), "toAllRow": row, "toTextColor": False} for v, c in colors.items()]
+CF_LIST = cf("Статус", STATUS_COLORS, 0.28, row=True) + cf("Тип прихода", TYPE_COLORS, 0.5)   # правила типа — после строковых, чтобы ячейка типа была ярче строки
+CF_LABEL = cf("Выбран статус", STATUS_COLORS, 0.5) + cf("Выбран тип прихода", TYPE_COLORS, 0.5)
+BAR = {"stack": "Stack", "only_total": True, "show_value": True}   # столбец на категорию (ряд = сама категория → свой цвет и настоящая легенда); число над столбцом
+PARAMS = {TY: dict(BAR, orientation="vertical", groupby=["Тип прихода"]), ST: dict(BAR, groupby=["Статус"]), LIST: {"conditional_formatting": CF_LIST}}
 changed = False
 for name, cid in I.items():
     p = json.loads(s.call("GET", f"/api/v1/chart/{cid}")[1]["result"]["params"]); new = dict(p, emit_filter=EMIT[name])
@@ -56,7 +69,7 @@ LABEL_TABLE = {"viz_type": "table", "query_mode": "aggregate", "groupby": [], "a
                "include_search": False, "page_length": 0, "show_cell_bars": False, "color_pn": False, "align_pn": False, "table_timestamp_format": "smart_date",
                "emit_filter": False, "time_range": "No filter", "order_desc": False, "wms_skip_paginate": True}
 def ensure_label(name, ds_name, metrics):
-    want = dict(LABEL_TABLE, datasource=f"{dsid[ds_name]}__table", metrics=metrics)
+    want = dict(LABEL_TABLE, datasource=f"{dsid[ds_name]}__table", metrics=metrics, conditional_formatting=CF_LABEL)
     cid = charts.get(name)
     if cid:
         ch = s.call("GET", f"/api/v1/chart/{cid}")[1]["result"]; cur = json.loads(ch["params"])
@@ -78,6 +91,16 @@ I[LBL_LINES], c2 = ensure_label(LBL_LINES, "dm_receipt_lines",
     [met("Строк", "COUNT(1)"), met("Документов", "COUNT(DISTINCT receipt_code)"), met("Выбран документ", ONEV("receipt_code")), met("Выбран поставщик", ONEV("supplier")),
      met("Выбран статус", ONEV("status")), met("Выбран тип прихода", ONEV("receipt_type"))])
 changed = changed or c1 or c2
+
+# 1в) цвета на уровне дашборда (label_colors): «Выполнен» зелёный и «Закупка у поставщика» фиолетовый на всех графиках, существующие цвета не трогаем
+if True:   # читается всегда, запись только с --apply
+    full0 = s.call("GET", f"/api/v1/dashboard/{DID}")[1]["result"]; md0 = json.loads(full0["json_metadata"])
+    want_lc = dict(md0.get("label_colors") or {}, **STATUS_COLORS, **TYPE_COLORS)
+    if md0.get("label_colors") != want_lc:
+        print("  цвета дашборда: добавляю цвета статусов и типов"); changed = True
+        if APPLY:
+            st, r = s.call("PUT", f"/api/v1/dashboard/{DID}", {"json_metadata": json.dumps(dict(md0, label_colors=want_lc), ensure_ascii=False)}); print("  запись цветов: HTTP", st)
+    else: print("  цвета дашборда уже такие")
 
 # 2) раскладка
 full = s.call("GET", f"/api/v1/dashboard/{DID}")[1]["result"]; pos = json.loads(full["position_json"]); old = json.dumps(pos, sort_keys=True)

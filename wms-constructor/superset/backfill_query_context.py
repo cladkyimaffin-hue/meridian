@@ -40,6 +40,7 @@ def build_queries(params: dict) -> list[dict]:
         row_limit = params.get("row_limit", 100)
     else:
         columns = [params["x_axis"]] if params.get("x_axis") else []
+        columns += [g for g in (params.get("groupby") or []) if g not in columns]   # измерения рядов (столбцы разных цветов): как строит запрос интерфейс
         metrics = params.get("metrics") or ([params["metric"]] if params.get("metric") else [])
         row_limit = params.get("row_limit", 100)
 

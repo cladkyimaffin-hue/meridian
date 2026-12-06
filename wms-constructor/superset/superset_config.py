@@ -122,6 +122,11 @@ def FLASK_APP_MUTATOR(app):  # noqa: N802 — имя задано конфиго
             return None
 
         path = request.path or "/"
+        # Интерфейс Superset 6 при показе дашборда с именованными цветами рядов пытается сохранить карту цветов (PUT /api/v1/dashboard/<id>/colors).
+        # У анонима права записи нет: API отвечает 401, а интерфейс на любой 401 уводит на /login (на порту 8090 закрыт) — «Страница недоступна
+        # в режиме просмотра» (сбой 2026-12-05 после раскраски «Приходов»). Аноним ничего записать не может, поэтому отвечаем «успешно» и не пишем.
+        if request.method == "PUT" and re.match(r"^/api/v1/dashboard/[^/]+/colors/?$", path):
+            return jsonify({"message": "OK"}), 200
         if _portal_allowed(path):
             return None
 

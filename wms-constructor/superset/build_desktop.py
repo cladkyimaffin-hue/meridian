@@ -21,9 +21,11 @@
 проксирует на superset-viewer:8090 (единый список закрытых адресов остаётся там). X-Frame-Options:
 SAMEORIGIN от Superset разрешает показ с того же адреса.
 
-Состав ярлыков берётся из CARDS в build_home.py (читается как текст, build_home не запускается),
-цвета тем — из sdesign.THEMES. Ярлык-ссылка только у существующего опубликованного дашборда,
-остальные серые «скоро».
+Вкладка «Ярлыки» (с 2026-12-08): ОДНА панель «Таблицы», один ярлык = одна таблица (список PANELS ниже).
+Ярлык-ссылка только у существующего опубликованного дашборда, остальные серые «скоро».
+CARDS из build_home.py (читается как текст, build_home не запускается) используется только для
+названий вкладок ВСЕХ прежних отчётов: через «Подробно» и ссылки внутри отчётов они по-прежнему
+открываются во вкладках, хотя ярлыков на «Ярлыках» у них больше нет.
 
 Запуск (на wmssql, в каталоге superset):
     SUPERSET_URL=http://<адрес>:8088 python3 build_desktop.py
@@ -32,7 +34,6 @@ SAMEORIGIN от Superset разрешает показ с того же адре
 import ast, html, json, os, sys
 
 from sscli import SS, clean
-import sdesign as D
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "desktop", "index.html")
@@ -46,6 +47,7 @@ ICONS = {  # slug дашборда -> значок (эмодзи: ничего �
     "tasks-pilot": "✅", "wms-staff-workload": "👷",
     "wms-movement": "🔄", "wms-product-movement": "🔎",
     "wms-exchange": "🔁", "wms-reconcile-orders": "⚖️", "wms-km": "🏷️",
+    "wms-manual-ops": "✍️", "wms-system-ops": "⚙️", "wms-cell-slice": "🗃️",
 }
 
 
@@ -64,6 +66,16 @@ if st >= 300:
     sys.exit("список дашбордов: " + clean(r)[:300])
 dash = {d["slug"]: d for d in r.get("result", []) if d.get("slug")}
 ready = lambda slug: bool(slug and dash.get(slug) and dash[slug].get("published"))
+
+# Панели вкладки «Ярлыки»: (название, пояснение, (тёмный, светлый, фон), [(название ярлыка, slug дашборда)]).
+# slug рабочие: дашборд с таким slug, когда будет построен и опубликован, сам станет ссылкой после build_desktop.py.
+PANELS = [
+    ("Таблицы", "Одна таблица — один ярлык. Серый ярлык («скоро») — таблица ещё не построена.",
+     ("#1F3A5F", "#3C78B8", "#EAF1F9"),
+     [("Не системные операции", "wms-manual-ops"),
+      ("Системные операции", "wms-system-ops"),
+      ("Срез по ячейкам", "wms-cell-slice")]),
+]
 
 CSS = """
 *{box-sizing:border-box}
@@ -110,6 +122,7 @@ noscript{display:block;background:#FFF3CD;padding:10px 16px;border-radius:10px;m
 """
 
 TITLES = {slug: title for _t, _d, items in CARDS for title, slug in items if ready(slug)}
+TITLES.update({slug: title for _n, _d, _c, items in PANELS for title, slug in items if ready(slug)})
 
 JS = """
 (function(){
@@ -254,8 +267,7 @@ JS = """
 
 parts = []
 report = []
-for theme, desc, items in CARDS:
-    dark, light, bg, _pal = D.THEMES[theme]
+for theme, desc, (dark, light, bg), items in PANELS:
     tiles = []
     for title, slug in items:
         ico = ICONS.get(slug, "📄")
@@ -281,7 +293,7 @@ PAGE = """<!doctype html>
 <div id="msg" hidden></div>
 <div class="wrap" id="tilesView">
 <div class="banner">Склад АО «Меридиан»: отчёты</div>
-<div class="hint">Нажмите на значок, чтобы открыть отчёт во вкладке. Открытый отчёт остаётся во вкладке, пока вы её не закроете (×). Кнопка ↻ в названии вкладки заново берёт данные из системы WMS.</div>
+<div class="hint">Нажмите на значок, чтобы открыть таблицу во вкладке. Открытый отчёт остаётся во вкладке, пока вы её не закроете (×). Кнопка ↻ в названии вкладки заново берёт данные из системы WMS.</div>
 <noscript>Для работы страницы включите JavaScript в браузере.</noscript>
 %s
 </div>

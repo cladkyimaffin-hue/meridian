@@ -66,6 +66,10 @@
 | [W] | правка `superset/superset_config.py` (кэш `FileSystemCache` на томе `superset_home`; `ROW_LIMIT = 100000`) и `docker restart superset` | общий кэш для 2 воркеров, состояние фильтров хранится сутки; перезапуск ~1 минута; откат: вернуть файл из `/opt/wms-constructor-secrets/backups/` и перезапустить |
 | [R] | `curl -s -o /dev/null -w '%{http_code}' "http://<адрес>:8090/superset/dashboard/<slug>/?standalone=2"` | проверка анонимного просмотра конкретного отчёта (ждём 200) |
 | [R] | `curl -s -o /dev/null -w '%{http_code}' http://<адрес>:8090/api/v1/dataset/18` | проверка, что данные и редакторы для анонима закрыты (ждём 403) |
+| [W] | `SUPERSET_URL=http://<адрес>:8088 python3 superset/build_desktop.py` | пересобрать страницу с вкладками `superset/desktop/index.html` (ярлыки из `CARDS` в `build_home.py`); перезапуск контейнера не нужен; откат: `git checkout` прежней версии файла и запуск снова |
+| [W] | `docker compose up -d --no-deps --force-recreate superset-desktop` (в `superset/`) | создать или пересоздать только контейнер страницы 8091 (после правки `Caddyfile.desktop` или `docker-compose.yml`; без `--force-recreate` compose может оставить старую конфигурацию); `superset-viewer` и 8090 не затрагивает |
+| [R] | `curl -s -o /dev/null -w '%{http_code}' http://<адрес>:8091/` и то же для `/sqllab/` | проверка страницы 8091 и защиты через неё (ждём 200 и 403) |
+| [D] | `docker compose rm -sf superset-desktop` (в `superset/`) | остановить и удалить контейнер страницы 8091; 8090 не затрагивается; вернуть: `up -d --no-deps superset-desktop` |
 
 **Порядок полной пересборки отчётов** (важен: шаги 3 и 4 восстанавливают то, что стирают построители):
 

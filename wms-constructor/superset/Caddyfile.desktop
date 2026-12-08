@@ -1,0 +1,23 @@
+# Единая точка входа для отчётов (порт 8091): страница с вкладками «Ярлыки» и «Подробно»
+# (статичный файл из /srv) + всё остальное проксируется на superset-viewer:8090.
+#
+# Список закрытых адресов и белый список PORTAL_ALLOW остаются единственными (в Caddyfile.viewer и
+# superset_config.py): здесь они не дублируются, запросы к ним проходят через superset-viewer.
+# Фрейм страницы и отчёт с одного адреса, поэтому X-Frame-Options: SAMEORIGIN от Superset его не блокирует.
+{
+	admin off
+	auto_https off
+}
+
+:8091 {
+	@shell path / /index.html
+	handle @shell {
+		root * /srv
+		rewrite * /index.html
+		header Cache-Control "no-cache"
+		file_server
+	}
+	handle {
+		reverse_proxy superset-viewer:8090
+	}
+}

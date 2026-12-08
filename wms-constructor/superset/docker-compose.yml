@@ -50,6 +50,20 @@ services:
       - "${BIND_ADDR:-127.0.0.1}:8090:8090"
     mem_limit: 96m
 
+  # Единая страница отчётов с вкладками «Ярлыки»/«Подробно»: порт 8091 (оболочка + прокси на superset-viewer; 8090 не затрагивает)
+  superset-desktop:
+    image: caddy:2
+    container_name: superset-desktop
+    restart: unless-stopped
+    depends_on:
+      - superset-viewer
+    volumes:
+      - ./Caddyfile.desktop:/etc/caddy/Caddyfile:ro
+      - ./desktop:/srv:ro
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:8091:8091"
+    mem_limit: 64m
+
 volumes:
   superset_pg:
   superset_home:

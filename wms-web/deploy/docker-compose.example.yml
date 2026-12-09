@@ -1,0 +1,22 @@
+# ЧЕРНОВИК, не проверен (UNVERIFIED).
+# Перед запуском: cp Caddyfile.example Caddyfile; cp .env.example .env; задать BIND_ADDR.
+# Файл с настройками БД лежит ВНЕ репозитория.
+services:
+  backend:
+    build: ../backend
+    env_file: /opt/wms-web-secrets/app.env
+    expose:
+      - "8000"
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2
+    # Docker обходит ufw: порт привязываем к адресу локальной сети, не к 0.0.0.0
+    ports:
+      - "${BIND_ADDR:?задайте BIND_ADDR в deploy/.env}:8095:8095"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../frontend/dist:/srv/frontend:ro
+    depends_on:
+      - backend
+    restart: unless-stopped

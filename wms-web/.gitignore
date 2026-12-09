@@ -1,0 +1,31 @@
+# Секреты и локальные настройки
+.env
+*.env
+!.env.example
+deploy/.env
+deploy/Caddyfile
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Frontend
+node_modules/
+frontend/dist/
+
+# Служебное
+out/
+.vscode/
+.idea/
+
+# Руководство вендора: оригиналы вне репозитория (см. docs/DECISIONS.md)
+*.pdf
+*.docx
+docs/manual/raw/
+
+# Локальные выгрузки, не предназначенные для публикации
+docs/db/private/

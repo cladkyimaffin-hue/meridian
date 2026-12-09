@@ -1,0 +1,16 @@
+# ЧЕРНОВИК, не проверен (UNVERIFIED). Скопировать в Caddyfile (в .gitignore).
+# Порт 8095 выбран как свободный по документации; проверить на сервере (ss -ltn).
+# Доступ из локальной сети; HTTPS и имя сайта - отдельное решение.
+:8095 {
+	encode gzip
+
+	handle /api/* {
+		reverse_proxy backend:8000
+	}
+
+	handle {
+		root * /srv/frontend
+		try_files {path} /index.html
+		file_server
+	}
+}

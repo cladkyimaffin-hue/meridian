@@ -80,47 +80,47 @@ PANELS = [
 ]
 
 CSS = """
+/* Оформление по образцу 1С (Бухгалтерия, «Такси»), цвета измерены по скриншоту заказчика 2026-12-09:
+   боковая панель #FCEE9E, основная кнопка #FFE534, выделенная строка #FFF2C9, акцент рамки #F8C830, линия активной вкладки #238259,
+   фон полос и шапки таблицы #F2F2F4, рамки #CECCCF, шрифт Arial. Расположение элементов не менялось, только оформление. */
 *{box-sizing:border-box}
 html,body{height:100%}
-body{margin:0;padding-top:42px;background:#F4F5F7;color:#1F2A3A;font-family:'Segoe UI',Inter,Arial,sans-serif}
+body{margin:0;padding-top:42px;background:#FFFFFF;color:#333333;font-family:Arial,"Helvetica Neue",Helvetica,sans-serif;font-size:13px}
 body.fm{overflow:hidden}
-#bar{position:fixed;top:0;left:0;right:0;height:42px;display:flex;align-items:flex-end;gap:4px;padding:0 10px;
- background:#DCE2EB;z-index:10;overflow-x:auto;white-space:nowrap}
-.tab{display:flex;align-items:center;height:34px;border-radius:10px 10px 0 0;background:#EEF1F6;color:#44546A;
- font-weight:600;flex:0 0 auto}
-.tab:hover{background:#F7F8FB}
-.tab.on{background:#fff;color:#1F3A5F;box-shadow:0 3px 0 #3C78B8 inset}
-.tl{display:block;padding:0 14px;line-height:34px;color:inherit;text-decoration:none;max-width:240px;
- overflow:hidden;text-overflow:ellipsis}
-.tb{border:0;background:none;color:#6B778A;font-size:16px;cursor:pointer;padding:0 7px;height:34px;line-height:34px}
-.tb:hover{color:#B3263E;background:rgba(0,0,0,.06)}
-.tb[data-a=r]:hover{color:#1F3A5F}
-#msg{position:fixed;top:48px;left:50%;transform:translateX(-50%);background:#FFF3CD;color:#5C4A00;padding:8px 16px;
- border-radius:10px;box-shadow:0 3px 10px rgba(0,0,0,.2);z-index:20}
+#bar{position:fixed;top:0;left:0;right:0;height:42px;display:flex;align-items:flex-end;gap:0;padding:0 6px;
+ background:#F2F2F4;border-bottom:1px solid #CECCCF;z-index:10;overflow-x:auto;white-space:nowrap}
+.tab{display:flex;align-items:center;height:36px;background:transparent;color:#333333;border-right:1px solid #DDDDE0;flex:0 0 auto}
+.tab:hover{background:#E9E9EC}
+.tab.on{background:#FFFFFF;color:#000000;box-shadow:inset 0 -3px 0 #238259;border-right-color:#CECCCF}
+.tl{display:block;padding:0 14px;line-height:36px;color:inherit;text-decoration:none;max-width:240px;overflow:hidden;text-overflow:ellipsis}
+.tb{border:0;background:none;color:#8A8A8A;font-family:inherit;font-size:15px;cursor:pointer;padding:0 7px;height:36px;line-height:36px}
+.tb:hover{color:#000000;background:#E0E0E4}
+.tb[data-a=x]:hover{color:#B3263E}
+#msg{position:fixed;top:48px;left:50%;transform:translateX(-50%);background:#FFF2C9;color:#333333;border:1px solid #F8C830;padding:8px 16px;
+ border-radius:3px;box-shadow:0 2px 8px rgba(0,0,0,.18);z-index:20}
 #msg[hidden]{display:none}
 .wrap{max-width:1500px;margin:0 auto;padding:14px 18px 28px}
 body.fm #tilesView{display:none}
-.banner{display:flex;align-items:center;justify-content:center;height:64px;border-radius:14px;
- background:linear-gradient(90deg,#1F3A5F,#3C78B8);color:#fff;font-size:30px;font-weight:700;
- box-shadow:0 3px 10px rgba(31,58,95,.25)}
-.hint{background:#fff;border-radius:12px;padding:12px 18px;color:#5A6678;text-align:center;margin:14px 0 16px}
-.group{background:#fff;border-radius:14px;padding:14px 16px 16px;margin-bottom:14px;border-left:8px solid var(--c1)}
-.group h2{margin:0 0 4px;font-size:19px;color:var(--c1)}
-.group p{margin:0 0 12px;color:#6B778A;font-size:13px}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:12px}
-.tile{display:flex;flex-direction:column;align-items:center;text-align:center;padding:12px 6px 10px;border-radius:12px;
- text-decoration:none;color:#1F2A3A;border:1px solid transparent;transition:background .15s,border-color .15s,transform .15s}
-.tile:hover{background:var(--bg);border-color:var(--c2);transform:translateY(-2px)}
-.ico{display:flex;align-items:center;justify-content:center;width:68px;height:68px;border-radius:18px;font-size:36px;
- background:linear-gradient(145deg,var(--c1),var(--c2));box-shadow:0 3px 8px rgba(0,0,0,.18)}
-.lbl{margin-top:9px;font-size:14px;font-weight:600;line-height:1.25}
-.soon{opacity:.45;cursor:default;filter:grayscale(1)}
-.soon:hover{background:none;border-color:transparent;transform:none}
-.soon small{margin-top:3px;font-size:11px;color:#6B778A}
+.banner{display:flex;align-items:center;justify-content:center;height:56px;border:1px solid #E6D77C;border-radius:3px;
+ background:#FCEE9E;color:#000000;font-size:22px;font-weight:400}
+.hint{background:#FFFFFF;border:1px solid #CECCCF;border-radius:3px;padding:10px 16px;color:#404040;text-align:center;margin:12px 0 14px}
+.group{background:#FFFFFF;border:1px solid #CECCCF;border-left:4px solid #F8C830;border-radius:3px;padding:12px 16px 14px;margin-bottom:12px}
+.group h2{margin:0 0 4px;font-size:16px;font-weight:700;color:#000000}
+.group p{margin:0 0 10px;color:#666666;font-size:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:8px}
+.tile{display:flex;flex-direction:column;align-items:center;text-align:center;padding:10px 6px 8px;border-radius:3px;
+ text-decoration:none;color:#000000;border:1px solid transparent}
+.tile:hover{background:#FFF2C9;border-color:#F8C830}
+.ico{display:flex;align-items:center;justify-content:center;width:60px;height:60px;border-radius:4px;font-size:32px;
+ background:#FCEE9E;border:1px solid #E6D77C}
+.lbl{margin-top:8px;font-size:13px;font-weight:400;line-height:1.25}
+.soon{opacity:.5;cursor:default;filter:grayscale(1)}
+.soon:hover{background:none;border-color:transparent}
+.soon small{margin-top:3px;font-size:11px;color:#666666}
 #frames{position:fixed;top:42px;left:0;right:0;bottom:0;pointer-events:none}
-.fr{position:absolute;top:0;left:0;width:100%;height:100%;border:0;background:#fff;visibility:hidden}
+.fr{position:absolute;top:0;left:0;width:100%;height:100%;border:0;background:#FFFFFF;visibility:hidden}
 .fr.cur{visibility:visible;pointer-events:auto}
-noscript{display:block;background:#FFF3CD;padding:10px 16px;border-radius:10px;margin-bottom:12px}
+noscript{display:block;background:#FFF2C9;border:1px solid #F8C830;padding:10px 16px;border-radius:3px;margin-bottom:12px}
 """
 
 TITLES = {slug: title for _t, _d, items in CARDS for title, slug in items if ready(slug)}

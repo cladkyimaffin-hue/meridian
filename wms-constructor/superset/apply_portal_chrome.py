@@ -45,6 +45,7 @@ MAP = {
     "wms-reconcile-orders": "Обмен с 1С",
     "wms-km": "Обмен с 1С",
     "wms-cell-slice": "Остатки",
+    "wms-system-ops": "Задачи",
 }
 
 BANNER_ID = "MARKDOWN-NAVBAR"
@@ -64,7 +65,8 @@ RIGHT_BUTTON = {"wms-stock-parallel": ("↺ Показать весь склад
 MASTER_TABLE = {"wms-stock-parallel": ("Главная таблица: остатки по единицам измерения", "Требует внимания"),
                 "wms-stock-issues": ("Проблемные остатки по зонам", "Требует внимания"),
                 "wms-receipts": ("Список документов", "Требует внимания"),
-                "wms-cell-slice": ("Срез по ячейкам", "Требует внимания")}   # (название графика, тема цветов): красная гамма
+                "wms-cell-slice": ("Срез по ячейкам", "Требует внимания"),
+                "wms-system-ops": ("Системные операции", "Требует внимания")}   # (название графика, тема цветов): красная гамма
 
 def put_banner(slug, theme):
     dash = by_slug.get(slug)

@@ -54,12 +54,12 @@ noscript{display:block;background:#FFF3CD;padding:10px 16px;border-radius:10px;m
 <div class="banner">Склад АО «Меридиан»: отчёты</div>
 <div class="hint">Нажмите на значок, чтобы открыть таблицу во вкладке. Открытый отчёт остаётся во вкладке, пока вы её не закроете (×). Кнопка ↻ в названии вкладки заново берёт данные из системы WMS.</div>
 <noscript>Для работы страницы включите JavaScript в браузере.</noscript>
-<section class="group" style="--c1:#1F3A5F;--c2:#3C78B8;--bg:#EAF1F9"><h2>Таблицы</h2><p>Одна таблица — один ярлык. Серый ярлык («скоро») — таблица ещё не построена.</p><div class="grid"><span class="tile soon"><span class="ico">✍️</span><span class="lbl">Не системные операции</span><small>скоро</small></span><span class="tile soon"><span class="ico">⚙️</span><span class="lbl">Системные операции</span><small>скоро</small></span><span class="tile soon"><span class="ico">🗃️</span><span class="lbl">Срез по ячейкам</span><small>скоро</small></span></div></section>
+<section class="group" style="--c1:#1F3A5F;--c2:#3C78B8;--bg:#EAF1F9"><h2>Таблицы</h2><p>Одна таблица — один ярлык. Серый ярлык («скоро») — таблица ещё не построена.</p><div class="grid"><span class="tile soon"><span class="ico">✍️</span><span class="lbl">Не системные операции</span><small>скоро</small></span><span class="tile soon"><span class="ico">⚙️</span><span class="lbl">Системные операции</span><small>скоро</small></span><a class="tile" href="#r/wms-cell-slice"><span class="ico">🗃️</span><span class="lbl">Срез по ячейкам</span></a></div></section>
 </div>
 <div id="frames"></div>
 <script>
 (function(){
-  var TITLES = {"wms-attention": "Требует внимания", "wms-pulse": "Пульс склада", "wms-stock-parallel": "Остатки по товарам", "wms-stock-issues": "Остатки: проблемные", "wms-places": "Места хранения", "wms-inventory": "Инвентаризация ячеек", "wms-receipts": "Приходы", "wms-reconcile-receipts": "Сверка приходов с 1С", "wms-orders": "Расход: заказы и партии", "tasks-pilot": "Задачи склада", "wms-staff-workload": "Нагрузка по исполнителям", "wms-movement": "Движение товара", "wms-product-movement": "Движение по товару", "wms-exchange": "Обмен с 1С: очереди и ошибки", "wms-reconcile-orders": "Сверка расхода с 1С", "wms-km": "Маркировка КМ"};
+  var TITLES = {"wms-attention": "Требует внимания", "wms-pulse": "Пульс склада", "wms-stock-parallel": "Остатки по товарам", "wms-stock-issues": "Остатки: проблемные", "wms-places": "Места хранения", "wms-inventory": "Инвентаризация ячеек", "wms-receipts": "Приходы", "wms-reconcile-receipts": "Сверка приходов с 1С", "wms-orders": "Расход: заказы и партии", "tasks-pilot": "Задачи склада", "wms-staff-workload": "Нагрузка по исполнителям", "wms-movement": "Движение товара", "wms-product-movement": "Движение по товару", "wms-exchange": "Обмен с 1С: очереди и ошибки", "wms-reconcile-orders": "Сверка расхода с 1С", "wms-km": "Маркировка КМ", "wms-cell-slice": "Срез по ячейкам"};
   var HOME = '/superset/dashboard/home/?standalone=2';
   var MAX = 8;
   var body = document.body, bar = document.getElementById('bar'), frames = document.getElementById('frames'),
@@ -91,11 +91,14 @@ noscript{display:block;background:#FFF3CD;padding:10px 16px;border-radius:10px;m
         if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
         var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
         if (!a) return;
+        var raw = a.getAttribute('href') || '';
+        if (raw.charAt(0) === '#' || raw.toLowerCase().indexOf('javascript:') === 0) return;   // кнопки страниц таблиц (#page-N) и т.п. обрабатывает сам Superset
         var u;
         try { u = new URL(a.href, location.href); } catch (x) { return; }
         if (u.origin !== location.origin) return;
         var p = u.pathname.split('/');
         if (p[1] !== 'superset' || p[2] !== 'dashboard' || !p[3]) return;
+        if (p[3] === t.key) return;   // ссылка отчёта на самого себя: как обычно
         if (p[3] === 'home') {
           if (t.key === 'detail') return;
           e.preventDefault(); e.stopPropagation();

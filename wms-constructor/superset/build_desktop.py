@@ -13,6 +13,8 @@
 скрипт оболочки (фрейм и страница с одного адреса, поэтому доступ к его документу разрешён):
 «← Главная» возвращает на вкладку, откуда отчёт открыт; ссылка на отчёт открывает его новой
 вкладкой. При прямом открытии отчёта через 8090 кнопки работают как раньше.
+Не перехватываются: ссылки, начинающиеся с «#» (кнопки страниц таблиц Superset вида #page-N), и ссылка отчёта на самого себя
+(исправлено 2026-12-08: раньше такой перехват отменял клик и страницы таблиц во вкладках не переключались).
 
 Состояние в адресе: #tiles, #detail, #r/<slug> («Назад» и обновление страницы работают);
 список открытых отчётов хранит sessionStorage браузера (на время сессии).
@@ -158,11 +160,14 @@ JS = """
         if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
         var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
         if (!a) return;
+        var raw = a.getAttribute('href') || '';
+        if (raw.charAt(0) === '#' || raw.toLowerCase().indexOf('javascript:') === 0) return;   // кнопки страниц таблиц (#page-N) и т.п. обрабатывает сам Superset
         var u;
         try { u = new URL(a.href, location.href); } catch (x) { return; }
         if (u.origin !== location.origin) return;
         var p = u.pathname.split('/');
         if (p[1] !== 'superset' || p[2] !== 'dashboard' || !p[3]) return;
+        if (p[3] === t.key) return;   // ссылка отчёта на самого себя: как обычно
         if (p[3] === 'home') {
           if (t.key === 'detail') return;
           e.preventDefault(); e.stopPropagation();

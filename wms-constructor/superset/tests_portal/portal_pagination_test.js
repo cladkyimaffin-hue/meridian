@@ -1,0 +1,27 @@
+const {JSDOM}=require('jsdom'); const fs=require('fs'); const path=require('path');
+const html=fs.readFileSync(path.join(__dirname,'..','desktop','index.html'),'utf8');
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+let fails=0; const ok=(c,m)=>{console.log((c?'  ✓ ':'  ✗ ')+m); if(!c) fails++;};
+(async()=>{
+ const dom=new JSDOM(html,{runScripts:'dangerously',url:'http://portal.example:8091/',pretendToBeVisual:true,beforeParse(w){w.scrollTo=function(){};}});
+ const w=dom.window, d=w.document;
+ w.location.hash='#r/wms-cell-slice'; await sleep(40);
+ const fr=d.querySelector('#frames iframe.cur'); const fd=fr.contentDocument;
+ const BASE='http://portal.example:8091/superset/dashboard/wms-cell-slice/?standalone=2';
+ fd.open(); fd.write('<!doctype html><html><head><base href="'+BASE+'"></head><body><ul><li><a id="pg" href="#" role="button">2</a></li></ul><a id="lk" href="/superset/dashboard/wms-receipts/?standalone=2">Приходы</a><a id="self" href="/superset/dashboard/wms-cell-slice/?standalone=2">сам</a></body></html>'); fd.close();
+ fr.dispatchEvent(new w.Event('load'));
+ let reactGotClick=false, prevented=null;
+ const pg=fd.getElementById('pg'); pg.addEventListener('click',function(e){ reactGotClick=true; e.preventDefault(); });
+ const ev=new w.MouseEvent('click',{bubbles:true,cancelable:true,button:0}); pg.dispatchEvent(ev);
+ console.log('кнопка страницы: href="#" -> a.href =', pg.href);
+ ok(reactGotClick,'клик по кнопке страницы (href="#") доходит до обработчика Superset');
+ const tabsBefore=d.querySelectorAll('#bar .tab[data-key]').length;
+ fd.getElementById('lk').dispatchEvent(new w.MouseEvent('click',{bubbles:true,cancelable:true,button:0})); await sleep(40);
+ ok(w.location.hash==='#r/wms-receipts','ссылка на другой отчёт по-прежнему открывает его вкладку');
+ w.location.hash='#r/wms-cell-slice'; await sleep(40);
+ const fr2=d.querySelector('#frames iframe.cur'); const fd2=fr2.contentDocument; fd2.open(); fd2.write('<!doctype html><html><head><base href="'+BASE+'"></head><body><a id="self" href="/superset/dashboard/wms-cell-slice/?standalone=2">сам</a></body></html>'); fd2.close(); fr2.dispatchEvent(new w.Event('load'));
+ let selfNative=false; fd2.getElementById('self').addEventListener('click',function(e){ selfNative=true; e.preventDefault(); });
+ fd2.getElementById('self').dispatchEvent(new w.MouseEvent('click',{bubbles:true,cancelable:true,button:0}));
+ ok(selfNative,'ссылка отчёта на самого себя работает как обычно (не перехватывается)');
+ console.log(fails?('\nПРОВАЛЕНО: '+fails):'\nВСЕ ПРОВЕРКИ ПРОЙДЕНЫ'); process.exit(fails?1:0);
+})();

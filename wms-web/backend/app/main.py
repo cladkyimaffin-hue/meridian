@@ -1,0 +1,16 @@
+"""Точка входа: uvicorn app.main:create_app --factory."""
+from __future__ import annotations
+
+from fastapi import FastAPI
+
+from app.api.v1.health import router as health_router
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(
+        title="wms-web",
+        docs_url="/api/docs",
+        openapi_url="/api/openapi.json",
+    )
+    app.include_router(health_router, prefix="/api")
+    return app

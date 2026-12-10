@@ -44,8 +44,9 @@ MAP = {
     "wms-exchange": "Обмен с 1С",
     "wms-reconcile-orders": "Обмен с 1С",
     "wms-km": "Обмен с 1С",
-    "wms-cell-slice": "Остатки",
-    "wms-system-ops": "Задачи",
+    "wms-cell-slice": "1С",   # тема «1С»: оформление по образцу 1С, решение заказчика 2026-12-09 (sdesign.py)
+    "wms-system-ops": "1С",
+    "wms-manual-ops": "1С",   # будущая таблица «Не системные операции»: пока дашборда нет, он пропускается
 }
 
 BANNER_ID = "MARKDOWN-NAVBAR"
@@ -65,8 +66,9 @@ RIGHT_BUTTON = {"wms-stock-parallel": ("↺ Показать весь склад
 MASTER_TABLE = {"wms-stock-parallel": ("Главная таблица: остатки по единицам измерения", "Требует внимания"),
                 "wms-stock-issues": ("Проблемные остатки по зонам", "Требует внимания"),
                 "wms-receipts": ("Список документов", "Требует внимания"),
-                "wms-cell-slice": ("Срез по ячейкам", "Требует внимания"),
-                "wms-system-ops": ("Системные операции", "Требует внимания")}   # (название графика, тема цветов): красная гамма
+                "wms-cell-slice": ("Срез по ячейкам", "1С"),
+                "wms-system-ops": ("Системные операции", "1С"),
+                "wms-manual-ops": ("Не системные операции", "1С")}   # (название графика, тема цветов): красная гамма
 
 def put_banner(slug, theme):
     dash = by_slug.get(slug)
@@ -87,7 +89,7 @@ def put_banner(slug, theme):
         return False
 
     title = full.get("dashboard_title") or theme
-    colors = D.THEMES[theme]
+    colors = None if theme == D.ONEC else D.THEMES[theme]
 
     pos[BANNER_ID] = {
         "type": "MARKDOWN",
@@ -95,7 +97,8 @@ def put_banner(slug, theme):
         "children": [],
         "parents": ["ROOT_ID", "GRID_ID", BANNER_ROW],
         "meta": {"width": 12, "height": 8,
-                 "code": D.banner(title, colors, back=True, size=24, right=RIGHT_BUTTON.get(slug))},
+                 "code": (D.banner_1c(title, back=True, size=22, right=RIGHT_BUTTON.get(slug)) if theme == D.ONEC
+                          else D.banner(title, colors, back=True, size=24, right=RIGHT_BUTTON.get(slug)))},
     }
     pos[BANNER_ROW] = {
         "type": "ROW",
@@ -126,7 +129,7 @@ def put_banner(slug, theme):
     if slug in MASTER_TABLE:   # главная таблица: красное оформление по номеру графика, найденному по названию
         mname, mtheme = MASTER_TABLE[slug]
         for c in s.call("GET", f"/api/v1/dashboard/{dash['id']}/charts")[1].get("result", []):
-            if c["slice_name"] == mname: css += D.master_css(c["id"], D.THEMES[mtheme]); break
+            if c["slice_name"] == mname: css += (D.master_css_1c(c["id"]) if mtheme == D.ONEC else D.master_css(c["id"], D.THEMES[mtheme])); break
     body = {
         "position_json": json.dumps(pos, ensure_ascii=False),
         "css": css,

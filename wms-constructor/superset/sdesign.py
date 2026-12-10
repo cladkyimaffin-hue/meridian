@@ -53,6 +53,8 @@ def master_css(chart_id, colors):
 
 
 def dashboard_css(theme):
+    if theme == ONEC:   # тема «1С» — отдельное оформление трёх таблиц (см. ниже), остальные темы не затронуты
+        return dashboard_css_1c()
     d, l, tint, _ = THEMES[theme]
     return f"""
 body,.dashboard{{background:#F5F7FB}}
@@ -118,3 +120,73 @@ def theme_card(theme, desc, items):
             f'<div style="display:flex;align-items:center;justify-content:center;height:46px;color:#fff;font-size:22px;font-weight:700;background:linear-gradient(90deg,{d},{l})">{theme}</div>'
             f'<div style="padding:10px 16px 0;color:#4A5565;font-size:14px;text-align:center;min-height:56px">{desc}</div>'
             f'<div style="padding:4px 16px 14px">{"".join(links)}</div></div>')
+
+
+# ======================================================================================================================
+# Тема «1С»: оформление по образцу 1С (Бухгалтерия, «Такси»), решение заказчика 2026-12-09, ТОЛЬКО для трёх таблиц:
+# «Срез по ячейкам», «Системные операции», «Не системные операции» (MAP и MASTER_TABLE в apply_portal_chrome.py).
+# Цвета измерены по скриншоту заказчика: бледно-жёлтый #FCEE9E (шапка), основная кнопка #FFE534, выделение строки #FFF2C9,
+# акцент рамки #F8C830, шапка таблицы #F2F2F4, рамки #CECCCF и #BFBFC1, текст #333333; шрифт Arial. Расположение элементов не менялось.
+# Остальные отчёты остаются в прежних темах; тема не входит в THEMES (чтобы не попасть в перебор тем).
+# ======================================================================================================================
+ONEC = "1С"
+
+
+def banner_1c(text, back=True, size=22, right=None):
+    """Плоская шапка как в 1С: бледно-жёлтая полоса, чёрный заголовок, кнопки с серой рамкой на тех же местах, что у обычной шапки."""
+    btn = ("position:absolute;{side}:16px;top:50%;transform:translateY(-50%);color:#333333;font-size:13px;font-weight:400;text-decoration:none;"
+           "background:#FFFFFF;border:1px solid #BFBFC1;padding:4px 12px;border-radius:3px;white-space:nowrap")
+    link = f'<a href="{HOME_URL}" style="{btn.format(side="left")}">← Главная</a>' if back else ""
+    rlink = f'<a href="{right[1]}" style="{btn.format(side="right")}">{right[0]}</a>' if right else ""
+    return (f'<div style="position:relative;display:flex;align-items:center;justify-content:center;height:52px;margin:0;color:#000000;'
+            f'font-family:Arial,Helvetica,sans-serif;font-size:{size}px;font-weight:400;border:1px solid #E6D77C;border-radius:3px;'
+            f'background:#FCEE9E;overflow:hidden">'
+            f'{link}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 8px">{text}</span>{rlink}</div>')
+
+
+def master_css_1c(chart_id):
+    """Главная таблица в теме «1С»: плоская, серая шапка, выделение строки жёлтым; номер графика подставляет apply_portal_chrome.py по названию."""
+    sel = f".dashboard-chart-id-{chart_id}"
+    return f"""
+/* ГЛАВНАЯ ТАБЛИЦА (тема «1С») */
+{sel}{{border:1px solid #CECCCF!important;border-top:3px solid #F8C830!important;box-shadow:none!important;background:#FFFFFF!important}}
+{sel} .header-title,{sel} .header-title *{{color:#000000!important}}
+{sel} table thead th{{background:#F2F2F4!important;color:#333333!important;font-weight:400!important;border:1px solid #CECCCF!important}}
+{sel} table tbody tr td{{background:#FFFFFF!important;border-color:#E2E2E6!important}}
+{sel} table tbody tr:hover td{{background:#FFF2C9!important}}
+"""
+
+
+def dashboard_css_1c():
+    return """
+body,.dashboard{background:#FFFFFF;font-family:Arial,"Helvetica Neue",Helvetica,sans-serif;font-size:13px;color:#333333}
+.dashboard *{font-family:Arial,"Helvetica Neue",Helvetica,sans-serif}
+/* Верхнее меню Superset не нужно: из отчёта есть только возврат на главную */
+#main-menu,.navbar,.app-menu{display:none!important}
+.dashboard-header-container{display:none!important}
+.dashboard-component-chart-holder{border-radius:3px;border:1px solid #CECCCF;box-shadow:none;background:#FFFFFF}
+.dashboard-markdown .dashboard-component-chart-holder{border:0!important;box-shadow:none!important;background:transparent!important;border-radius:0!important;padding:0!important;margin:0!important}
+.dashboard-markdown .dashboard-component-chart-holder>div{padding:0!important;margin:0!important;width:100%!important;max-width:100%!important}
+.dashboard-component-chart-holder .slice-header,.dashboard-component-chart-holder .chart-header{position:relative;display:flex!important;justify-content:center!important}
+.dashboard-component-chart-holder .header-title,.dashboard-component-chart-holder .header-title *{text-align:center!important;font-weight:700!important;font-size:15px!important;color:#000000!important;justify-content:center}
+.dashboard-component-chart-holder .header-title{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;height:auto!important;line-height:1.2!important;word-break:break-word!important}
+.dashboard-component-chart-holder .header-controls{position:absolute;right:6px;top:4px}
+/* таблицы как в 1С: серая шапка с рамками, белые строки без зебры, выделение строки жёлтым */
+.dashboard table thead th{background:#F2F2F4!important;color:#333333!important;font-weight:400!important;border:1px solid #CECCCF!important}
+.dashboard table tbody tr td{background:#FFFFFF!important;border-color:#E2E2E6!important}
+.dashboard table tbody tr:hover td{background:#FFF2C9!important}
+/* поля ввода и списки: серая рамка, при вводе жёлтый акцент */
+.dashboard input,.dashboard select,.dashboard .form-control{border:1px solid #BFBFC1!important;border-radius:2px!important}
+.dashboard input:focus,.dashboard select:focus,.dashboard .form-control:focus,.dashboard .ant-select-focused .ant-select-selector{border-color:#F8C830!important;box-shadow:none!important}
+/* основная кнопка (например «Применить фильтры») — жёлтая, как «Провести и закрыть» */
+.ant-btn-primary{background:#FFE534!important;border-color:#F8C830!important;color:#000000!important;box-shadow:none!important}
+.ant-btn-primary:hover{background:#FFD93D!important}
+/* страницы таблицы: активная — жёлтая */
+.dt-pagination .pagination>li.active>a,.dt-pagination .pagination>li.active>span{background:#FFE534!important;border-color:#F8C830!important;color:#000000!important}
+.dt-pagination .pagination>li>a{color:#333333!important}
+/* без ползунков у Markdown-блоков */
+.dashboard-markdown,.dashboard-markdown>div,.dashboard-markdown .markdown,.dashboard-component-markdown{overflow:hidden!important}
+.dashboard-markdown ::-webkit-scrollbar{display:none}
+.dashboard-markdown p,.dashboard-component-markdown p{margin:0!important;padding:0!important;line-height:1.2!important}
+.dashboard-markdown>div{max-width:100%!important}
+"""

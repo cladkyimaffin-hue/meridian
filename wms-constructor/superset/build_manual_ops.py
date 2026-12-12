@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Дашборд «Не системные операции» (slug wms-manual-ops): таблица планов подсчёта (инвентаризации) из WMS, шаблон заказчика «Не системные операции» (11 столбцов + «Номер плана»).
+
+Решения заказчика: «не системные» операции — проверка товара через операцию, проверка ячеек, инвентаризация; таблица ОТОБРАЖАЕТ уже внесённые данные из таблиц MSSQL
+(WMS), вносить в неё никто не будет (2026-12-11; прежняя форма ввода на Postgres была ошибкой и откачена). Сейчас в WMS есть данные только по инвентаризации (модуль подсчёта);
+допущения (строка = план, исполнитель и дополнительные сотрудники по порядку первого подсчёта, время из подсчётов и т.д.) — в manual_ops_sql.py и карточке
+docs/dashboards/wms-manual-ops.md. Устройство как у «Среза по ячейкам»: одна таблица (тема «1С»), левые фильтры, высота TABLE_H = 160, клик по таблице ничего не рассылает.
+
+Что создаёт (только своё): набор dm_manual_ops, таблицу «Не системные операции», дашборд (slug wms-manual-ops, опубликован, роль Public).
+Фильтры слева — add_filters.py, страницы и сортировка — paginate_tables.py, тема «1С» — apply_portal_chrome.py (MAP, MASTER_TABLE): всё это запускает finalize.py.
+
+Порядок:  SUPERSET_URL=http://<адрес>:8088 python3 build_manual_ops.py [--rebuild]   ->   python3 finalize.py   (в фоне)
+          -> права на данные для анонима (grant_public_data.sql; без него у пользователя 403) -> python3 check_all.py -> python3 build_desktop.py (ярлык станет ссылкой).
+--rebuild удаляет и пересоздаёт ТОЛЬКО этот дашборд, его таблицу и набор dm_manual_ops.
+"""
+import json, os, subprocess, sys
+
+from sscli import SS, clean, B
+import sdesign as D
+import manual_ops_sql as C
+
+THEME = "Задачи"
+COL = D.THEMES[THEME]
+TITLE, SLUG, DS_NAME = "Не системные операции", "wms-manual-ops", "dm_manual_ops"
+N_TABLE = "Не системные операции"
+TABLE_H = 160   # высота таблицы в единицах по 8 px: около 12 строк на экране (решение заказчика 2026-12-08)
+s = SS()
+REBUILD = "--rebuild" in sys.argv
+
+st, r = s.call("GET", "/api/v1/database/")
+DB_ID = next(d["id"] for d in r["result"] if d["database_name"] == "LV_MERIDIAN (WMS)")
+st, r = s.call("GET", "/api/v1/dashboard/?q=" + json.dumps({"page_size": 100}))
+mine = [d for d in r.get("result", []) if d.get("slug") == SLUG or d["dashboard_title"] == TITLE]
+have = {d["table_name"]: d["id"] for d in s.list_all("/api/v1/dataset/", "id,table_name")}   # сервер отдаёт максимум 100 за раз
+if (mine or DS_NAME in have) and not REBUILD:
+    sys.exit("«%s» уже есть (дашбордов %d, набор %s). Для пересборки: --rebuild (удалит и пересоздаст только своё)." % (TITLE, len(mine), "есть" if DS_NAME in have else "нет"))
+if REBUILD:
+    for d in mine: print("удаляю свой дашборд", d["id"], s.call("DELETE", f"/api/v1/dashboard/{d['id']}")[0])
+    if DS_NAME in have:
+        st, r = s.call("GET", "/api/v1/chart/?q=" + json.dumps({"filters": [{"col": "datasource_id", "opr": "eq", "value": have[DS_NAME]}], "page_size": 100}))
+        for c in r.get("result", []): s.call("DELETE", f"/api/v1/chart/{c['id']}")
+        print("удаляю свой набор", DS_NAME, s.call("DELETE", f"/api/v1/dataset/{have.pop(DS_NAME)}")[0])
+
+st, r = s.call("POST", "/api/v1/dataset/", {"database": DB_ID, "schema": "dbo", "table_name": DS_NAME, "sql": C.SQL, "owners": [1]})
+print(f"набор «{DS_NAME}»: HTTP {st}", "" if st < 300 else clean(r)[:400])
+if st >= 300: sys.exit("набор не создан")
+DS = r["id"]
+st, r = s.call("GET", f"/api/v1/dataset/{DS}")
+got = [c["column_name"] for c in r["result"]["columns"]]
+lack = [c for c in C.COLUMNS if c not in got]
+if lack: sys.exit(f"в наборе нет столбцов: {lack} (есть: {got})")
+print("столбцов в наборе:", len(got))
+
+st, r = s.call("POST", "/api/v1/dashboard/", {"dashboard_title": TITLE, "slug": SLUG, "published": True, "css": D.dashboard_css(THEME), "owners": [1]})
+if st >= 300: sys.exit("дашборд: " + clean(r)[:300])
+DASH = r["id"]; print("дашборд создан, id", DASH)
+
+
+def chart(name, viz, params):
+    params = dict(params); params.update({"viz_type": viz, "datasource": f"{DS}__table", "time_range": "No filter"})
+    st, r = s.call("POST", "/api/v1/chart/", {"slice_name": name, "viz_type": viz, "datasource_id": DS, "datasource_type": "table",
+                                               "params": json.dumps(params, ensure_ascii=False), "dashboards": [DASH], "owners": [1]})
+    print(f"  диаграмма «{name}» ({viz}): HTTP {st}", "" if st < 300 else clean(r)[:240])
+    return r["id"] if st < 300 else None
+
+
+t_id = chart(N_TABLE, "table", {
+    "query_mode": "raw", "all_columns": C.COLUMNS, "adhoc_filters": [], "row_limit": 10000, "order_desc": False, "include_search": True,
+    "page_length": 25, "show_cell_bars": False, "color_pn": False, "align_pn": False, "conditional_formatting": [], "emit_filter": False})
+if not t_id: sys.exit("таблица не создана")
+
+# ---------- раскладка (единица высоты = 8 px)
+pos = {"DASHBOARD_VERSION_KEY": "v2", "ROOT_ID": {"type": "ROOT", "id": "ROOT_ID", "children": ["GRID_ID"]},
+       "GRID_ID": {"type": "GRID", "id": "GRID_ID", "children": [], "parents": ["ROOT_ID"]},
+       "HEADER_ID": {"id": "HEADER_ID", "type": "HEADER", "meta": {"text": TITLE}}}
+rows = []
+
+
+def add_row(children):
+    rid = f"ROW-{len(rows) + 1}"; rows.append(rid)
+    pos[rid] = {"type": "ROW", "id": rid, "children": [c[0] for c in children], "parents": ["ROOT_ID", "GRID_ID"], "meta": {"background": "BACKGROUND_TRANSPARENT"}}
+    for cid, typ, meta in children: pos[cid] = {"type": typ, "id": cid, "children": [], "parents": ["ROOT_ID", "GRID_ID", rid], "meta": meta}
+
+
+def md(i, html, h):
+    return (f"MARKDOWN-{i}", "MARKDOWN", {"width": 12, "height": h, "code": html})
+
+
+def ch(cid, name, w, h):
+    return (f"CHART-{cid}", "CHART", {"chartId": cid, "width": w, "height": h, "sliceName": name})
+
+
+add_row([md(1, D.banner(TITLE, COL, True, 30), 10)])
+add_row([ch(t_id, N_TABLE, 12, TABLE_H)])
+pos["GRID_ID"]["children"] = rows
+for cid in (t_id,): s.call("PUT", f"/api/v1/chart/{cid}", {"dashboards": [DASH]})
+st, rel = s.call("GET", "/api/v1/dashboard/related/roles")
+pub = next((o["value"] for o in rel.get("result", []) if o["text"] == "Public"), None)
+body = {"position_json": json.dumps(pos, ensure_ascii=False), "published": True, "css": D.dashboard_css(THEME),
+        "json_metadata": json.dumps({"color_scheme": COL[3], "refresh_frequency": 0, "label_colors": {}, "cross_filters_enabled": False})}
+if pub: body["roles"] = [pub]
+st, r = s.call("PUT", f"/api/v1/dashboard/{DASH}", body)
+print("раскладка и роль Public: HTTP", st, "" if st < 300 else clean(r)[:300])
+# диаграммы, созданные через API, без query_context не отдают данные: заполняем (скрипт идемпотентен)
+HERE = os.path.dirname(os.path.abspath(__file__))
+subprocess.run(["docker", "cp", os.path.join(HERE, "backfill_query_context.py"), "superset:/tmp/"], check=False)
+out = subprocess.run(["docker", "exec", "superset", "python", "/tmp/backfill_query_context.py"], capture_output=True, text=True)
+print("query_context:", (out.stdout.strip().splitlines() or ["нет вывода"])[-1])
+print(f"\nГОТОВО: {B}/superset/dashboard/{SLUG}/?standalone=2  (набор id {DS}, дашборд id {DASH}). Дальше: finalize.py (в фоне).")

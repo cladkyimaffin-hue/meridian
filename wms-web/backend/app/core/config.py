@@ -36,3 +36,22 @@ def load_settings() -> Settings:
         mssql_trust_cert=os.environ.get("MSSQL_TRUST_CERT", "yes").lower() in ("yes", "true", "1"),
         query_timeout=int(os.environ.get("QUERY_TIMEOUT", "60")),
     )
+
+
+@dataclass(frozen=True)
+class PasswordCryptoSettings:
+    """Ключ/IV алгоритма пароля LV_Users (app.core.security). Значения — только
+    из окружения, в репозитории никогда не лежат."""
+
+    key: bytes
+    iv: bytes
+
+
+def load_password_crypto_settings() -> PasswordCryptoSettings:
+    key = bytes.fromhex(_need("LV_PASSWORD_KEY_HEX"))
+    iv = bytes.fromhex(_need("LV_PASSWORD_IV_HEX"))
+    if len(key) != 32:
+        raise RuntimeError("LV_PASSWORD_KEY_HEX должен быть 32 байта (64 hex-символа)")
+    if len(iv) != 16:
+        raise RuntimeError("LV_PASSWORD_IV_HEX должен быть 16 байт (32 hex-символа)")
+    return PasswordCryptoSettings(key=key, iv=iv)

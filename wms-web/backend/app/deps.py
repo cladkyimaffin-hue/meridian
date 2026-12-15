@@ -23,5 +23,5 @@ def get_current_usr_id(request: Request) -> int:
     finally:
         conn.close()
     if usr_id is None:
-        raise HTTPException(status_code=401, detail="сессия истекла или недействительна"боевая)
+        raise HTTPException(status_code=401, detail="сессия истекла или недействительна")
     return usr_id

@@ -1,3 +1,13 @@
+"""Настройки только из переменных окружения. Значений по умолчанию для логина и пароля нет.
+
+Настоящие значения лежат вне репозитория (см. .env.example).
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+
+
 @dataclass(frozen=True)
 class Settings:
     mssql_host: str

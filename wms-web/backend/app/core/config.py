@@ -1,13 +1,3 @@
-"""Настройки только из переменных окружения. Значений по умолчанию для логина и пароля нет.
-
-Настоящие значения лежат вне репозитория (см. .env.example).
-"""
-from __future__ import annotations
-
-import os
-from dataclasses import dataclass
-
-
 @dataclass(frozen=True)
 class Settings:
     mssql_host: str
@@ -55,3 +45,34 @@ def load_password_crypto_settings() -> PasswordCryptoSettings:
     if len(iv) != 16:
         raise RuntimeError("LV_PASSWORD_IV_HEX должен быть 16 байт (32 hex-символа)")
     return PasswordCryptoSettings(key=key, iv=iv)
+
+
+@dataclass(frozen=True)
+class WmsWebDbSettings:
+    """Подключение к собственной БД WMS_WEB (не LV_MERIDIAN) — сессии и другие
+    собственные данные приложения. Учётка wms_web_app, не constructor_ro."""
+
+    host: str
+    port: int
+    db: str
+    user: str
+    password: str
+    trust_cert: bool
+
+
+def load_wms_web_db_settings() -> WmsWebDbSettings:
+    return WmsWebDbSettings(
+        host=_need("WMS_WEB_DB_HOST"),
+        port=int(os.environ.get("WMS_WEB_DB_PORT", "1433")),
+        db=_need("WMS_WEB_DB_NAME"),
+        user=_need("WMS_WEB_DB_USER"),
+        password=_need("WMS_WEB_DB_PASSWORD"),
+        trust_cert=os.environ.get("WMS_WEB_DB_TRUST_CERT", "yes").lower() in ("yes", "true", "1"),
+    )
+
+
+SESSION_TTL_SECONDS_DEFAULT = 28800  # 8 часов
+
+
+def session_ttl_seconds() -> int:
+    return int(os.environ.get("SESSION_TTL_SECONDS", SESSION_TTL_SECONDS_DEFAULT))

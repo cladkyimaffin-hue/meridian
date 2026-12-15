@@ -1,17 +1,15 @@
-"""GET /api/auth/rights — временная проверка has_form_right() без сессии.
+"""GET /api/auth/rights — проверка прав текущего пользователя (по сессии).
 
-Принимает usr_id явным параметром запроса. Это не окончательная форма
-эндпоинта: как только будет решена схема сессии (docs/DECISIONS.md),
-usr_id нужно брать из неё, а не из параметра, иначе любой может спросить
-о правах любого usr_id. Сделано так временно, чтобы проверить логику
-rights_service.has_form_right() на реальных данных до того, как решена схема
-сессии."""
+usr_id теперь берётся из сессии (app.deps.get_current_usr_id), не из
+параметра запроса: дыра из временной версии (любой мог спросить про
+любой usr_id) закрыта."""
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.core.config import load_settings
 from app.core.db import connect
+from app.deps import get_current_usr_id
 from app.services.rights_service import RIGHT_BITS, has_form_right
 
 router = APIRouter(tags=["auth"])
@@ -19,9 +17,9 @@ router = APIRouter(tags=["auth"])
 
 @router.get("/auth/rights")
 def check_right(
-    usr_id: int = Query(...),
     security_code: str = Query(..., max_length=50),
     action: str = Query(...),
+    usr_id: int = Depends(get_current_usr_id),
 ) -> dict:
     if action not in RIGHT_BITS:
         raise HTTPException(status_code=400, detail=f"action должен быть одним из {sorted(RIGHT_BITS)}")

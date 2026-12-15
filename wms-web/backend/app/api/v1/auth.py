@@ -1,12 +1,22 @@
-"""POST /api/auth/login. Сессии (cookie/токен) пока нет — решение не принято
-(docs/DECISIONS.md), эндпоинт только проверяет логин/пароль и возвращает
-usr_ID. Складской комплекс и права на формы здесь не проверяются."""
+"""POST /api/auth/login, POST /api/auth/logout.
+
+Сессия — серверная (dbo.Sessions в WMS_WEB, решение 2026-12-14): вход
+создаёт строку и отдаёт её id браузеру через HttpOnly cookie; logout или
+истечение срока делают сессию недействительной."""
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request, Response
 
-from app.core.config import load_password_crypto_settings, load_settings
+from app.core.config import (
+    load_password_crypto_settings,
+    load_settings,
+    load_wms_web_db_settings,
+    session_ttl_seconds,
+)
 from app.core.db import connect
+from app.core.db_wms_web import connect_wms_web
+from app.deps import SESSION_COOKIE_NAME
+from app.repositories.sessions_repo import create_session, delete_session
 from app.schemas.auth import LoginRequest, LoginResponse
 from app.services.auth_service import AuthError, authenticate
 
@@ -14,12 +24,11 @@ router = APIRouter(tags=["auth"])
 
 
 @router.post("/auth/login", response_model=LoginResponse)
-def login(body: LoginRequest) -> LoginResponse:
+def login(body: LoginRequest, response: Response) -> LoginResponse:
     try:
         crypto = load_password_crypto_settings()
         conn = connect(load_settings())
     except RuntimeError:
-        # не настроено окружение — деталей наружу не отдаём
         raise HTTPException(status_code=503, detail="сервис входа недоступен")
     try:
         user = authenticate(conn, body.login, body.password, crypto)
@@ -27,4 +36,40 @@ def login(body: LoginRequest) -> LoginResponse:
         raise HTTPException(status_code=401, detail=str(exc))
     finally:
         conn.close()
+
+    try:
+        web_conn = connect_wms_web(load_wms_web_db_settings())
+    except RuntimeError:
+        raise HTTPException(status_code=503, detail="сервис входа недоступен")
+    try:
+        ttl = session_ttl_seconds()
+        session_id = create_session(web_conn, user.usr_id, ttl)
+    finally:
+        web_conn.close()
+
+    response.set_cookie(
+        SESSION_COOKIE_NAME,
+        session_id,
+        max_age=ttl,
+        httponly=True,
+        secure=True,
+        samesite="lax",
+        path="/",
+    )
     return LoginResponse(usr_id=user.usr_id, usr_login=user.usr_login)
+
+
+@router.post("/auth/logout")
+def logout(request: Request, response: Response) -> dict:
+    session_id = request.cookies.get(SESSION_COOKIE_NAME)
+    if session_id:
+        try:
+            web_conn = connect_wms_web(load_wms_web_db_settings())
+        except RuntimeError:
+            raise HTTPException(status_code=503, detail="сервис недоступен")
+        try:
+            delete_session(web_conn, session_id)
+        finally:
+            web_conn.close()
+    response.delete_cookie(SESSION_COOKIE_NAME, path="/")
+    return {"status": "ok"}

@@ -86,3 +86,11 @@ SESSION_TTL_SECONDS_DEFAULT = 28800  # 8 часов
 
 def session_ttl_seconds() -> int:
     return int(os.environ.get("SESSION_TTL_SECONDS", SESSION_TTL_SECONDS_DEFAULT))
+
+
+def session_cookie_secure() -> bool:
+    """Флаг Secure у cookie сессии. По умолчанию включён (VERIFIED-требование
+    AGENTS.md §7: HTTPS между браузером и Caddy обязателен). Временно выключается
+    через SESSION_COOKIE_SECURE=no, пока HTTPS не настроен (решение 2026-12-14,
+    docs/DECISIONS.md) — без HTTPS браузер такую cookie не сохраняет вовсе."""
+    return os.environ.get("SESSION_COOKIE_SECURE", "yes").lower() in ("yes", "true", "1")

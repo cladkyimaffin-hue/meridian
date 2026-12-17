@@ -11,6 +11,7 @@ from app.core.config import (
     load_password_crypto_settings,
     load_settings,
     load_wms_web_db_settings,
+    session_cookie_secure,
     session_ttl_seconds,
 )
 from app.core.db import connect
@@ -52,7 +53,7 @@ def login(body: LoginRequest, response: Response) -> LoginResponse:
         session_id,
         max_age=ttl,
         httponly=True,
-        secure=True,
+        secure=session_cookie_secure(),
         samesite="lax",
         path="/",
     )

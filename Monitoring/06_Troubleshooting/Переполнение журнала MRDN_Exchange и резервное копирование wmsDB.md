@@ -1,6 +1,6 @@
 ---
 document_id: MONITORING-MSSQL-BACKUP-WMSDB-2026-001
-title: "Переполнение журнала MRDN_Exchange и настройка резервного копирования wmsDB"
+title: "Переполнение журнала MRDN_Exchange и резервное копирование wmsDB"
 document_type: troubleshooting
 status: in_progress
 priority: high
@@ -37,7 +37,7 @@ hostname: wmsDB
 last_verified: 2026-12-19
 ---
 
-# Переполнение журнала MRDN_Exchange и настройка резервного копирования wmsDB
+# Переполнение журнала MRDN_Exchange и резервное копирование wmsDB
 
 ## Симптом
 

@@ -5,7 +5,7 @@ document_type: "meta"
 status: "draft"
 priority: "high"
 date_created: 2026-12-18
-date_modified: 2026-12-18
+date_modified: 2026-12-19
 next_review: 2026-12-25
 author: "Qoder"
 category: "zabbix"
@@ -17,7 +17,7 @@ schema_version: "1.1"
 environment: "production"
 hostname: "wmsDB"
 keywords: [открытые вопросы, технический долг, пробелы мониторинга, бэкапы, лицензия SQL Server, уведомления Zabbix, ConnectDB, MRDN_Exchange, WMS_WEB]
-last_verified: 2026-12-18
+last_verified: 2026-12-19
 ---
 
 # Открытые вопросы и пропуски по wmsDB (MSSQL) после настройки Zabbix
@@ -115,7 +115,11 @@ last_verified: 2026-12-18
    что в 21:12 UTC появились записи полных копий `WMS_WEB` в `msdb.dbo.backupset`.
 3. **Технический долг, пункт 2.4 — «службы SQL Server Agent на wmsDB нет».** Утверждение неверно:
    служба `SQLSERVERAGENT` работает от `NT SERVICE\SQLSERVERAGENT`, задания выполняются.
-   Версия SQL Server — 2019 (`MSSQL15.MSSQLSERVER`), а не неизвестная. `MRDN_Exchange` не «спящая» база.
+   То же неверное утверждение стоит в разделе 1, пункт 6 («механизм бэкапов `LV_MERIDIAN` — `UNKNOWN`»):
+   механизм найден — это задания SQL Agent. Версия SQL Server — 2019 (`MSSQL15.MSSQLSERVER`),
+   то есть закрыт и раздел 1, пункт 10. `MRDN_Exchange` не «спящая» база, в неё пишут.
+4. **Раздел 1, пункты 1 и 2 — бэкапы `MRDN_Exchange` и `WMS_WEB`.** Заведены по расписанию (см. ниже).
+   Раздел 1, пункт 3 (`ConnectDB`) и пункт 5 (`master`, `msdb`) остаются открытыми.
 
 ### Сделано
 

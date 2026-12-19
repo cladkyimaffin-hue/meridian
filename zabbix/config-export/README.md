@@ -8,7 +8,7 @@
 | Файл | Что внутри |
 |---|---|
 | `WMSDB-MSSQL.yaml` | Узел `WMSDB-MSSQL` (hostid 10703) целиком и шаблон `MSSQL by Zabbix agent 2` (hostid 10609), формат YAML, версия схемы `7.0` |
-| `Notifications-backup.yaml` | Тип медиа «Email (Yandex, backup)» (mediatypeid 72) — почтовая рассылка о бэкапах на `bazrov@meridian-nn.com` |
+| `Notifications-backup.yaml` | Тип медиа «Email (Yandex, backup)» (mediatypeid 72) — почтовая рассылка о бэкапах на `bazrov@meridian-nn.com` через Postfix-релей на `wmssql-analytics` |
 
 ## Как сделано
 
@@ -50,12 +50,17 @@ configuration.export (JSON-RPC API, http://localhost:8090/api_jsonrpc.php)
 
 | Объект | ID | Что это |
 |---|---|---|
-| Тип медиа «Email (Yandex, backup)» | 72 | SMTP `smtp.yandex.ru:465`, SSL/TLS, логин `bazrov@meridian-nn.com`, пароль приложения не задан |
+| Тип медиа «Email (Yandex, backup)» | 72 | SMTP-релей `192.168.12.202:25` (Postfix на `wmssql-analytics`), без TLS и аутентификации |
 | Медиа-запись пользователя `Admin` | 1 | получатель `bazrov@meridian-nn.com`, все серьёзности, всегда |
 | Действие «Backup: возраст копий баз (email)» | 7 | фильтр: тег `database` И (имя содержит `backup is old` ИЛИ `бэкап`) |
 | Действие «Backup: сбои заданий резервного копирования (email)» | 8 | фильтр: тег `mssql-job` И (имя содержит `Backup_` ИЛИ `Cleanup_`) |
 
-Все четыре объекта сейчас **выключены** — до ввода пароля приложения SMTP-ащика.
+Все четыре объекта **включены** с 2026-12-19. Пароль приложения SMTP-ащика не нужен:
+Zabbix отдаёт почту Postfix-релею на `wmssql-analytics` (`192.168.12.202:25`, без
+аутентификации), а тот передаёт её прямой доставкой в `mx.yandex.ru:25`. Сам релей
+описан в `zabbix/SMTP-релей-wmssql-analytics.md`, вся цепочка — в разделе 8
+`zabbix/Настройка-MSSQL-мониторинга-WMSDB.md`. Доставка проверена двумя тестовыми
+письмами, оба легли во «Входящие».
 
 ## Что изъято перед публикацией
 

@@ -5,7 +5,7 @@ document_type: "meta"
 status: "draft"
 priority: "high"
 date_created: 2026-12-18
-date_modified: 2026-12-18
+date_modified: 2026-12-19
 next_review: 2026-12-25
 author: "Qoder"
 category: "zabbix"
@@ -17,7 +17,7 @@ schema_version: "1.1"
 environment: "production"
 hostname: "wmsDB"
 keywords: [открытые вопросы, технический долг, пробелы мониторинга, бэкапы, лицензия SQL Server, уведомления Zabbix, ConnectDB, MRDN_Exchange, WMS_WEB]
-last_verified: 2026-12-18
+last_verified: 2026-12-19
 ---
 
 # Открытые вопросы и пропуски по wmsDB (MSSQL) после настройки Zabbix
@@ -94,3 +94,65 @@ last_verified: 2026-12-18
 2. **`MRDN_Exchange`** — лог занят на 97 %: следить, растёт ли `mssql.db.log_files_size["MRDN_Exchange"]` (сейчас стабилен: 1 887 428 608 байт несколько опросов подряд). Если пойдёт рост — до решения о бэкапах может дойти до ошибки «журнал полон».
 3. **Остаток места на `D:`** — сейчас свободно ~493 ГиБ; при неограниченном росте журнала `MRDN_Exchange` и `WMS_WEB` это главный ограничитель.
 4. **Не появились ли новые unsupported элементы** — `python3 scripts/zbx_report.py` (сейчас 14 из 182, все по `ConnectDB` и джобам).
+
+---
+
+## 5. Обновление 2026-12-19 (после разбора «переполнено на wmsDB»)
+
+Подробности — в `Monitoring/06_Troubleshooting/Переполнение журнала MRDN_Exchange и резервное копирование wmsDB.md`
+(`MONITORING-MSSQL-BACKUP-WMSDB-2026-001`).
+
+### Закрыто
+
+1. **Пункт 4.2 — рост журнала `MRDN_Exchange`.** Журнал был занят на 97 % (1745 МБ из 1800 МБ,
+   `log_reuse_wait = LOG_BACKUP`), потому что база в модели `FULL`, а копии журнала никогда не настраивались
+   (последняя полная копия — 2026-10-28). Сброшено `BACKUP LOG` в `\\wmsbackup\MRDN_Exchange\`
+   (файл 1745,68 МБ): занятость **97 % → 0,7 %**, `log_reuse_wait = NOTHING`. Zabbix подтверждает:
+   `mssql.db.percent_log_used["MRDN_Exchange"]` = 0.
+2. **Пункт 2.1 и 4.1 — триггер 25817.** Он **сработал и восстановился**: событие в 2026-12-18 20:56 UTC
+   (`value = 1`), восстановление в 21:22 UTC (`value = 0`). Значит `nodata()` для элемента, который раньше
+   не получал данных, оценивается корректно — риск из пункта 2.1 снят. Восстановление произошло потому,
+   что в 21:12 UTC появились записи полных копий `WMS_WEB` в `msdb.dbo.backupset`.
+3. **Технический долг, пункт 2.4 — «службы SQL Server Agent на wmsDB нет».** Утверждение неверно:
+   служба `SQLSERVERAGENT` работает от `NT SERVICE\SQLSERVERAGENT`, задания выполняются.
+   То же неверное утверждение стоит в разделе 1, пункт 6 («механизм бэкапов `LV_MERIDIAN` — `UNKNOWN`»):
+   механизм найден — это задания SQL Agent. Версия SQL Server — 2019 (`MSSQL15.MSSQLSERVER`),
+   то есть закрыт и раздел 1, пункт 10. `MRDN_Exchange` не «спящая» база, в неё пишут.
+4. **Раздел 1, пункты 1 и 2 — бэкапы `MRDN_Exchange` и `WMS_WEB`.** Заведены по расписанию (см. ниже).
+   Раздел 1, пункт 3 (`ConnectDB`) и пункт 5 (`master`, `msdb`) остаются открытыми.
+
+### Сделано
+
+Заведены задания SQL Agent по образцу `Backup_LV_MERIDIAN` (владелец `sa`, включены):
+
+| Задание | Расписание | Действие |
+|---|---|---|
+| `Backup_WMS_WEB` | `Backup_Every3Hours` | полная копия в `\\wmsbackup\WMS_WEB\` |
+| `Backup_MRDN_Exchange_Log` | `Backup_Every3Hours` | копия журнала в `\\wmsbackup\MRDN_Exchange\` |
+| `Backup_MRDN_Exchange_Full` | нет (вручную) | полная копия `MRDN_Exchange` |
+| `Cleanup_WMS_WEB_7D` | `Cleanup_Daily_0100` | удаление `.bak` старше 7 дней |
+| `Cleanup_MRDN_Exchange_7D` | `Cleanup_Daily_0100` | удаление `.trn` старше 7 дней |
+
+Первые копии уже есть: `WMS_WEB_19122026_002720.bak` (3,33 МБ), `MRDN_Exchange_19122026_002816.bak` (14,13 МБ),
+`MRDN_Exchange_19122026_001313.trn` (1745,68 МБ), `WMS_WEB_19122026_001331.trn`.
+
+### Новая аномалия (открыта, не решена)
+
+Прямой `BACKUP` через удалённое ODBC-соединение падает с ошибкой **3041** без детализации в ERRORLOG и без
+созданного файла; та же команда через задание SQL Agent проходит. Проверены и исключены: место на томах,
+права учётной записи службы и ACL, антивирус (Defender, событий блокировки нет), Always On/зеркалирование,
+триггеры, блокировки, права логина (`adm` — sysadmin), контекст `EXECUTE AS LOGIN = 'sa'`, путь/расширение/
+буферизация. **Вывод: копии на wmsDB делать только через SQL Agent.** Причина не установлена.
+
+### Осталось открытым
+
+1. **`ConnectDB`** — нет папки `\\wmsbackup\ConnectDB\` на сервере копий; самостоятельно создать нельзя
+   (`xp_cmdshell` отключён, у `vadmin` нет доступа к шаре). Задание не заведено.
+2. **`master` и `msdb`** не копируются вообще.
+3. **Полная копия `MRDN_Exchange`** — только ручной запуск; нужна периодичность (решение администратора).
+4. **Уведомления** всё ещё не настроены (пункт 2.5).
+5. **Пароль административного логина MSSQL в открытом виде** в `D:\ZabbixChecks\backup_last_run_status.ps1`
+   и `backup_minutes_ago.ps1` на wmsDB.
+6. **Две сессии SSMS** от `WMSDB\Administrator2` к `MRDN_Exchange` висят 71 и 51 сутки; приложение WMS
+   подключается как `sa`.
+7. **Сломанные пакеты `prometheus-node-exporter`** на `wmswifi` (iF/iU) блокируют `apt`.

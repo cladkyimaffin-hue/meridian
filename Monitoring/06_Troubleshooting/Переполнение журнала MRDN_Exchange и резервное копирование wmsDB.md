@@ -55,7 +55,7 @@ last_verified: 2026-12-19
 
 - `sys.databases`: `MRDN_Exchange` и `WMS_WEB` — `FULL`; `LV_MERIDIAN`, `ConnectDB`, `master`, `msdb` — `SIMPLE`. Все в состоянии 0 (ONLINE).
 - Файлы баз на `D:\DATA_WMS\`; `MRDN_Exchange_log.ldf` — 1800 МБ.
-- Существующий режим копирования (эталон для новых заданий): задание `Backup_LV_MERIDIAN`, расписание `Backup_Every3Hours` (`freq_type=4`, `freq_subday_type=8`, интервал 3, начало 00:00, конец 23:59), шаг пишет `\\wmsbackup\LV_MERIDIAN\LV_MERIDIAN_<ДДММГГГГ>_<ЧЧММСС>.bak` с `WITH INIT, STATS = 10` (по 173 МБ каждые 3 часа); задание `Cleanup_LV_MERIDIAN_7D`, расписание `Cleanup_Daily_0100`, шаг `master.sys.xp_delete_file(0, папка, 'bak', DATEADD(DAY,-7,GETDATE()), 0)`.
+- Существующий режим копирования (эталон для новых заданий): задание `Backup_LV_MERIDIAN`, расписание `Backup_Every3Hours` (`freq_type=4`, `freq_subday_type=8`, интервал 3, начало 00:00, конец 23:59), шаг пишет `\\wmsbackup\LV_MERIDIAN\LV_MERIDIAN_<ДДММГГГГ>_<ЧЧММСС>.bak` с `WITH INIT, CHECKSUM, STATS = 10` (по 173 МБ каждые 3 часа); задание `Cleanup_LV_MERIDIAN_7D`, расписание `Cleanup_Daily_0100`, шаг `master.sys.xp_delete_file(0, папка, 'bak', DATEADD(DAY,-7,GETDATE()), 0)`.
 - Сервер копий `\\wmsbackup` = `wmsbackup.local` = **192.168.12.157**, порт 445 с `wmsDB` доступен. Учётная запись `vadmin` на шару доступа не имеет («Access is denied»), создать в ней папки самостоятельно нельзя.
 - Службы: `MSSQLSERVER` — от `.\sqlbackup` (эта учётка входит в «Администраторы»), `SQLSERVERAGENT` — от `NT SERVICE\SQLSERVERAGENT`, работает.
 - Задания Agent, выполнявшиеся в `LV_MERIDIAN`: восемь `ANT_IFC_Export*` / `ANT_KM_ImportPost1` и `syspolicy_purge_history`. Все включены, все завершаются успешно.
@@ -109,7 +109,7 @@ last_verified: 2026-12-19
 
 Исправлено по образцу `Backup_MRDN_Exchange_Log`:
 
-- создано задание `Backup_WMS_WEB_Log` (владелец `sa`, включено, шаг `BACKUP_WMS_WEB_LOG`, `BACKUP LOG [WMS_WEB] … WITH INIT, STATS = 10`, файл `.trn` в `\\wmsbackup\WMS_WEB\`), привязано к `Backup_Every3Hours`;
+- создано задание `Backup_WMS_WEB_Log` (владелец `sa`, включено, шаг `BACKUP_WMS_WEB_LOG`, `BACKUP LOG [WMS_WEB] … WITH INIT, CHECKSUM, STATS = 10`, файл `.trn` в `\\wmsbackup\WMS_WEB\`), привязано к `Backup_Every3Hours`;
 - в `Cleanup_WMS_WEB_7D` добавлен второй шаг `CLEANUP_WMS_WEB_TRN_7D` (`xp_delete_file … N'trn'`); у первого шага `on_success_action` изменён с 1 на 3 («перейти к следующему шагу»), у второго — 1 («завершить с успехом»).
 
 Проверка: `Backup_WMS_WEB_Log` запущено в 09:52:57 (`run_status = 1`), файл `WMS_WEB_19122026_095257.trn` 0,39 МБ, `RESTORE VERIFYONLY` — OK. `Cleanup_WMS_WEB_7D` запущено вручную в 09:53 — оба шага `run_status = 1`. `Cleanup_ConnectDB_7D` тоже проверено ручным запуском в 09:53:42 (`run_status = 1`): до этого задание ни разу не выполнялось, так как было создано после окна 01:00, и мониторинг показывал по нему статус «неизвестно» (5), а не «успех».

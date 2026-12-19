@@ -102,7 +102,7 @@ DECLARE @name NVARCHAR(260) =
 
 BACKUP DATABASE [ConnectDB]
 TO DISK = @name
-WITH INIT, STATS = 10;',
+WITH INIT, CHECKSUM, STATS = 10;',
     @on_success_action = 1,
     @on_fail_action = 2;
 GO
@@ -145,7 +145,7 @@ DECLARE @name NVARCHAR(260) =
 
 BACKUP DATABASE [LV_MERIDIAN]
 TO DISK = @name
-WITH INIT, STATS = 10;',
+WITH INIT, CHECKSUM, STATS = 10;',
     @on_success_action = 1,
     @on_fail_action = 2;
 GO
@@ -188,7 +188,7 @@ DECLARE @name NVARCHAR(260) =
 
 BACKUP DATABASE [MRDN_Exchange]
 TO DISK = @name
-WITH INIT, STATS = 10;',
+WITH INIT, CHECKSUM, STATS = 10;',
     @on_success_action = 1,
     @on_fail_action = 2;
 GO
@@ -231,7 +231,7 @@ DECLARE @name NVARCHAR(260) =
 
 BACKUP LOG [MRDN_Exchange]
 TO DISK = @name
-WITH INIT, STATS = 10;',
+WITH INIT, CHECKSUM, STATS = 10;',
     @on_success_action = 1,
     @on_fail_action = 2;
 GO
@@ -274,7 +274,7 @@ DECLARE @name NVARCHAR(260) =
 
 BACKUP DATABASE [WMS_WEB]
 TO DISK = @name
-WITH INIT, STATS = 10;',
+WITH INIT, CHECKSUM, STATS = 10;',
     @on_success_action = 1,
     @on_fail_action = 2;
 GO
@@ -310,7 +310,7 @@ EXEC msdb.dbo.sp_add_jobstep
 DECLARE @name NVARCHAR(260) = @dir + N''WMS_WEB_'' +
     REPLACE(CONVERT(NVARCHAR(10), GETDATE(), 103), N''/'', N'''') + N''_'' +
     REPLACE(CONVERT(NVARCHAR(8),  GETDATE(), 108), N'':'', N'''') + N''.trn'';
-BACKUP LOG [WMS_WEB] TO DISK = @name WITH INIT, STATS = 10;',
+BACKUP LOG [WMS_WEB] TO DISK = @name WITH INIT, CHECKSUM, STATS = 10;',
     @on_success_action = 1,
     @on_fail_action = 2;
 GO

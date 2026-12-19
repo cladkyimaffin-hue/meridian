@@ -158,7 +158,7 @@ last_verified: 2026-12-19
 
 ## 4. Полные тексты шагов бэкапа (VERIFIED, дословно)
 
-Общие свойства всех шести: `subsystem = TSQL`, `database_name = master`, `on_success_action = 1` (завершить с успехом), `on_fail_action = 2` (завершить с ошибкой), владелец `sa`.
+Общие свойства всех девяти шагов: `subsystem = TSQL`, `database_name = master`, `on_success_action = 1` (завершить с успехом; у шагов 1–3 `Backup_SystemDB_EveryDay` — 3, перейти к следующему), `on_fail_action = 2` (завершить с ошибкой), владелец `sa`. С 2026-12-19 во всех девяти командах есть `WITH CHECKSUM` — контрольные суммы пишутся в копию, и `RESTORE … WITH CHECKSUM` становится возможен.
 
 ### 4.1 `Backup_LV_MERIDIAN` → шаг 1 `BACKUP_LV_MERIDIAN`
 
@@ -174,7 +174,7 @@ DECLARE @name NVARCHAR(260) =
 
 BACKUP DATABASE [LV_MERIDIAN]
 TO DISK = @name
-WITH INIT, STATS = 10;
+WITH INIT, CHECKSUM, STATS = 10;
 ```
 
 ### 4.2 `Backup_MRDN_Exchange_Full` → шаг 1 `BACKUP_MRDN_Exchange_FULL`
@@ -191,7 +191,7 @@ DECLARE @name NVARCHAR(260) =
 
 BACKUP DATABASE [MRDN_Exchange]
 TO DISK = @name
-WITH INIT, STATS = 10;
+WITH INIT, CHECKSUM, STATS = 10;
 ```
 
 ### 4.3 `Backup_MRDN_Exchange_Log` → шаг 1 `BACKUP_MRDN_Exchange_LOG`
@@ -208,7 +208,7 @@ DECLARE @name NVARCHAR(260) =
 
 BACKUP LOG [MRDN_Exchange]
 TO DISK = @name
-WITH INIT, STATS = 10;
+WITH INIT, CHECKSUM, STATS = 10;
 ```
 
 ### 4.4 `Backup_WMS_WEB` → шаг 1 `BACKUP_WMS_WEB`
@@ -225,7 +225,7 @@ DECLARE @name NVARCHAR(260) =
 
 BACKUP DATABASE [WMS_WEB]
 TO DISK = @name
-WITH INIT, STATS = 10;
+WITH INIT, CHECKSUM, STATS = 10;
 ```
 
 ### 4.5 `Backup_WMS_WEB_Log` → шаг 1 `BACKUP_WMS_WEB_LOG`
@@ -237,7 +237,7 @@ DECLARE @dir  NVARCHAR(260) = N'\\wmsbackup\WMS_WEB\';
 DECLARE @name NVARCHAR(260) = @dir + N'WMS_WEB_' +
     REPLACE(CONVERT(NVARCHAR(10), GETDATE(), 103), N'/', N'') + N'_' +
     REPLACE(CONVERT(NVARCHAR(8),  GETDATE(), 108), N':', N'') + N'.trn';
-BACKUP LOG [WMS_WEB] TO DISK = @name WITH INIT, STATS = 10;
+BACKUP LOG [WMS_WEB] TO DISK = @name WITH INIT, CHECKSUM, STATS = 10;
 ```
 
 ### 4.6 `Backup_ConnectDB` → шаг 1 `BACKUP_ConnectDB`
@@ -254,7 +254,7 @@ DECLARE @name NVARCHAR(260) =
 
 BACKUP DATABASE [ConnectDB]
 TO DISK = @name
-WITH INIT, STATS = 10;
+WITH INIT, CHECKSUM, STATS = 10;
 ```
 
 ### 4.7 `Backup_SystemDB_EveryDay` → шаги 1–4 (добавлено 2026-12-19)
@@ -275,7 +275,7 @@ DECLARE @name NVARCHAR(260) =
 
 BACKUP DATABASE [master]
 TO DISK = @name
-WITH INIT, STATS = 10;
+WITH INIT, CHECKSUM, STATS = 10;
 ```
 
 Шаги 2 и 3 (`BACKUP_msdb`, `BACKUP_model`) отличаются только именем базы и префиксом файла.
@@ -486,9 +486,11 @@ EXEC msdb.dbo.sp_update_job @job_name = N'Cleanup_LV_MERIDIAN_7D', @notify_level
 | 11:21:24 | `sp_update_job`: актуализированы описания `Backup_MRDN_Exchange_Full` и `Cleanup_WMS_WEB_7D` | `[W]` | описания противоречили фактическому расписанию и составу шагов |
 | 12:48:12 | в `Cleanup_MRDN_Exchange_7D` добавлен шаг 2 `CLEANUP_MRDN_Exchange_BAK_7D`, шаг 1 переведён на `on_success_action = 3`, описание обновлено; контрольный запуск — оба шага `run_status = 1`, удалено 0 файлов | `[W]`+`[D]` | `.bak` `MRDN_Exchange` копились бы бессрочно (~113 МБ/сутки). Подтверждение администратора получено |
 | 13:26:25 | созданы `Backup_SystemDB_EveryDay` (4 шага) и расписание `Backup_SystemDB_Daily_2330`; папка `\\wmsbackup\SYSTEM\` создана администратором. Контрольный прогон 13:26:31 — все 4 шага `run_status = 1` | `[W]` | `master` и `msdb` не копировались вовсе → сервер «с нуля» не восстанавливался |
+| 14:31 | в 9 шагов резервного копирования (7 заданий) добавлен `WITH CHECKSUM`: `WITH INIT, STATS = 10` → `WITH INIT, CHECKSUM, STATS = 10`. Контрольный прогон `Backup_SystemDB_EveryDay` 14:33:06–14:33:07 — все 4 шага `run_status = 1`, `has_backup_checksums = 1`, `RESTORE VERIFYONLY WITH CHECKSUM` пройден по `master`, `msdb`, `model` | `[W]` | копии снимались без контрольных сумм → `RESTORE VERIFYONLY` проверял только читаемость носителя, а `RESTORE … WITH CHECKSUM` был невозможен (ошибка 3187) |
 
 Результат на 11:24: `log_reuse_wait_desc = NOTHING` у всех четырёх баз, все задания `run_status = 1`, активных алертов по возрасту копий нет.
 Результат на 13:27: в `\\wmsbackup\SYSTEM\` лежат `master_19122026_132631.bak` (4,08 МБ), `msdb_19122026_132631.bak` (19,09 МБ), `model_19122026_132631.bak` (2,89 МБ); `RESTORE VERIFYONLY` пройден для всех трёх.
+Результат на 14:33: те же три базы сняты повторно с `WITH CHECKSUM` (`master_19122026_143306.bak`, `msdb_19122026_143306.bak`, `model_19122026_143307.bak`), `has_backup_checksums = 1`, `is_damaged = 0`; `RESTORE VERIFYONLY WITH CHECKSUM` пройден по всем трём. Старые копии без сумм остались, они вычищаются ротацией за 7 суток.
 
 ---
 
@@ -560,7 +562,7 @@ EXEC msdb.dbo.sp_delete_jobstep @job_name=N'Cleanup_MRDN_Exchange_7D', @step_id=
 | Пробел | Класс | Комментарий |
 |---|---|---|
 | Все 6 заданий бэкапа стартуют одновременно | `[W]` | при росте баз разнести по расписаниям |
-| Нет `WITH CHECKSUM` / `COMPRESSION` | `[W]` | улучшение целостности и объёма; менять на production только с решением |
+| Нет `COMPRESSION` в шагах бэкапа | `[W]` | сжатие уменьшило бы трафик на NAS и объём папок в разы; `WITH CHECKSUM` добавлен 2026-12-19, сжатие не трогали |
 | Интервал журнальных копий 3 ч → RPO 3 ч | `[W]` | для меньшего RPO нужен более частый `BACKUP LOG` |
 | Файл журнала `MRDN_Exchange` 1800 МБ при реальном приросте ~1 МБ/сутки | `[W]` | уменьшение возможно, но риск фрагментации VLF |
 | Тестовое восстановление не выполнялось | `[R]`/`[W]` | цель — `wmsDB-TEST` 192.168.12.201 |

@@ -322,6 +322,7 @@ last_verified: 2026-12-19 10:30 UTC
 | 3 | **Выгрузка конфигурации Zabbix в репозиторий** — `configuration.export` (YAML) по узлу 10703 и шаблону 10609 | `[R]` | Скан на секреты перед коммитом: значений паролей и логинов в файле нет, изъяты 2 значения (пароль — 9 символов, логин — 14) |
 | 4 | **SSH-вход по ключу вместо пароля** — сгенерирован `id_ed25519_wmsdb`, ключ добавлен в `C:\ProgramData\ssh\administrators_authorized_keys` (учётка входит в группу «Администраторы», поэтому используется именно этот файл, а не `~/.ssh/authorized_keys`) | `[W]` | `ssh -o BatchMode=yes` под `vadmin` без пароля: `KEY_AUTH_OK`. Существующий ключ `phpstorm@pc` сохранён; заглушка `ВАШ_ПУБЛИЧНЫЙ_КЛЮЧ` (кодировка cp866) удалена как не-ключ. ACL: `SYSTEM:F`, `Administrators:F`, `vadmin:F`, наследование выключено |
 | 5 | **Резервное копирование системных баз.** Папка `\\wmsbackup\SYSTEM\` (создана администратором), задание `Backup_SystemDB_EveryDay` из 4 шагов (копии `master`, `msdb`, `model` + ротация 7 суток), расписание `Backup_SystemDB_Daily_2330` на 23:30 | `[W]` | Контрольный прогон 13:26:31 — все 4 шага `run_status = 1`. Файлы на NAS: `master` 4,08 МБ, `msdb` 19,09 МБ, `model` 2,89 МБ. `RESTORE VERIFYONLY` пройден для всех трёх. Скрипт — `wmsBD/BACKUP_DB/scripts/create-systemdb-backup-job.sql` |
+| 6 | **`WITH CHECKSUM` в шагах резервного копирования.** Во все 9 шагов с `BACKUP` (7 заданий) добавлен `WITH CHECKSUM`: `WITH INIT, STATS = 10` → `WITH INIT, CHECKSUM, STATS = 10` | `[W]` | Копии снимались без контрольных сумм (`has_backup_checksums = 0` у всех 31 копии за сутки), поэтому `RESTORE VERIFYONLY` проверял только читаемость носителя, а `RESTORE … WITH CHECKSUM` был невозможен — ошибка 3187. Контрольный прогон `Backup_SystemDB_EveryDay` 14:33:06–14:33:07: `has_backup_checksums = 1`, `is_damaged = 0`, `RESTORE VERIFYONLY WITH CHECKSUM` пройден по `master`, `msdb`, `model`. Побочный эффект задуман: при повреждённой странице задание падает, а не создаёт неполноценную копию. `page_verify` у `LV_MERIDIAN` и `ConnectDB` оставлен `TORN_PAGE_DETECTION` — решение администратора. Скрипт — `wmsBD/BACKUP_DB/scripts/add-checksum-to-backup-jobs.sql` |
 | 6 | **Разобрано, почему Zabbix не видит системные базы** — фильтр правила `mssql.database.discovery`: `{$MSSQL.DBNAME.NOT_MATCHES}` наследуется из шаблона как `master\|tempdb\|model\|msdb`. Проверка `zabbix_get` показала, что `mssql.last.backup.get` уже отдаёт `master`, `msdb`, `model` | `[R]` | Разбор и план — `wmsBD/BACKUP_DB/Мониторинг-резервного-копирования-Zabbix.md`, раздел 10.1 |
 | 7 | **Мониторинг копий `master`/`msdb` подключён.** Через `usermacro.create` на узле `WMSDB-MSSQL` проставлены 5 макросов | `[W]` | `{$MSSQL.DBNAME.NOT_MATCHES}` = `tempdb\|model` (hostmacroid 8028) открывает `master` и `msdb`; `{$MSSQL.BACKUP_FULL.WARN:"master"}` = `26h`, `{"master"}.CRIT` = `30h`, `{"msdb"}.WARN` = `26h`, `{"msdb"}.CRIT` = `30h` (8029–8032) — общие пороги узла `4h`/`6h` рассчитаны на копии каждые 3 часа и на ежесуточных копиях дали бы ложные алерты. Элементы `mssql.backup.raw/full["master"\|"msdb"]` создаст следующий проход `mssql.database.discovery` (у правила `DISCARD_UNCHANGED_HEARTBEAT 1d`, состав баз не меняется, поэтому проход суточный) — проверка в разделе 10.1 |
 
@@ -343,7 +344,13 @@ last_verified: 2026-12-19 10:30 UTC
    Отдельное решение администратора.
 2. **Приложение WMS подключается как `sa`** — 4 живых соединения из `WMSAPP`; смена логина
    требует перенастройки приложения, а не базы.
-3. **Копии `master`/`msdb` теперь есть, но Zabbix их не видит** — нужен план из раздела 10.1
-   документа `wmsBD/BACKUP_DB/Мониторинг-резервного-копирования-Zabbix.md` (5 макросов на уровне
-   узла). Ключевой риск при подключении — ложные алерты, если не задать пороги с контекстом.
+3. **Макросы для мониторинга копий `master`/`msdb` проставлены** (hostmacroid 8028–8032), но
+   элементы создаст следующий проход `mssql.database.discovery` — правило ограничено
+   `DISCARD_UNCHANGED_HEARTBEAT 1d`, поэтому проход суточный. Проверка — раздел 10.1 документа
+   `wmsBD/BACKUP_DB/Мониторинг-резервного-копирования-Zabbix.md`.
+4. **Тестовое восстановление `WMS_WEB` на `wmsDB-TEST` начато, но упёрлось в доступ к SQL.**
+   На тестовом инстансе всего два логина (`sa` и `NT AUTHORITY\SYSTEM`), у `SYSTEM` нет ни одной
+   роли, `adm` там не существует, `\\wmsbackup` с теста не виден. Нужен пароль `sa` для
+   192.168.12.201 — значение нигде не зафиксировано: `meridian-secrets` его не хранит (S-002
+   указывает на строки с плейсхолдером), на диске `wmsDB` остался только `adm`.
 

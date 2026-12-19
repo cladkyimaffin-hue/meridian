@@ -91,7 +91,7 @@ DECLARE @name NVARCHAR(260) =
 
 BACKUP DATABASE [master]
 TO DISK = @name
-WITH INIT, STATS = 10;',
+WITH INIT, CHECKSUM, STATS = 10;',
     @on_success_action = 3,
     @on_fail_action = 2;
 GO
@@ -114,7 +114,7 @@ DECLARE @name NVARCHAR(260) =
 
 BACKUP DATABASE [msdb]
 TO DISK = @name
-WITH INIT, STATS = 10;',
+WITH INIT, CHECKSUM, STATS = 10;',
     @on_success_action = 3,
     @on_fail_action = 2;
 GO
@@ -137,7 +137,7 @@ DECLARE @name NVARCHAR(260) =
 
 BACKUP DATABASE [model]
 TO DISK = @name
-WITH INIT, STATS = 10;',
+WITH INIT, CHECKSUM, STATS = 10;',
     @on_success_action = 3,
     @on_fail_action = 2;
 GO

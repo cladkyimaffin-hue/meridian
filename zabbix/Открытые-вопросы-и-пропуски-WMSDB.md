@@ -156,6 +156,13 @@ last_verified: 2026-12-19
     хотя именно отсутствие копий журнала вызвало переполнение на 97 %. Макрос возвращён в `1`
     (`usermacro.update`, hostmacroid 8015); пороги шаблона `WARN 4h` / `CRIT 8h` совместимы
     с расписанием раз в 3 часа. `{$MSSQL.BACKUP_DIFF.USED}` оставлен `0` — дифференциальные копии не делаются.
+13. **Включение контроля журнала сразу выявило тот же пропуск у `WMS_WEB` — устранён.** В первом же
+    опросе (06:52:05 UTC) сработал триггер 25781 «Log backup older than 8h», severity 4: `WMS_WEB`
+    в модели `FULL`, но задания на копию журнала не было, только полная копия раз в 3 часа
+    (в модели `FULL` полная копия журнал не усекает). Последняя копия журнала — 00:25:58, возраст ≈ 9,4 ч.
+    Создано `Backup_WMS_WEB_Log` на `Backup_Every3Hours`, в `Cleanup_WMS_WEB_7D` добавлен второй шаг
+    очистки `.trn`. Первая копия журнала — 09:52:57 (0,39 МБ), `RESTORE VERIFYONLY` — OK;
+    оба шага очистки проверены ручным запуском (`run_status = 1`).
 8. **Раздел 1, пункт 16 — сломанные пакеты на `wmswifi`.** Причина установлена: postinst вызывает
    `adduser --system prometheus`, а пользователь `prometheus` уже есть с UID 1003 (не системный диапазон)
    → код 13. Этот UID занят работающим Prometheus, перенумеровать нельзя. Порт 9100 уже занят
@@ -169,9 +176,10 @@ last_verified: 2026-12-19
 | Задание | Расписание | Действие |
 |---|---|---|
 | `Backup_WMS_WEB` | `Backup_Every3Hours` | полная копия в `\\wmsbackup\WMS_WEB\` |
+| `Backup_WMS_WEB_Log` | `Backup_Every3Hours` | копия журнала в `\\wmsbackup\WMS_WEB\` |
 | `Backup_MRDN_Exchange_Log` | `Backup_Every3Hours` | копия журнала в `\\wmsbackup\MRDN_Exchange\` |
 | `Backup_MRDN_Exchange_Full` | `Backup_Every3Hours` | полная копия в `\\wmsbackup\MRDN_Exchange\` |
-| `Cleanup_WMS_WEB_7D` | `Cleanup_Daily_0100` | удаление `.bak` старше 7 дней |
+| `Cleanup_WMS_WEB_7D` | `Cleanup_Daily_0100` | два шага: удаление `.bak` и `.trn` старше 7 дней |
 | `Cleanup_MRDN_Exchange_7D` | `Cleanup_Daily_0100` | удаление `.trn` старше 7 дней |
 | `Backup_ConnectDB` | `Backup_Every3Hours` | полная копия в `\\wmsbackup\ConnectDB\` |
 | `Cleanup_ConnectDB_7D` | `Cleanup_Daily_0100` | удаление `.bak` старше 7 дней |

@@ -1,0 +1,19 @@
+zabbix_export:
+  version: '7.0'
+  media_types:
+    - name: 'Email (Yandex, backup)'
+      type: EMAIL
+      smtp_server: smtp.yandex.ru
+      smtp_port: '465'
+      smtp_helo: meridian-nn.com
+      smtp_email: bazrov@meridian-nn.com
+      smtp_security: SSL_OR_TLS
+      smtp_verify_host: 'YES'
+      smtp_verify_peer: 'YES'
+      smtp_authentication: PASSWORD
+      username: bazrov@meridian-nn.com
+      message_format: TEXT
+      status: DISABLED
+      max_sessions: '5'
+      description: 'Yandex 360 (meridian-nn.com) SMTP for backup notifications. Disabled until the mailbox password/app-password is set. Value is not stored in the repository.'
+

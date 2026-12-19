@@ -132,6 +132,7 @@ GRANT SELECT ON msdb.dbo.sysjobactivity TO [zabbix_monitor];
 - [x] **На узле `WMSDB-MSSQL` не осталось неподдерживаемых элементов: было 14, стало 0** (проверено в 06:22:15 UTC по `item_rtdata.state`). Ошибки у `mssql.job.status.get` и `mssql.job.discovery` очищены.
 - [x] Обнаружение заданий создало **133 элемента** (19 заданий × 7 прототипов: `mssql.job.status_raw`, `enabled`, `lastrundatetime`, `lastrunstatusmessage`, `nextrundatetime`, `runstatus`, `run_duration`) в 06:42:04 UTC. Все 133 в поддерживаемом состоянии (`item_rtdata.state = 0`), срок жизни обнаруженных объектов — 7 суток. Среди них все новые задания: `Backup_ConnectDB`, `Cleanup_ConnectDB_7D`, `Backup_WMS_WEB`, `Cleanup_WMS_WEB_7D`, `Backup_MRDN_Exchange_Full`, `Backup_MRDN_Exchange_Log`, `Cleanup_MRDN_Exchange_7D`.
 - [x] По заданиям создано **38 триггеров** (19 × 2 прототипа: «Failed to run» и «Job duration is high»). Всего на узле 380 включённых элементов, из них 225 созданы обнаружением; неподдерживаемых — **0**.
+- [x] Значения по заданиям поступают: в **06:52:04 UTC** у всех 19 заданий `mssql.job.runstatus` = 1 (успех), кроме `Cleanup_ConnectDB_7D` = 5 (задание ещё не выполнялось — создано после окна 01:00; после ручного запуска в 09:53:42 отработало успешно). Элементы появились не сразу: обнаружение создаёт их уже после обработки значения мастера, поэтому первый опрос мастера их «пропускает».
 
 ## Отдельно: сломанные пакеты на wmswifi (причина найдена, не исправлено)
 

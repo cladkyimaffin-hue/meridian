@@ -386,9 +386,37 @@ if ($null -eq $val) { Write-Output -1 } else { Write-Output ([int]$val) }
 | 5 | Нет контроля целостности копий по расписанию (`VERIFYONLY` делался вручную) | `[W]` | `OPEN`, можно завести задание Agent |
 | 6 | Нет контроля тестового восстановления | `[W]` | `OPEN` |
 | 7 | `Backup_LV_MERIDIAN` и `Cleanup_LV_MERIDIAN_7D` не пишут неудачи в журнал Windows (`notify_level_eventlog = 0`) | `[W]` | `OPEN`, Zabbix компенсирует чтением `sysjobhistory` |
-| 8 | Ротация `.bak` в `MRDN_Exchange\` отсутствует, мониторинга роста папки нет | `[W]`+`[D]` | `OPEN`, см. `Задания-SQL-Agent-скрипты-и-расписания.md` п. 10.1 |
+| 8 | ~~Ротация `.bak` в `MRDN_Exchange\` отсутствует, мониторинга роста папки нет~~ | `[W]`+`[D]` | `CLOSED` 2026-12-19, шаг 2 ротации добавлен; мониторинга роста папки по-прежнему нет |
+| 9 | **Копии `master`/`msdb`/`model` не мониторятся** | `[W]` | `OPEN`, причина — `{$MSSQL.DBNAME.NOT_MATCHES}` (см. ниже) |
 
 Пробел 1 — самый существенный: именно из-за него два алерта по полной копии `MRDN_Exchange` горели незамеченными с 01:32 и 03:32 UTC.
+
+### 10.1 Почему Zabbix не видит системные базы (VERIFIED 2026-12-19)
+
+С 2026-12-19 13:26 системные базы копируются заданием `Backup_SystemDB_EveryDay`, но Zabbix этого не заметит. Разобрано по цепочке:
+
+1. Возраст копии даёт элемент `mssql.backup.full["<база>"]`. Он зависимый: берёт значение из `mssql.backup.raw["<база>"]`, а тот — из мастер-элемента `mssql.last.backup.get["{$MSSQL.URI}",…]`.
+2. Проверка через `zabbix_get` показала: `mssql.last.backup.get` **уже отдаёт** `master`, `msdb`, `model` с `type = "D"` и `time_since_last_backup` — данных нет только у обнаружения.
+3. Прототип `mssql.backup.raw["{#DBNAME}"]` создаёт правило обнаружения `mssql.database.discovery`, и у него стоит фильтр на два макроса: `{#DBNAME}` должен совпасть с `{$MSSQL.DBNAME.MATCHES}` и не совпасть с `{$MSSQL.DBNAME.NOT_MATCHES}` (evaltype `AND`).
+4. Оба макроса на узле `WMSDB-MSSQL` не переопределены, значит действуют значения из шаблона: `{$MSSQL.DBNAME.MATCHES}` = `.*`, `{$MSSQL.DBNAME.NOT_MATCHES}` = `master|tempdb|model|msdb`.
+
+Итого обнаружение намеренно пропускает системные базы — шаблон считает их мусором для мониторинга приложения.
+
+**Что сделать `[W]`.** Переопределить на уровне узла `WMSDB-MSSQL`:
+
+| Макрос | Значение | Зачем |
+|---|---|---|
+| `{$MSSQL.DBNAME.NOT_MATCHES}` | `tempdb\|model` | пропускать `tempdb` и `model`, но пропустить `master` и `msdb` |
+| `{$MSSQL.BACKUP_FULL.WARN:"master"}` | `26h` | узел держит `4h`, а копия системной базы — раз в сутки |
+| `{$MSSQL.BACKUP_FULL.CRIT:"master"}` | `30h` | то же |
+| `{$MSSQL.BACKUP_FULL.WARN:"msdb"}` | `26h` | то же |
+| `{$MSSQL.BACKUP_FULL.CRIT:"msdb"}` | `30h` | то же |
+
+Контекст `:"master"` работает, потому что триггер-прототип использует макросы с контекстом: `last(/…/mssql.backup.full["{#DBNAME}"])>{$MSSQL.BACKUP_FULL.CRIT:"{#DBNAME}"} and {$MSSQL.BACKUP_FULL.USED:"{#DBNAME}"}=1`.
+
+`model` намеренно не подключаем: он в модели восстановления `FULL`, журнальных копий у него нет, а триггер `Log backup is old` для таких баз создавался бы и горел бы постоянно. `master` и `msdb` в `SIMPLE` — их этот триггер не трогает двумя способами сразу: и переопределение LLD «Log backup» (`{#RECOVERY_MODEL} = 3` → `NO_DISCOVER`), и условие в самом выражении `… and last(… mssql.backup.recovery_model["{#DBNAME}"])<>3`.
+
+**На что влияет.** Появятся элементы `mssql.backup.full["master"]`, `mssql.backup.full["msdb"]` и связанные триггеры. Это добавляет мониторинг, ничего не ломает. Риск — ложные алерты, если пороги с контекстом не задать или задать меньше 24 часов.
 
 ---
 

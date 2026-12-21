@@ -1,7 +1,17 @@
-# ЧЕРНОВИК, не проверен (UNVERIFIED). Скопировать в Caddyfile (в .gitignore).
-# Порт 8095 выбран как свободный по документации; проверить на сервере (ss -ltn).
-# Доступ из локальной сети; HTTPS и имя сайта - отдельное решение.
+# Проверено на сервере 2026-12-21 (HTTPS с самоподписанным сертификатом).
+# Скопировать в Caddyfile (в .gitignore). Сертификат и ключ — вне репозитория
+# (в /opt/wms-web/certs/, каталог `certs` смонтирован в контейнер как /etc/caddy/certs).
+# Пример генерации самоподписанного сертификата для внутренней сети (ключ — 600):
+#   mkdir -p certs && chmod 700 certs
+#   openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 825 \
+#     -keyout certs/wms-web.key -out certs/wms-web.crt \
+#     -subj '/CN=wmssql-analytics' \
+#     -addext 'subjectAltName=DNS:wmssql-analytics,DNS:localhost,IP:<BIND_ADDR>,IP:127.0.0.1'
+#   chmod 600 certs/wms-web.key && chmod 644 certs/wms-web.crt
+# Порт 8095 обслуживает только HTTPS (обычный HTTP на него возвращает 400).
+# Браузер покажет предупреждение о самоподписанном сертификате — принять исключение.
 :8095 {
+	tls /etc/caddy/certs/wms-web.crt /etc/caddy/certs/wms-web.key
 	encode gzip
 
 	handle /api/* {

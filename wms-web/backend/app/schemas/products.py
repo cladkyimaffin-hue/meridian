@@ -16,3 +16,4 @@ class ProductListResponse(BaseModel):
     items: list[ProductOut]
     limit: int
     offset: int
+    total: int

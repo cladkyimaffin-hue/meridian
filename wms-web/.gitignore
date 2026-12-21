@@ -4,6 +4,10 @@
 !.env.example
 deploy/.env
 deploy/Caddyfile
+# Сертификаты и ключи TLS в репозиторий не кладутся (лежат на сервере вне git)
+deploy/certs/
+*.key
+*.pem
 
 # Python
 __pycache__/

@@ -18,6 +18,7 @@ export interface ProductListResponse {
   items: Product[];
   limit: number;
   offset: number;
+  total: number;
 }
 
 async function parseErrorDetail(response: Response): Promise<string> {
@@ -45,9 +46,15 @@ export async function logout(): Promise<void> {
   await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
 }
 
-export async function fetchProducts(search: string, limit: number, offset: number): Promise<ProductListResponse> {
+export async function fetchProducts(
+  search: string,
+  limit: number,
+  offset: number,
+  active: boolean | null = null
+): Promise<ProductListResponse> {
   const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
   if (search) params.set("search", search);
+  if (active !== null) params.set("active", active ? "true" : "false");
   const response = await fetch(`/api/products?${params.toString()}`, { credentials: "include" });
   if (!response.ok) throw new Error(await parseErrorDetail(response));
   return response.json();

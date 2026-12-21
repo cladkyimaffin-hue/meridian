@@ -383,11 +383,25 @@ select {
   color: #55657a;
 }
 
-.toolbar {
+.panel__body--products {
   display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.products-table-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.toolbar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin-bottom: 10px;
+  margin: 0 0 10px;
 }
 
 .toolbar__input {
@@ -404,6 +418,46 @@ select {
   outline: 1px solid #3c7dd9;
   outline-offset: -1px;
   border-color: #3c7dd9;
+}
+
+.toolbar__select {
+  height: 24px;
+  padding: 1px 4px;
+  border: 1px solid #9aa7b8;
+  border-radius: 0;
+  background: #fff;
+  color: #111;
+}
+
+.toolbar__select:focus {
+  outline: 1px solid #3c7dd9;
+  outline-offset: -1px;
+  border-color: #3c7dd9;
+}
+
+.pager {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid #c5d1e0;
+}
+
+.pager__spacer {
+  flex: 1;
+}
+
+.pager__label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cell-inactive {
+  color: #a33;
 }
 
 .form-error {

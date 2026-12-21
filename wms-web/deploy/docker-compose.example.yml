@@ -1,5 +1,6 @@
-# ЧЕРНОВИК, не проверен (UNVERIFIED).
-# Перед запуском: cp Caddyfile.example Caddyfile; cp .env.example .env; задать BIND_ADDR.
+# Образец (проверено на сервере 2026-12-21, включая HTTPS).
+# Перед запуском: cp Caddyfile.example Caddyfile; cp .env.example .env; задать BIND_ADDR;
+# сгенерировать сертификат в ./certs (см. Caddyfile.example).
 # Файл с настройками БД лежит ВНЕ репозитория.
 services:
   backend:
@@ -16,6 +17,7 @@ services:
       - "${BIND_ADDR:?задайте BIND_ADDR в deploy/.env}:8095:8095"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./certs:/etc/caddy/certs:ro
       - ../frontend/dist:/srv/frontend:ro
     depends_on:
       - backend

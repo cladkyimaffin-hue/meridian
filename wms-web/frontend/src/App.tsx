@@ -3,6 +3,7 @@ import { logout, type LoginResponse } from "./api";
 import LoginDialog from "./LoginDialog";
 import ProductsScreen from "./ProductsScreen";
 import Shell from "./Shell";
+import Workspace, { type WorkspaceTab } from "./Workspace";
 
 function StubScreen({ title }: { title: string }) {
   return (
@@ -15,9 +16,20 @@ function StubScreen({ title }: { title: string }) {
   );
 }
 
+// Окно, открываемое пунктом меню: у «Товара» своя рабочая область, у
+// остальных пунктов пока заглушка. id детерминирован по пункту меню —
+// повторный выбор пункта активирует уже открытую вкладку, а не дублирует её.
+function makeTab(item: string): WorkspaceTab {
+  if (item === "Товар") {
+    return { id: "product-search", title: "Товар - Поиск", menuItem: item };
+  }
+  return { id: item, title: item, menuItem: item };
+}
+
 export default function App() {
   const [user, setUser] = useState<LoginResponse | null>(null);
-  const [activeItem, setActiveItem] = useState<string | null>(null);
+  const [tabs, setTabs] = useState<WorkspaceTab[]>([]);
+  const [activeTabId, setActiveTabId] = useState<string | null>(null);
 
   async function handleLogout() {
     try {
@@ -26,24 +38,54 @@ export default function App() {
       // Сервер мог быть недоступен — локально выходим в любом случае.
     }
     setUser(null);
-    setActiveItem(null);
+    setTabs([]);
+    setActiveTabId(null);
   }
 
   function handleSelectItem(item: string) {
     if (!user) return;
-    setActiveItem(item);
+    const tab = makeTab(item);
+    if (!tabs.some((t) => t.id === tab.id)) {
+      setTabs([...tabs, tab]);
+    }
+    setActiveTabId(tab.id);
   }
+
+  function handleCloseTab(id: string) {
+    const index = tabs.findIndex((t) => t.id === id);
+    if (index < 0) return;
+    const next = tabs.filter((t) => t.id !== id);
+    setTabs(next);
+    if (activeTabId === id) {
+      const neighbor = next[index] ?? next[index - 1] ?? null;
+      setActiveTabId(neighbor ? neighbor.id : null);
+    }
+  }
+
+  function renderTab(tab: WorkspaceTab) {
+    if (tab.menuItem === "Товар") return <ProductsScreen />;
+    return <StubScreen title={tab.title} />;
+  }
+
+  const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
 
   return (
     <>
       <Shell
         user={user}
-        activeItem={activeItem}
+        activeItem={activeTab?.menuItem ?? null}
         onSelectItem={handleSelectItem}
         onLogout={handleLogout}
       >
-        {user && activeItem === "Товар" && <ProductsScreen />}
-        {user && activeItem && activeItem !== "Товар" && <StubScreen title={activeItem} />}
+        {user && (
+          <Workspace
+            tabs={tabs}
+            activeTabId={activeTabId}
+            onActivate={setActiveTabId}
+            onClose={handleCloseTab}
+            renderContent={renderTab}
+          />
+        )}
       </Shell>
       {!user && <LoginDialog onSuccess={setUser} />}
     </>

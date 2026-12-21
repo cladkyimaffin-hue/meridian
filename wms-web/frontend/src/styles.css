@@ -130,10 +130,10 @@ select {
   top: 100%;
   left: 0;
   z-index: 30;
-  min-width: 150px;
+  min-width: 190px;
   margin-top: 1px;
-  padding: 2px;
-  background: #f4f6fa;
+  padding: 3px 0;
+  background: linear-gradient(90deg, #e7eef8 0, #e7eef8 20px, #f4f6fa 20px);
   border: 1px solid #8aa2c2;
   box-shadow: 2px 3px 8px rgba(20, 40, 70, 0.3);
 }
@@ -143,10 +143,11 @@ select {
   width: 100%;
   border: 0;
   background: transparent;
-  padding: 5px 12px;
+  padding: 5px 16px 5px 28px;
   text-align: left;
   font-size: 12px;
   color: #111;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -160,12 +161,154 @@ select {
   cursor: default;
 }
 
+.menu-dropdown__item--active {
+  font-weight: 700;
+}
+
+.menu-dropdown__separator {
+  height: 1px;
+  margin: 3px 6px 3px 24px;
+  background: #c3d0e2;
+}
+
 .shell__workspace {
   position: relative;
   flex: 1;
   min-height: 0;
   overflow: hidden;
   background: linear-gradient(180deg, #b7d1ee 0%, #9dbfe6 100%);
+}
+
+/* ---------- Рабочее поле: вкладки открытых окон ---------- */
+
+.workspace {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.workspace__tabs {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  min-height: 25px;
+  padding: 3px 4px 0;
+  background: linear-gradient(180deg, #c5dcf6 0%, #a9c9ec 100%);
+  border-bottom: 1px solid #7fa3d2;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.workspace-tab {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 22px;
+  max-width: 280px;
+  border: 1px solid #86a8d4;
+  border-bottom: none;
+  border-radius: 3px 3px 0 0;
+  background: linear-gradient(180deg, #e3eefb 0%, #c3daf3 100%);
+}
+
+.workspace-tab--active {
+  background: #f0f0f0;
+  border-color: #5f88bd;
+  box-shadow: 0 -1px 3px rgba(30, 60, 100, 0.15);
+}
+
+.workspace-tab__label {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 2px 0 6px;
+  border: 0;
+  background: transparent;
+  color: #111;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.workspace-tab__icon {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border: 1px solid #4b6f9f;
+  background: linear-gradient(180deg, #fff 0%, #c9dcf3 100%);
+}
+
+.workspace-tab__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.workspace-tab__close {
+  appearance: none;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0 3px 0 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: #44546a;
+  font-size: 13px;
+  line-height: 14px;
+  cursor: pointer;
+}
+
+.workspace-tab__close:hover {
+  background: #c0392b;
+  color: #fff;
+}
+
+.workspace__tabs-spacer {
+  flex: 1;
+  min-width: 8px;
+}
+
+.workspace__close {
+  appearance: none;
+  flex: none;
+  align-self: center;
+  width: 18px;
+  height: 18px;
+  margin-left: 4px;
+  padding: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #2e4a70;
+  font-size: 14px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.workspace__close:hover {
+  background: #c0392b;
+  border-color: #8f2a20;
+  color: #fff;
+}
+
+.workspace__body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.workspace__panel {
+  position: absolute;
+  inset: 0;
+}
+
+.workspace__panel[hidden] {
+  display: none;
 }
 
 .shell__status {
@@ -467,7 +610,8 @@ select {
 
 .data-table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   background: #fff;
   font-size: 12px;
 }
@@ -475,12 +619,25 @@ select {
 .data-table th,
 .data-table td {
   padding: 3px 6px;
-  border: 1px solid #c5d1e0;
+  border-right: 1px solid #c5d1e0;
+  border-bottom: 1px solid #c5d1e0;
   text-align: left;
   vertical-align: top;
 }
 
+.data-table th:first-child,
+.data-table td:first-child {
+  border-left: 1px solid #c5d1e0;
+}
+
+.data-table thead th {
+  border-top: 1px solid #c5d1e0;
+}
+
 .data-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   background: #e4ecf6;
   font-weight: 700;
 }

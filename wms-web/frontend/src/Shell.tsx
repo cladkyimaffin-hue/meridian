@@ -2,22 +2,53 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { LoginResponse } from "./api";
 import Logo from "./Logo";
 
-// Пункты меню — по скриншоту главного окна (docs/modules/00-shell-login.md).
-// «Товар» открывает работающий список товаров; остальные пункты — заглушки.
-const MENU_ITEMS = [
-  "Настройки системы",
-  "Ячейки",
-  "Товар",
-  "Товарный запас",
-  "Приход",
-  "Расход",
-  "Задания",
-  "Отчеты",
-  "Супервизор ресурсов",
-  "Окно",
+// Верхнее меню — по скриншоту главного окна (docs/modules/00-shell-login.md).
+// Группа «Товар» — по руководству пользователя и скриншоту администратора:
+// «Товар», «Единицы измерения», «Печать этикеток товара», «Форматы штрих кодов»,
+// «Производственные спецификации (Компл.)», «Просмотр фотографий».
+// «Товар» открывает рабочую область списка товаров, остальные пункты — заглушки.
+// «Окно» — служебное меню с выходом.
+
+interface MenuAction {
+  label: string;
+  logout?: boolean;
+}
+
+type MenuEntry =
+  | { kind: "item"; label: string }
+  | { kind: "menu"; label: string; items: Array<MenuAction | "separator"> };
+
+const MENU: MenuEntry[] = [
+  { kind: "item", label: "Настройки системы" },
+  { kind: "item", label: "Ячейки" },
+  {
+    kind: "menu",
+    label: "Товар",
+    items: [
+      { label: "Товар" },
+      { label: "Единицы измерения" },
+      { label: "Печать этикеток товара" },
+      { label: "Форматы штрих кодов" },
+      { label: "Производственные спецификации (Компл.)" },
+      { label: "Просмотр фотографий" },
+    ],
+  },
+  { kind: "item", label: "Товарный запас" },
+  { kind: "item", label: "Приход" },
+  { kind: "item", label: "Расход" },
+  { kind: "item", label: "Задания" },
+  { kind: "item", label: "Отчеты" },
+  { kind: "item", label: "Супервизор ресурсов" },
+  {
+    kind: "menu",
+    label: "Окно",
+    items: [{ label: "Выход", logout: true }],
+  },
 ];
 
-const WINDOW_MENU = "Окно";
+function isAction(item: MenuAction | "separator"): item is MenuAction {
+  return item !== "separator";
+}
 
 export default function Shell({
   user,
@@ -32,37 +63,48 @@ export default function Shell({
   onLogout: () => void;
   children: ReactNode;
 }) {
-  const [windowMenuOpen, setWindowMenuOpen] = useState(false);
-  const windowMenuRef = useRef<HTMLDivElement>(null);
+  const [openMenu, setOpenMenu] = useState<string | null>(null);
+  const menuBarRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    if (!windowMenuOpen) return;
+    if (!openMenu) return;
     function handleOutsideClick(event: MouseEvent) {
-      if (windowMenuRef.current && !windowMenuRef.current.contains(event.target as Node)) {
-        setWindowMenuOpen(false);
+      if (menuBarRef.current && !menuBarRef.current.contains(event.target as Node)) {
+        setOpenMenu(null);
       }
     }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpenMenu(null);
+    }
     document.addEventListener("mousedown", handleOutsideClick);
-    return () => document.removeEventListener("mousedown", handleOutsideClick);
-  }, [windowMenuOpen]);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideClick);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [openMenu]);
 
   useEffect(() => {
-    if (!user) setWindowMenuOpen(false);
+    if (!user) setOpenMenu(null);
   }, [user]);
 
-  function handleMenuClick(item: string) {
+  function handleEntryClick(entry: MenuEntry) {
     if (!user) return;
-    if (item === WINDOW_MENU) {
-      setWindowMenuOpen((open) => !open);
+    if (entry.kind === "menu") {
+      setOpenMenu((open) => (open === entry.label ? null : entry.label));
       return;
     }
-    setWindowMenuOpen(false);
-    onSelectItem(item);
+    setOpenMenu(null);
+    onSelectItem(entry.label);
   }
 
-  function handleLogoutClick() {
-    setWindowMenuOpen(false);
-    onLogout();
+  function handleSubItemClick(item: MenuAction) {
+    setOpenMenu(null);
+    if (item.logout) {
+      onLogout();
+      return;
+    }
+    onSelectItem(item.label);
   }
 
   return (
@@ -72,32 +114,62 @@ export default function Shell({
         <Logo size={20} className="shell__logo" />
         <span className="shell__title">Меридиан</span>
       </header>
-      <nav className="shell__menu" aria-label="Главное меню">
-        {MENU_ITEMS.map((item) => {
-          const isWindowMenu = item === WINDOW_MENU;
-          const isActive = !isWindowMenu && activeItem === item;
+      <nav className="shell__menu" aria-label="Главное меню" ref={menuBarRef}>
+        {MENU.map((entry) => {
+          if (entry.kind === "item") {
+            const isActive = activeItem === entry.label;
+            return (
+              <div className="menu-entry" key={entry.label}>
+                <button
+                  type="button"
+                  className={`menu-item${isActive ? " menu-item--active" : ""}`}
+                  disabled={!user}
+                  onClick={() => handleEntryClick(entry)}
+                >
+                  {entry.label}
+                </button>
+              </div>
+            );
+          }
+          const isOpen = openMenu === entry.label;
+          const isActive = entry.items.some(
+            (item) => isAction(item) && item.label === activeItem
+          );
           return (
-            <div className="menu-entry" key={item} ref={isWindowMenu ? windowMenuRef : undefined}>
+            <div className="menu-entry" key={entry.label}>
               <button
                 type="button"
-                className={`menu-item${isActive ? " menu-item--active" : ""}`}
+                className={`menu-item${isActive || isOpen ? " menu-item--active" : ""}`}
                 disabled={!user}
-                aria-haspopup={isWindowMenu ? "menu" : undefined}
-                aria-expanded={isWindowMenu ? windowMenuOpen : undefined}
-                onClick={() => handleMenuClick(item)}
+                aria-haspopup="menu"
+                aria-expanded={isOpen}
+                onClick={() => handleEntryClick(entry)}
               >
-                {item}
+                {entry.label}
               </button>
-              {isWindowMenu && windowMenuOpen && user && (
-                <div className="menu-dropdown" role="menu">
-                  <button
-                    type="button"
-                    className="menu-dropdown__item"
-                    role="menuitem"
-                    onClick={handleLogoutClick}
-                  >
-                    Выход
-                  </button>
+              {isOpen && user && (
+                <div className="menu-dropdown" role="menu" aria-label={entry.label}>
+                  {entry.items.map((item, index) =>
+                    item === "separator" ? (
+                      <div
+                        className="menu-dropdown__separator"
+                        role="separator"
+                        key={`separator-${index}`}
+                      />
+                    ) : (
+                      <button
+                        key={item.label}
+                        type="button"
+                        className={`menu-dropdown__item${
+                          activeItem === item.label ? " menu-dropdown__item--active" : ""
+                        }`}
+                        role="menuitem"
+                        onClick={() => handleSubItemClick(item)}
+                      >
+                        {item.label}
+                      </button>
+                    )
+                  )}
                 </div>
               )}
             </div>

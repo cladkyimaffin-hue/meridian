@@ -23,12 +23,14 @@ from app.repositories.products_repo import (
     StockAttributeFilter as StockAttributeRow,
     count_products,
     count_suppliers,
+    get_product_detail,
     list_dictionaries,
     list_products,
     list_suppliers,
 )
 from app.schemas.products import (
     AttributeFilter,
+    ProductDetailResponse,
     ProductDictionaries,
     ProductListResponse,
     StockAttributeFilter,
@@ -187,3 +189,14 @@ def get_product_suppliers(
     total = count_suppliers(conn, query)
     items = list_suppliers(conn, limit=limit, q=query)
     return SupplierListResponse(items=items, total=total)
+
+
+@router.get("/products/{product_id}", response_model=ProductDetailResponse)
+def get_product(product_id: int, conn=Depends(get_product_conn)) -> ProductDetailResponse:
+    """Карточка «Товар - Управление» (только чтение)."""
+    if product_id < 1:
+        raise HTTPException(status_code=422, detail="Некорректный идентификатор товара")
+    data = get_product_detail(conn, product_id)
+    if data is None:
+        raise HTTPException(status_code=404, detail="Товар не найден")
+    return ProductDetailResponse(**data)

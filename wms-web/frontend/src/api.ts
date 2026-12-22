@@ -101,6 +101,143 @@ export interface SupplierListResponse {
   total: number;
 }
 
+// Карточка «Товар - Управление»
+
+export interface ProductDetailGeneral {
+  prd_id: number;
+  primary_code: string | null;
+  secondary_code: string | null;
+  description: string | null;
+  short_description: string | null;
+  inactive: boolean;
+  template_flag: boolean;
+  template_id: number | null;
+  product_template: string | null;
+  item_template: string | null;
+  item_type_id: number | null;
+  item_type: string | null;
+  packing_material: boolean;
+  bond: boolean;
+  allow_free_stock_attr: boolean;
+  lot_controlled: boolean;
+  variant_controlled: boolean;
+  var_code_generate: boolean;
+  variant_seq: number | null;
+  use_whole_unit: boolean;
+  use_ext_inv: boolean;
+  allocate_qc_stock: boolean;
+  keep_kit_inv: boolean;
+  no_account_stock: boolean;
+}
+
+export interface ProductDetailExtra {
+  keep_pick_tasks_in_su: boolean;
+  put_by_fifo: boolean;
+  try_put_in_picking_sector: boolean;
+  merge_dif_alt_qty: boolean;
+}
+
+export interface ProductDetailLSRow {
+  id: number;
+  logistic_site_id: number | null;
+  logistic_site: string;
+  track_serial: boolean;
+  sn_top_pack: boolean;
+  sn_per_sscc: boolean;
+  safety_stock: number | null;
+  retention_percent: number | null;
+  ship_price: number | null;
+  reorder_review_period: number | null;
+  po_lead_time: number | null;
+  replenishment_qty: number | null;
+  replenishment_unit: string | null;
+}
+
+export interface ProductUnitRow {
+  id: number;
+  code: string | null;
+  label: string | null;
+  use_level: string | null;
+  is_minimum: boolean;
+}
+
+export interface ProductAttributeRow {
+  id: number;
+  code: string | null;
+  label: string | null;
+  value: string | null;
+  value_label: string | null;
+  order: number | null;
+  required_for_storage: boolean;
+  not_for_putting: boolean;
+}
+
+export interface ProductStockAttributeRow {
+  id: number;
+  code: string | null;
+  label: string | null;
+  multiple_values: boolean;
+  unique_per_cu: boolean;
+  use_in_variant: boolean;
+  use_in_lot: boolean;
+  use_in_inv: boolean;
+  use_in_extra_inv: boolean;
+  order_preference: boolean;
+  policy_priority: number | null;
+}
+
+export interface ProductBarcodeRow {
+  id: number;
+  barcode: string | null;
+  unit: string | null;
+  barcode_type: string | null;
+  multiplier: number | null;
+  memo: string | null;
+  use_in_cont_label: boolean;
+}
+
+export interface ProductSupplierRow {
+  id: number;
+  supplier: string;
+  product_code: string | null;
+  product_description: string | null;
+}
+
+export interface ProductBondRow {
+  id: number;
+  product_id: number | null;
+  product: string;
+  quantity: number | null;
+  bond_quantity: number | null;
+  unit: string | null;
+}
+
+export interface ProductSubstituteRow {
+  id: number;
+  product_id: number | null;
+  product: string;
+  replaced_qty: number | null;
+  substitute_qty: number | null;
+  priority: number | null;
+  use_attributes: boolean;
+}
+
+export interface ProductDetail {
+  general: ProductDetailGeneral;
+  extra: ProductDetailExtra;
+  formula: { lot_formula: string | null; lot_seq: number | null; lot_last_seq_ref_val: string | null };
+  validation: { script: string | null; use_local: boolean };
+  owners: Array<{ id: number; label: string }>;
+  ls_rows: ProductDetailLSRow[];
+  units: ProductUnitRow[];
+  attributes: ProductAttributeRow[];
+  stock_attributes: ProductStockAttributeRow[];
+  barcodes: ProductBarcodeRow[];
+  suppliers: ProductSupplierRow[];
+  bonds: ProductBondRow[];
+  substitutes: ProductSubstituteRow[];
+}
+
 async function parseErrorDetail(response: Response): Promise<string> {
   try {
     const body = await response.json();
@@ -155,6 +292,12 @@ export async function fetchProducts(
 
 export async function fetchDictionaries(): Promise<ProductDictionaries> {
   const response = await fetch("/api/products/dictionaries", { credentials: "include" });
+  if (!response.ok) throw new Error(await parseErrorDetail(response));
+  return response.json();
+}
+
+export async function fetchProductDetail(prd_id: number): Promise<ProductDetail> {
+  const response = await fetch(`/api/products/${prd_id}`, { credentials: "include" });
   if (!response.ok) throw new Error(await parseErrorDetail(response));
   return response.json();
 }

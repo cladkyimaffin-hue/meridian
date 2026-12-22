@@ -397,3 +397,326 @@ def list_suppliers(conn, limit: int = 50, q: str | None = None) -> list[dict]:
     )
     rows = conn.cursor().execute(sql, *params, limit).fetchall()
     return [{"id": r[0], "code": r[1], "name": r[2]} for r in rows]
+
+
+# --- Карточка «Товар - Управление» (чтение) ---
+
+_UNIT_LABEL = (
+    "LEFT JOIN dbo.LV_UnitLang ul ON ul.untl_UnitID = u.unt_ID AND ul.untl_LanguageID = 4 "
+)
+
+
+def _flag(value: object) -> bool:
+    return bool(value) if value is not None else False
+
+
+def _text(value: object) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def get_product_detail(conn, prd_id: int) -> dict | None:
+    """Карточка товара: общие сведения, владельцы, площадки, единицы,
+    атрибуты, штрихкоды, поставщики, возвратная тара, заменители, формула."""
+    cur = conn.cursor()
+    row = cur.execute(
+        "SELECT p.prd_ID, p.prd_PrimaryCode, p.prd_SecondaryCode, pl.prdl_Description, "
+        "pl.prdl_ShortDescription, p.prd_InactiveLED, p.prd_TemplateLED, p.prd_TemplateID, "
+        "rt.ptn_Description, pt.ptn_Description, p.prd_ItemTypeID, it.itt_Code, m.msg_Greek, "
+        "p.prd_PackingMaterialLED, p.prd_BondLED, p.prd_AllowFreeStockAttrLED, "
+        "p.prd_LotControlledLED, p.prd_VariantControlledLED, p.prd_VarCodeGenerateLED, "
+        "p.prd_VariantSeq, p.prd_UseWholeUnitLED, p.prd_UseExtInvLED, "
+        "p.prd_AllocateQCStockLED, p.prd_KeepKitInvLED, p.prd_NoAccountStockLED, "
+        "p.prd_KeepPickTasksInSULED, p.prd_PutByFIFOLED, p.prd_TryPutInPickingSectorLED, "
+        "p.prd_MergeDifAltQtyLED, p.prd_LotFormula, p.prd_LotSeq, p.prd_LotLastSeqRefVal, "
+        "p.prd_Validation, p.prd_UseLocalValidationLED "
+        "FROM dbo.LV_Product p "
+        "LEFT JOIN dbo.LV_ProductLang pl ON pl.prdl_ProductID = p.prd_ID AND pl.prdl_LanguageID = 4 "
+        "LEFT JOIN dbo.LV_ProductTemplate rt ON rt.ptn_ID = p.prd_TemplateID "
+        "OUTER APPLY (SELECT TOP 1 t.ptn_Description FROM dbo.LV_ProductTemplate t "
+        "WHERE t.ptn_ProductID = p.prd_ID ORDER BY t.ptn_ID) pt "
+        "LEFT JOIN dbo.SYS_ItemType it ON it.itt_ID = p.prd_ItemTypeID "
+        "OUTER APPLY (SELECT TOP 1 msg.msg_Greek FROM dbo.LV_Messages msg "
+        "WHERE msg.msg_code = it.itt_MessageCode AND msg.msg_languageID = 4 "
+        "ORDER BY msg.msg_ID) m "
+        "WHERE p.prd_ID = ?",
+        prd_id,
+    ).fetchone()
+    if row is None:
+        return None
+
+    general = {
+        "prd_id": row[0],
+        "primary_code": row[1],
+        "secondary_code": row[2],
+        "description": row[3],
+        "short_description": row[4],
+        "inactive": _flag(row[5]),
+        "template_flag": _flag(row[6]),
+        "template_id": row[7],
+        "product_template": row[8],
+        "item_template": row[9],
+        "item_type_id": row[10],
+        "item_type": format_label(row[11], row[12]) or _text(row[12]),
+        "packing_material": _flag(row[13]),
+        "bond": _flag(row[14]),
+        "allow_free_stock_attr": _flag(row[15]),
+        "lot_controlled": _flag(row[16]),
+        "variant_controlled": _flag(row[17]),
+        "var_code_generate": _flag(row[18]),
+        "variant_seq": row[19],
+        "use_whole_unit": _flag(row[20]),
+        "use_ext_inv": _flag(row[21]),
+        "allocate_qc_stock": _flag(row[22]),
+        "keep_kit_inv": _flag(row[23]),
+        "no_account_stock": _flag(row[24]),
+    }
+    extra = {
+        "keep_pick_tasks_in_su": _flag(row[25]),
+        "put_by_fifo": _flag(row[26]),
+        "try_put_in_picking_sector": _flag(row[27]),
+        "merge_dif_alt_qty": _flag(row[28]),
+    }
+    formula = {
+        "lot_formula": row[29],
+        "lot_seq": row[30],
+        "lot_last_seq_ref_val": row[31],
+    }
+    validation = {
+        "script": row[32],
+        "use_local": _flag(row[33]),
+    }
+
+    owners = [
+        {"id": r[0], "label": format_label(r[1], r[2]) or f"#{r[0]}"}
+        for r in cur.execute(
+            "SELECT d.dep_ID, d.dep_Code, c.cmp_ShortName "
+            "FROM dbo.LV_ProductDepositor pdp "
+            "JOIN dbo.LV_Depositor d ON d.dep_ID = pdp.pdp_DepositorID "
+            "LEFT JOIN dbo.LV_Company c ON c.cmp_ID = d.dep_CompanyID "
+            "WHERE pdp.pdp_ProductID = ? ORDER BY d.dep_ID",
+            prd_id,
+        ).fetchall()
+    ]
+
+    ls_rows = [
+        {
+            "id": r[0],
+            "logistic_site_id": r[1],
+            "logistic_site": format_label(r[2], r[3]) or f"#{r[1]}",
+            "track_serial": _flag(r[4]),
+            "sn_top_pack": _flag(r[5]),
+            "sn_per_sscc": _flag(r[6]),
+            "safety_stock": r[7],
+            "retention_percent": r[8],
+            "ship_price": r[9],
+            "reorder_review_period": r[10],
+            "po_lead_time": r[11],
+            "replenishment_qty": r[12],
+            "replenishment_unit": (r[14] or r[13]),
+        }
+        for r in cur.execute(
+            "SELECT pls.pls_ID, pls.pls_LogisticSiteID, lo.los_Code, lo.los_Description, "
+            "pls.pls_SNLED, pls.pls_TopQtySNLED, pls.pls_SNPerSSCCLED, pls.pls_SafetyStock, "
+            "pls.pls_RetentionPercentage, pls.pls_SUValue, pls.pls_ReorderReviewPeriod, "
+            "pls.pls_POLeadTime, pls.pls_MinReplQty, u.unt_Code, ul.untl_Description "
+            "FROM dbo.LV_ProductLS pls "
+            "LEFT JOIN dbo.COM_LogisticSite lo ON lo.los_ID = pls.pls_LogisticSiteID "
+            "LEFT JOIN dbo.LV_ItemUnit rui ON rui.itu_ID = pls.pls_ReplItemUnitID "
+            "LEFT JOIN dbo.LV_Unit u ON u.unt_ID = rui.itu_UnitID "
+            + _UNIT_LABEL
+            + "WHERE pls.pls_ProductID = ? ORDER BY pls.pls_ID",
+            prd_id,
+        ).fetchall()
+    ]
+
+    units = [
+        {
+            "id": r[0],
+            "code": r[1],
+            "label": _text(r[2]) or _text(r[3]) or _text(r[1]),
+            "use_level": r[5] or r[4],
+            "is_minimum": _flag(r[6]),
+        }
+        for r in cur.execute(
+            "SELECT itu.itu_ID, u.unt_Code, ul.untl_Description, ul.untl_ShortDescription, "
+            "iuu.iuu_Message_Code, m.msg_Greek, itu.itu_ConsumerUnitLED "
+            "FROM dbo.LV_ItemUnit itu "
+            "LEFT JOIN dbo.LV_Unit u ON u.unt_ID = itu.itu_UnitID "
+            + _UNIT_LABEL
+            + "LEFT JOIN dbo.LV_ItemUnitUseLevel iuu ON iuu.iuu_ID = itu.itu_UseLevelID "
+            "OUTER APPLY (SELECT TOP 1 msg.msg_Greek FROM dbo.LV_Messages msg "
+            "WHERE msg.msg_code = iuu.iuu_Message_Code AND msg.msg_languageID = 4 "
+            "ORDER BY msg.msg_ID) m "
+            "WHERE itu.itu_ProductID = ? ORDER BY itu.itu_ID",
+            prd_id,
+        ).fetchall()
+    ]
+
+    attributes = [
+        {
+            "id": r[0],
+            "code": r[1],
+            "label": _text(r[2]) or _text(r[1]),
+            "value": r[3],
+            "value_label": r[4],
+            "order": r[5],
+            "required_for_storage": _flag(r[6]),
+            "not_for_putting": _flag(r[7]),
+        }
+        for r in cur.execute(
+            "SELECT pav.pav_ID, pa.pat_Code, al.atl_Label, pav.pav_Value, alv.all_Value, "
+            "pav.pav_Order, pav.pav_RequiredForStorageLed, pav.pav_NotForPuttingLED "
+            "FROM dbo.LV_ProductAttributesValues pav "
+            "LEFT JOIN dbo.LV_ProductAttributes pa ON pa.pat_ID = pav.pav_attributeID "
+            "OUTER APPLY (SELECT TOP 1 a.atl_Label FROM dbo.LV_AttributeLabel a "
+            "WHERE a.atl_PrdAttrID = pa.pat_ID AND a.atl_LanguageID = 4 "
+            "ORDER BY a.atl_ID) al "
+            "OUTER APPLY (SELECT TOP 1 v.all_Value FROM dbo.LV_ProductAttributeList pal "
+            "JOIN dbo.LV_AttributeListValue v ON v.all_PrdAttrListID = pal.pal_ID "
+            "AND v.all_LanguageID = 4 "
+            "WHERE pal.pal_AttributeID = pa.pat_ID AND pal.pal_Code = pav.pav_Value "
+            "ORDER BY pal.pal_ID) alv "
+            "WHERE pav.pav_ProductID = ? ORDER BY pa.pat_ID, pav.pav_ID",
+            prd_id,
+        ).fetchall()
+    ]
+
+    stock_attributes = [
+        {
+            "id": r[0],
+            "code": r[1],
+            "label": _text(r[2]) or _text(r[1]),
+            "multiple_values": _flag(r[3]),
+            "unique_per_cu": _flag(r[4]),
+            "use_in_variant": _flag(r[5]),
+            "use_in_lot": _flag(r[6]),
+            "use_in_inv": _flag(r[7]),
+            "use_in_extra_inv": _flag(r[8]),
+            "order_preference": _flag(r[9]),
+            "policy_priority": r[10],
+        }
+        for r in cur.execute(
+            "SELECT psa.psa_ID, sa.sat_Code, al.atl_Label, psa.psa_MultipleValuesLED, "
+            "psa.psa_UniquePerCULED, psa.psa_UseInVariantLED, psa.psa_UseInLotLED, "
+            "psa.psa_UseInInvLED, psa.psa_UseInInvExtLED, psa.psa_OrderPreferenceLED, "
+            "psa.psa_PolicyPriority "
+            "FROM dbo.LV_ProductStockAttributes psa "
+            "LEFT JOIN dbo.LV_StockAttributes sa ON sa.sat_ID = psa.psa_AttributeID "
+            "OUTER APPLY (SELECT TOP 1 a.atl_Label FROM dbo.LV_AttributeLabel a "
+            "WHERE a.atl_StkAttrID = sa.sat_ID AND a.atl_LanguageID = 4 "
+            "ORDER BY a.atl_ID) al "
+            "WHERE psa.psa_ProductID = ? ORDER BY sa.sat_ID, psa.psa_ID",
+            prd_id,
+        ).fetchall()
+    ]
+
+    barcodes = [
+        {
+            "id": r[0],
+            "barcode": r[1],
+            "unit": (r[3] or r[2]),
+            "barcode_type": format_label(r[4], r[5]) or _text(r[5]) or _text(r[4]),
+            "multiplier": r[6],
+            "memo": r[7],
+            "use_in_cont_label": _flag(r[8]),
+        }
+        for r in cur.execute(
+            "SELECT pbc.pbc_ID, pbc.pbc_String, u.unt_Code, ul.untl_Description, "
+            "bt.btp_Code, m.msg_Greek, pbc.pbc_Multiplier, pbc.pbc_Memo, "
+            "pbc.pbc_UseInContLabelLED "
+            "FROM dbo.LV_ProductBarcode pbc "
+            "LEFT JOIN dbo.LV_ItemUnit iu ON iu.itu_ID = pbc.pbc_ItemUnitID "
+            "LEFT JOIN dbo.LV_Unit u ON u.unt_ID = iu.itu_UnitID "
+            + _UNIT_LABEL
+            + "LEFT JOIN dbo.LV_BarcodeType bt ON bt.btp_ID = pbc.pbc_BarcodeTypeID "
+            "OUTER APPLY (SELECT TOP 1 msg.msg_Greek FROM dbo.LV_Messages msg "
+            "WHERE msg.msg_code = bt.btp_MessageCode AND msg.msg_languageID = 4 "
+            "ORDER BY msg.msg_ID) m "
+            "WHERE pbc.pbc_ProductID = ? ORDER BY pbc.pbc_ID",
+            prd_id,
+        ).fetchall()
+    ]
+
+    suppliers = [
+        {
+            "id": r[0],
+            "supplier": format_label(r[1], r[2]) or f"#{r[0]}",
+            "product_code": r[3],
+            "product_description": r[4],
+        }
+        for r in cur.execute(
+            "SELECT prs.prs_ID, s.spl_Code, c.cmp_ShortName, prs.prs_ProductCode, "
+            "prs.prs_ProductDescription "
+            "FROM dbo.LV_ProductSupplier prs "
+            "LEFT JOIN dbo.LV_Supplier s ON s.spl_ID = prs.prs_SupplierID "
+            "LEFT JOIN dbo.LV_Company c ON c.cmp_ID = s.spl_CompanyID "
+            "WHERE prs.prs_ProductID = ? ORDER BY prs.prs_ID",
+            prd_id,
+        ).fetchall()
+    ]
+
+    bonds = [
+        {
+            "id": r[0],
+            "product_id": r[1],
+            "product": format_label(r[2], r[3]) or f"#{r[1]}",
+            "quantity": r[4],
+            "bond_quantity": r[5],
+            "unit": (r[7] or r[6]),
+        }
+        for r in cur.execute(
+            "SELECT pbd.pbd_ID, bp.prd_ID, bp.prd_PrimaryCode, bpl.prdl_Description, "
+            "pbd.pbd_Quantity, pbd.pbd_BondQuantity, u.unt_Code, ul.untl_Description "
+            "FROM dbo.LV_ProductBond pbd "
+            "LEFT JOIN dbo.LV_Product bp ON bp.prd_ID = pbd.pbd_BondProductID "
+            "LEFT JOIN dbo.LV_ProductLang bpl ON bpl.prdl_ProductID = bp.prd_ID "
+            "AND bpl.prdl_LanguageID = 4 "
+            "LEFT JOIN dbo.LV_ItemUnit iu ON iu.itu_ID = pbd.pbd_ItemUnitID "
+            "LEFT JOIN dbo.LV_Unit u ON u.unt_ID = iu.itu_UnitID "
+            + _UNIT_LABEL
+            + "WHERE pbd.pbd_ProductID = ? ORDER BY pbd.pbd_ID",
+            prd_id,
+        ).fetchall()
+    ]
+
+    substitutes = [
+        {
+            "id": r[0],
+            "product_id": r[1],
+            "product": format_label(r[2], r[3]) or f"#{r[1]}",
+            "replaced_qty": r[4],
+            "substitute_qty": r[5],
+            "priority": r[6],
+            "use_attributes": _flag(r[7]),
+        }
+        for r in cur.execute(
+            "SELECT psu.psu_ID, sp.prd_ID, sp.prd_PrimaryCode, spl.prdl_Description, "
+            "psu.psu_ReplacedSUqty, psu.psu_SubstituteSUqty, psu.psu_Priority, "
+            "psu.psu_UseAttributesLED "
+            "FROM dbo.LV_ProductSubstitute psu "
+            "LEFT JOIN dbo.LV_Product sp ON sp.prd_ID = psu.psu_SubstProductID "
+            "LEFT JOIN dbo.LV_ProductLang spl ON spl.prdl_ProductID = sp.prd_ID "
+            "AND spl.prdl_LanguageID = 4 "
+            "WHERE psu.psu_ProductID = ? ORDER BY psu.psu_Priority, psu.psu_ID",
+            prd_id,
+        ).fetchall()
+    ]
+
+    return {
+        "general": general,
+        "extra": extra,
+        "formula": formula,
+        "validation": validation,
+        "owners": owners,
+        "ls_rows": ls_rows,
+        "units": units,
+        "attributes": attributes,
+        "stock_attributes": stock_attributes,
+        "barcodes": barcodes,
+        "suppliers": suppliers,
+        "bonds": bonds,
+        "substitutes": substitutes,
+    }

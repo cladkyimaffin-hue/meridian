@@ -1658,3 +1658,265 @@ select {
     flex-wrap: wrap;
   }
 }
+
+/* ---------- «Товар - Поиск»: изменение ширины столбцов ---------- */
+
+.ps-grid thead th {
+  padding-right: 10px;
+}
+
+.ps-grid__resize {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 8px;
+  height: 100%;
+  cursor: col-resize;
+  user-select: none;
+}
+
+.ps-grid__resize::before {
+  content: "";
+  position: absolute;
+  top: 4px;
+  right: 3px;
+  bottom: 4px;
+  width: 1px;
+  background: transparent;
+}
+
+.ps-grid__resize:hover::before {
+  background: #4a7ebb;
+}
+
+body.ps-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+
+/* ---------- Экран «Товар - Управление» ---------- */
+
+.product-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: #f5f5f5;
+  color: #000;
+  font-size: 12px;
+}
+
+.pc-panel {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 12px;
+  background: #f5f5f5;
+  border-top: 1px solid #c6d4e8;
+}
+
+.pc-tab-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 100%;
+}
+
+.pc-tab-body--split {
+  flex-direction: row;
+  gap: 12px;
+}
+
+.pc-grid-3 {
+  display: flex;
+  align-items: flex-end;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+
+.pc-grid-3--top {
+  align-items: flex-start;
+  gap: 40px;
+  margin-top: 6px;
+}
+
+.pc-grid-2 {
+  display: flex;
+  align-items: flex-end;
+  gap: 32px;
+  flex-wrap: wrap;
+}
+
+.pc-grid-2--wide {
+  gap: 60px;
+}
+
+.pc-column {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.pc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pc-field--grow {
+  flex: 1;
+  min-width: 260px;
+}
+
+.pc-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pc-inline--gap {
+  gap: 12px;
+  align-items: center;
+}
+
+.pc-wide {
+  width: 320px;
+}
+
+.pc-flag {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.pc-flag input {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+}
+
+.pc-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.pc-section__title {
+  color: #1e3d75;
+  font-weight: 600;
+}
+
+.pc-table-wrap {
+  overflow: auto;
+  max-height: 260px;
+  background: #fff;
+  border: 1px solid #828790;
+}
+
+.pc-table-wrap--grow {
+  flex: 1;
+  max-height: none;
+}
+
+.pc-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: auto;
+  background: #fff;
+  font-size: 12px;
+}
+
+.pc-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 2px 6px;
+  border-right: 1px solid #d9d9d9;
+  border-bottom: 1px solid #d9d9d9;
+  background: #eef3fa;
+  color: #000;
+  font-weight: 400;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.pc-table tbody td {
+  height: 19px;
+  padding: 0 6px;
+  border-right: 1px solid #f0f0f0;
+  border-bottom: 1px solid #f0f0f0;
+  white-space: nowrap;
+}
+
+.pc-table__num {
+  text-align: right;
+}
+
+.pc-table__center {
+  text-align: center;
+}
+
+.pc-table__empty {
+  color: #555;
+}
+
+.pc-tree {
+  flex: none;
+  width: 190px;
+  padding: 4px;
+  background: #fff;
+  border: 1px solid #828790;
+}
+
+.pc-tree__title {
+  padding-bottom: 4px;
+  font-weight: 600;
+}
+
+.pc-tree__item {
+  padding-left: 14px;
+}
+
+.pc-textarea {
+  width: 100%;
+  min-height: 180px;
+  padding: 4px 6px;
+  border: 1px solid #9aa7b8;
+  border-radius: 0;
+  background: #fff;
+  color: #000;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 12px;
+  resize: vertical;
+}
+
+.pc-button {
+  appearance: none;
+  height: 23px;
+  padding: 0 10px;
+  border: 1px solid #9aa7b8;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #ffffff 0%, #e9eef6 100%);
+  color: #000;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.pc-button:disabled {
+  color: #8b8b8b;
+  cursor: default;
+}
+
+.pc-message {
+  padding: 10px;
+  color: #555;
+}
+
+.pc-message--error {
+  color: #a8001d;
+}

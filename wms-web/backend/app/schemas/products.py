@@ -73,3 +73,157 @@ class SupplierOut(BaseModel):
 class SupplierListResponse(BaseModel):
     items: list[SupplierOut]
     total: int
+
+
+# --- Карточка «Товар - Управление» ---
+
+
+class ProductGeneral(BaseModel):
+    prd_id: int
+    primary_code: str | None
+    secondary_code: str | None
+    description: str | None
+    short_description: str | None
+    inactive: bool
+    template_flag: bool
+    template_id: int | None
+    product_template: str | None
+    item_template: str | None
+    item_type_id: int | None
+    item_type: str | None
+    packing_material: bool
+    bond: bool
+    allow_free_stock_attr: bool
+    lot_controlled: bool
+    variant_controlled: bool
+    var_code_generate: bool
+    variant_seq: int | None
+    use_whole_unit: bool
+    use_ext_inv: bool
+    allocate_qc_stock: bool
+    keep_kit_inv: bool
+    no_account_stock: bool
+
+
+class ProductExtra(BaseModel):
+    keep_pick_tasks_in_su: bool
+    put_by_fifo: bool
+    try_put_in_picking_sector: bool
+    merge_dif_alt_qty: bool
+
+
+class ProductFormula(BaseModel):
+    lot_formula: str | None
+    lot_seq: int | None
+    lot_last_seq_ref_val: str | None
+
+
+class ProductValidation(BaseModel):
+    script: str | None
+    use_local: bool
+
+
+class ProductOwnerRow(BaseModel):
+    id: int
+    label: str
+
+
+class ProductLSRow(BaseModel):
+    id: int
+    logistic_site_id: int | None
+    logistic_site: str
+    track_serial: bool
+    sn_top_pack: bool
+    sn_per_sscc: bool
+    safety_stock: float | None
+    retention_percent: float | None
+    ship_price: float | None
+    reorder_review_period: int | None
+    po_lead_time: int | None
+    replenishment_qty: float | None
+    replenishment_unit: str | None
+
+
+class ProductUnitRow(BaseModel):
+    id: int
+    code: str | None
+    label: str | None
+    use_level: str | None
+    is_minimum: bool
+
+
+class ProductAttributeRow(BaseModel):
+    id: int
+    code: str | None
+    label: str | None
+    value: str | None
+    value_label: str | None
+    order: int | None
+    required_for_storage: bool
+    not_for_putting: bool
+
+
+class ProductStockAttributeRow(BaseModel):
+    id: int
+    code: str | None
+    label: str | None
+    multiple_values: bool
+    unique_per_cu: bool
+    use_in_variant: bool
+    use_in_lot: bool
+    use_in_inv: bool
+    use_in_extra_inv: bool
+    order_preference: bool
+    policy_priority: int | None
+
+
+class ProductBarcodeRow(BaseModel):
+    id: int
+    barcode: str | None
+    unit: str | None
+    barcode_type: str | None
+    multiplier: int | None
+    memo: str | None
+    use_in_cont_label: bool
+
+
+class ProductSupplierRow(BaseModel):
+    id: int
+    supplier: str
+    product_code: str | None
+    product_description: str | None
+
+
+class ProductBondRow(BaseModel):
+    id: int
+    product_id: int | None
+    product: str
+    quantity: float | None
+    bond_quantity: float | None
+    unit: str | None
+
+
+class ProductSubstituteRow(BaseModel):
+    id: int
+    product_id: int | None
+    product: str
+    replaced_qty: float | None
+    substitute_qty: float | None
+    priority: int | None
+    use_attributes: bool
+
+
+class ProductDetailResponse(BaseModel):
+    general: ProductGeneral
+    extra: ProductExtra
+    formula: ProductFormula
+    validation: ProductValidation
+    owners: list[ProductOwnerRow]
+    ls_rows: list[ProductLSRow]
+    units: list[ProductUnitRow]
+    attributes: list[ProductAttributeRow]
+    stock_attributes: list[ProductStockAttributeRow]
+    barcodes: list[ProductBarcodeRow]
+    suppliers: list[ProductSupplierRow]
+    bonds: list[ProductBondRow]
+    substitutes: list[ProductSubstituteRow]

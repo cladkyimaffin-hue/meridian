@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { logout, type LoginResponse } from "./api";
 import LoginDialog from "./LoginDialog";
+import ProductCardScreen from "./ProductCardScreen";
 import ProductsScreen from "./ProductsScreen";
 import Shell from "./Shell";
+import type { Product } from "./api";
 import Workspace, { type WorkspaceTab } from "./Workspace";
 
 function StubScreen({ title }: { title: string }) {
@@ -62,8 +64,32 @@ export default function App() {
     }
   }
 
+  function handleOpenProduct(product: Product) {
+    const id = `product-${product.prd_id}`;
+    const parts = [product.primary_code, product.description].filter(
+      (part): part is string => Boolean(part && part.trim())
+    );
+    const title = `Товар - Управление : ${parts.join(" - ") || `#${product.prd_id}`}`;
+    if (!tabs.some((t) => t.id === id)) {
+      setTabs([...tabs, { id, title, menuItem: "Товар", productId: product.prd_id }]);
+    }
+    setActiveTabId(id);
+  }
+
   function renderTab(tab: WorkspaceTab) {
-    if (tab.menuItem === "Товар") return <ProductsScreen onClose={() => handleCloseTab(tab.id)} />;
+    if (tab.productId !== undefined) {
+      return (
+        <ProductCardScreen productId={tab.productId} onClose={() => handleCloseTab(tab.id)} />
+      );
+    }
+    if (tab.menuItem === "Товар") {
+      return (
+        <ProductsScreen
+          onClose={() => handleCloseTab(tab.id)}
+          onOpenProduct={handleOpenProduct}
+        />
+      );
+    }
     return <StubScreen title={tab.title} />;
   }
 

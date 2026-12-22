@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import {
   fetchDictionaries,
   fetchProducts,
@@ -80,26 +86,39 @@ const FILTER_TABS: Array<{ id: FilterTab; label: string }> = [
   { id: "stock", label: "Атрибуты хранения" },
 ];
 
-// Доля ширины столбца: ширины в процентах считаются от суммы долей видимых
-// столбцов, поэтому таблица всегда заполняет окно и столбцы не обрезаются.
-const COLUMNS: Array<{ key: ColumnKey; label: string; share: number; title?: string }> = [
-  { key: "primary_code", label: "Код", share: 10 },
-  { key: "description", label: "Описание", share: 30 },
-  { key: "short_description", label: "Краткое описание", share: 14 },
+// Начальная ширина столбцов в пикселях. Ширину можно менять, потянув
+// за границу заголовка; двойной щелчок по границе возвращает начальную.
+// Таблица растягивается на всю область, а если сумма ширин больше —
+// появляется горизонтальная прокрутка (текст не режется).
+const COLUMNS: Array<{ key: ColumnKey; label: string; width: number; title?: string }> = [
+  { key: "primary_code", label: "Код", width: 120 },
+  { key: "description", label: "Описание", width: 380 },
+  { key: "short_description", label: "Краткое описание", width: 170 },
   {
     key: "product_template",
     label: "Шаблон товара",
-    share: 15,
+    width: 180,
     title: "Шаблон товара (назначен товару в поле «Шаблон товара»)",
   },
   {
     key: "item_template",
     label: "Товарный шаблон",
-    share: 16,
+    width: 200,
     title: "Товарный шаблон (наименование товара в справочнике шаблонов)",
   },
-  { key: "prd_id", label: "prd_ID", share: 6 },
+  { key: "prd_id", label: "prd_ID", width: 80 },
 ];
+
+const DEFAULT_WIDTHS: Record<ColumnKey, number> = {
+  primary_code: 120,
+  description: 380,
+  short_description: 170,
+  product_template: 180,
+  item_template: 200,
+  prd_id: 80,
+};
+
+const MIN_COLUMN_WIDTH = 60;
 
 const ALL_COLUMNS_VISIBLE: Record<ColumnKey, boolean> = {
   primary_code: true,
@@ -175,7 +194,13 @@ function cellText(product: Product, key: ColumnKey): string {
 // («Общие сведения», «Дополнительно», «Атрибуты», «Атрибуты хранения»),
 // таблица результатов с закреплённой шапкой и серверной пагинацией.
 // Изменяющие команды — заглушки с пояснением: LV_MERIDIAN только читается.
-export default function ProductsScreen({ onClose }: { onClose: () => void }) {
+export default function ProductsScreen({
+  onClose,
+  onOpenProduct,
+}: {
+  onClose: () => void;
+  onOpenProduct: (product: Product) => void;
+}) {
   const [activeTab, setActiveTab] = useState<FilterTab>("general");
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [supplier, setSupplier] = useState<SupplierOut | null>(null);
@@ -200,6 +225,7 @@ export default function ProductsScreen({ onClose }: { onClose: () => void }) {
   const [visibleColumns, setVisibleColumns] = useState<Record<ColumnKey, boolean>>({
     ...ALL_COLUMNS_VISIBLE,
   });
+  const [colWidths, setColWidths] = useState<Record<ColumnKey, number>>({ ...DEFAULT_WIDTHS });
   const nextKeyRef = useRef(1);
   const columnsRef = useRef<HTMLDivElement>(null);
 
@@ -266,7 +292,7 @@ export default function ProductsScreen({ onClose }: { onClose: () => void }) {
   }, [columnsOpen]);
 
   const visibleCols = COLUMNS.filter((column) => visibleColumns[column.key]);
-  const shareSum = visibleCols.reduce((sum, column) => sum + column.share, 0) || 1;
+  const totalWidth = visibleCols.reduce((sum, column) => sum + colWidths[column.key], 0);
   const selectedProduct =
     selectedId === null ? null : items.find((item) => item.prd_id === selectedId) ?? null;
   const pages = Math.max(1, Math.ceil(total / limit));
@@ -443,6 +469,29 @@ export default function ProductsScreen({ onClose }: { onClose: () => void }) {
 
   function toggleColumn(key: ColumnKey) {
     setVisibleColumns((current) => ({ ...current, [key]: !current[key] }));
+  }
+
+  function startResize(event: ReactPointerEvent<HTMLSpanElement>, key: ColumnKey) {
+    event.preventDefault();
+    event.stopPropagation();
+    const startX = event.clientX;
+    const startWidth = colWidths[key];
+    function handleMove(moveEvent: PointerEvent) {
+      const next = Math.max(MIN_COLUMN_WIDTH, Math.round(startWidth + moveEvent.clientX - startX));
+      setColWidths((current) => (current[key] === next ? current : { ...current, [key]: next }));
+    }
+    function handleUp() {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+      document.body.classList.remove("ps-resizing");
+    }
+    document.body.classList.add("ps-resizing");
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+  }
+
+  function resetWidth(key: ColumnKey) {
+    setColWidths((current) => ({ ...current, [key]: DEFAULT_WIDTHS[key] }));
   }
 
   function renderGeneral() {
@@ -1011,7 +1060,14 @@ export default function ProductsScreen({ onClose }: { onClose: () => void }) {
           <NewIcon />
           <span>Новый</span>
         </button>
-        <button type="button" className="ps-tool" onClick={() => explainStub("edit")}>
+        <button
+          type="button"
+          className="ps-tool"
+          onClick={() => {
+            if (selectedProduct) onOpenProduct(selectedProduct);
+            else explainStub("edit");
+          }}
+        >
           <EditIcon />
           <span>Изменить</span>
         </button>
@@ -1157,13 +1213,14 @@ export default function ProductsScreen({ onClose }: { onClose: () => void }) {
           className={`ps-grid-wrap${loading ? " ps-grid-wrap--loading" : ""}`}
           aria-busy={loading}
         >
-          <table className="ps-grid" aria-label="Результаты поиска товаров">
+          <table
+            className="ps-grid"
+            style={{ width: `max(100%, ${totalWidth}px)` }}
+            aria-label="Результаты поиска товаров"
+          >
             <colgroup>
               {visibleCols.map((column) => (
-                <col
-                  key={column.key}
-                  style={{ width: `${((column.share / shareSum) * 100).toFixed(3)}%` }}
-                />
+                <col key={column.key} style={{ width: `${colWidths[column.key]}px` }} />
               ))}
             </colgroup>
             <thead>
@@ -1171,6 +1228,15 @@ export default function ProductsScreen({ onClose }: { onClose: () => void }) {
                 {visibleCols.map((column) => (
                   <th key={column.key} scope="col" title={column.title ?? column.label}>
                     <span className="ps-grid__th">{column.label}</span>
+                    <span
+                      className="ps-grid__resize"
+                      role="separator"
+                      aria-orientation="vertical"
+                      aria-label={`Изменить ширину столбца «${column.label}»`}
+                      title="Потяните, чтобы изменить ширину столбца; двойной щелчок — сброс"
+                      onPointerDown={(event) => startResize(event, column.key)}
+                      onDoubleClick={() => resetWidth(column.key)}
+                    />
                   </th>
                 ))}
               </tr>
@@ -1204,7 +1270,9 @@ export default function ProductsScreen({ onClose }: { onClose: () => void }) {
                     key={product.prd_id}
                     className={`ps-grid__row${selected ? " ps-grid__row--selected" : ""}`}
                     aria-selected={selected}
+                    title="Двойной щелчок — открыть карточку товара"
                     onClick={() => setSelectedId(product.prd_id)}
+                    onDoubleClick={() => onOpenProduct(product)}
                   >
                     {visibleCols.map((column) => {
                       const text = cellText(product, column.key);

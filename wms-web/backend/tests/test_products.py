@@ -9,6 +9,7 @@ from app.repositories.products_repo import (
     count_products,
     count_suppliers,
     format_label,
+    get_product_detail,
     list_products,
     list_suppliers,
 )
@@ -265,6 +266,86 @@ def test_list_suppliers_search_and_mapping():
     assert "OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY" in sql
     assert conn.cur.last_params == ("%Клиент%", "%Клиент%", "%Клиент%", 20)
     assert items == [{"id": 2, "code": "SPL02", "name": "Клиент 2"}]
+
+
+class _DetailCursor:
+    def __init__(self, general_row, empty_lists=True):
+        self.general_row = general_row
+        self.empty_lists = empty_lists
+        self.calls = []
+        self.rows = []
+
+    def execute(self, sql, *params):
+        self.calls.append((sql, params))
+        self.rows = [self.general_row] if len(self.calls) == 1 else []
+        return self
+
+    def fetchone(self):
+        return self.rows[0] if self.rows else None
+
+    def fetchall(self):
+        return self.rows
+
+
+class _DetailConn:
+    def __init__(self, cursor):
+        self.cur = cursor
+
+    def cursor(self):
+        return self.cur
+
+
+def _general_row():
+    return (
+        5, "PRDTEST004", "ALT", "Тестовый товар", "Кратко", 0, 1, None, None, "Шаблон",
+        1, "DOM", "Поставляемый", 0, 0, 0, 1, 0, 0, None, 0, 0, 0, 0, 0,
+        1, 0, 1, 0, "FORMULA", 7, "REF", "SELECT 1", 0,
+    )
+
+
+def test_get_product_detail_maps_general_and_reads_parts():
+    cur = _DetailCursor(_general_row())
+    detail = get_product_detail(_DetailConn(cur), 5)
+    assert detail is not None
+    general = detail["general"]
+    assert general["prd_id"] == 5
+    assert general["primary_code"] == "PRDTEST004"
+    assert general["item_type"] == "DOM - Поставляемый"
+    assert general["template_flag"] is True
+    assert general["lot_controlled"] is True
+    assert general["keep_kit_inv"] is False
+    assert detail["extra"]["keep_pick_tasks_in_su"] is True
+    assert detail["extra"]["put_by_fifo"] is False
+    assert detail["formula"] == {"lot_formula": "FORMULA", "lot_seq": 7, "lot_last_seq_ref_val": "REF"}
+    assert detail["validation"] == {"script": "SELECT 1", "use_local": False}
+    for key in (
+        "owners",
+        "ls_rows",
+        "units",
+        "attributes",
+        "stock_attributes",
+        "barcodes",
+        "suppliers",
+        "bonds",
+        "substitutes",
+    ):
+        assert detail[key] == []
+    assert len(cur.calls) == 10
+    assert all(params == (5,) for _, params in cur.calls)
+    assert all("SELECT *" not in sql for sql, _ in cur.calls)
+
+
+def test_get_product_detail_missing_product_returns_none():
+    cur = _DetailCursor(_general_row())
+    cur.fetchone = lambda: None
+    assert get_product_detail(_DetailConn(cur), 99) is None
+
+
+def test_get_product_detail_skips_select_star_and_uses_lang4():
+    cur = _DetailCursor(_general_row())
+    get_product_detail(_DetailConn(cur), 5)
+    assert "pl.prdl_LanguageID = 4" in cur.calls[0][0]
+    assert "msg_languageID = 4" in cur.calls[0][0]
 
 
 def test_count_suppliers_without_and_with_query():

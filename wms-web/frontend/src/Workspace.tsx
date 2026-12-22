@@ -4,6 +4,7 @@ export interface WorkspaceTab {
   id: string;
   title: string;
   menuItem: string;
+  productId?: number;
 }
 
 // Рабочее поле главного окна: полоса вкладок и области открытых окон.

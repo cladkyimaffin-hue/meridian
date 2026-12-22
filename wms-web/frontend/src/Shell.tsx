@@ -12,6 +12,7 @@ import Logo from "./Logo";
 interface MenuAction {
   label: string;
   logout?: boolean;
+  server?: boolean;
 }
 
 type MenuEntry =
@@ -19,7 +20,11 @@ type MenuEntry =
   | { kind: "menu"; label: string; items: Array<MenuAction | "separator"> };
 
 const MENU: MenuEntry[] = [
-  { kind: "item", label: "Настройки системы" },
+  {
+    kind: "menu",
+    label: "Настройки системы",
+    items: [{ label: "Подключиться к серверу", server: true }],
+  },
   { kind: "item", label: "Ячейки" },
   {
     kind: "menu",
@@ -44,11 +49,7 @@ const MENU: MenuEntry[] = [
     label: "Окно",
     items: [{ label: "Выход", logout: true }],
   },
-  { kind: "item", label: "Подключиться к серверу" },
 ];
-
-// Пункт меню открывает окно выбора сервера, а не рабочую область.
-const SERVER_MENU_LABEL = "Подключиться к серверу";
 
 function isAction(item: MenuAction | "separator"): item is MenuAction {
   return item !== "separator";
@@ -101,10 +102,6 @@ export default function Shell({
       return;
     }
     setOpenMenu(null);
-    if (entry.label === SERVER_MENU_LABEL) {
-      onOpenServer();
-      return;
-    }
     onSelectItem(entry.label);
   }
 
@@ -112,6 +109,11 @@ export default function Shell({
     setOpenMenu(null);
     if (item.logout) {
       onLogout();
+      return;
+    }
+    // Пункт открывает окно выбора сервера, а не рабочую область.
+    if (item.server) {
+      onOpenServer();
       return;
     }
     onSelectItem(item.label);

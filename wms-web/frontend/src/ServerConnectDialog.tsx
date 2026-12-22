@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
-import { connectServer, fetchServerState, type ServerState } from "./api";
+import { useEffect, useState, type FormEvent } from "react";
+import { connectServer, fetchServerState, login, type ServerState } from "./api";
 
-// Окно «Подключиться к серверу»: список серверов приходит с backend
-// (задан окружением), произвольный адрес ввести нельзя. После успешного
-// подключения backend закрывает сессию, поэтому страница перезагружается
-// и вход выполняется заново уже на выбранном сервере.
+// Окно «Подключиться к серверу» (меню «Настройки системы»). Вид — по апплету
+// входа: шапка с монограммой, карточки серверов, база, пользователь, пароль.
+// Список серверов приходит с backend (задан окружением), произвольный адрес
+// ввести нельзя. После переключения backend закрывает сессию: если пароль
+// введён, входим сразу, иначе страница перезагружается и вход выполняется заново.
 export default function ServerConnectDialog({
   onClose,
   onConnected,
@@ -14,6 +15,8 @@ export default function ServerConnectDialog({
 }) {
   const [state, setState] = useState<ServerState | null>(null);
   const [selected, setSelected] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -44,12 +47,17 @@ export default function ServerConnectDialog({
 
   const option = state?.options.find((item) => item.id === selected) ?? null;
 
-  async function handleConnect() {
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault();
     if (!option || busy) return;
     setBusy(true);
     setError(null);
     try {
       await connectServer(option.id);
+      if (password) {
+        // Пароль введён — сразу входим на выбранном сервере.
+        await login(state?.login ?? "", password);
+      }
       onConnected();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Не удалось подключиться к серверу");
@@ -57,61 +65,103 @@ export default function ServerConnectDialog({
     }
   }
 
+  function handleClear() {
+    setPassword("");
+    setError(null);
+  }
+
   return (
-    <div className="sv-modal">
-      <div className="sv-dialog" role="dialog" aria-modal="true" aria-labelledby="sv-title">
-        <div className="sv-title" id="sv-title">
-          Подключение к серверу
-        </div>
-        <p className="sv-hint">Выберите сервер базы LV_MERIDIAN.</p>
+    <div className="sc-overlay">
+      <section className="sc-card" role="dialog" aria-modal="true" aria-labelledby="sc-title">
+        <header className="sc-header">
+          <div className="sc-logo" aria-hidden="true">
+            LM
+          </div>
+          <div>
+            <h2 className="sc-title" id="sc-title">
+              Подключение к серверу
+            </h2>
+            <p className="sc-subtitle">База данных: {state?.database ?? "LV_MERIDIAN"}</p>
+          </div>
+        </header>
 
-        <div className="sv-list" role="radiogroup" aria-label="Серверы">
-          {(state?.options ?? []).map((item) => (
-            <label key={item.id} className="sv-option">
+        <form className="sc-form" onSubmit={handleSubmit}>
+          <div className="sc-field">
+            <span className="sc-label">Сервер</span>
+            <div className="sc-servers" role="radiogroup" aria-label="Серверы">
+              {(state?.options ?? []).map((item) => (
+                <label key={item.id} className="sc-server">
+                  <input
+                    type="radio"
+                    name="sc-server"
+                    value={item.id}
+                    checked={selected === item.id}
+                    disabled={busy}
+                    onChange={() => setSelected(item.id)}
+                  />
+                  <span className="sc-server__box">
+                    <strong>{item.label}</strong>
+                    <small>{item.host}</small>
+                  </span>
+                </label>
+              ))}
+              {!state && !error && <p className="sc-hint">Загрузка…</p>}
+            </div>
+          </div>
+
+          <label className="sc-field">
+            <span className="sc-label">База</span>
+            <select className="sc-input" value={state?.database ?? ""} disabled>
+              <option value={state?.database ?? ""}>{state?.database ?? "—"}</option>
+            </select>
+          </label>
+
+          <label className="sc-field">
+            <span className="sc-label">Пользователь</span>
+            <input className="sc-input" type="text" value={state?.login ?? ""} readOnly autoComplete="username" />
+          </label>
+
+          <label className="sc-field">
+            <span className="sc-label">Пароль</span>
+            <span className="sc-pass">
               <input
-                type="radio"
-                name="sv-server"
-                value={item.id}
-                checked={selected === item.id}
+                className="sc-input"
+                type={showPassword ? "text" : "password"}
+                value={password}
+                placeholder="Введите пароль"
+                autoComplete="current-password"
                 disabled={busy}
-                onChange={() => setSelected(item.id)}
+                onChange={(event) => setPassword(event.target.value)}
               />
-              <span className="sv-option__label">{item.label}</span>
-              <span className="sv-option__host">{item.host}</span>
-            </label>
-          ))}
-          {!state && !error && <div className="sv-hint">Загрузка…</div>}
-        </div>
+              <button
+                className="sc-toggle"
+                type="button"
+                disabled={busy}
+                onClick={() => setShowPassword((value) => !value)}
+              >
+                {showPassword ? "Скрыть" : "Показать"}
+              </button>
+            </span>
+          </label>
 
-        <dl className="sv-fields">
-          <dt>Сервер</dt>
-          <dd>{option?.host ?? "—"}</dd>
-          <dt>База</dt>
-          <dd>{state?.database ?? "—"}</dd>
-          <dt>Пользователь</dt>
-          <dd>{state?.login ?? "—"}</dd>
-        </dl>
+          {error && (
+            <p className="sc-error" role="alert">
+              {error}
+            </p>
+          )}
 
-        {error && (
-          <p className="sv-error" role="alert">
-            {error}
-          </p>
-        )}
+          <div className="sc-actions">
+            <button className="sc-button" type="button" disabled={busy} onClick={handleClear}>
+              Очистить
+            </button>
+            <button className="sc-button sc-button--primary" type="submit" disabled={!option || busy}>
+              {busy ? "Подключение…" : "Подключиться"}
+            </button>
+          </div>
 
-        <div className="sv-actions">
-          <button
-            type="button"
-            className="sv-button sv-button--primary"
-            disabled={!option || busy}
-            onClick={handleConnect}
-          >
-            {busy ? "Подключение…" : "Подключиться"}
-          </button>
-          <button type="button" className="sv-button" disabled={busy} onClick={onClose}>
-            Отмена
-          </button>
-        </div>
-      </div>
+          <p className="sc-hint">Пароль не сохраняется в этом окне</p>
+        </form>
+      </section>
     </div>
   );
 }

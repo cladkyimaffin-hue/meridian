@@ -312,7 +312,9 @@ def test_list_suppliers_filters_by_depositor_link():
     sql = conn.cur.last_sql
     assert "LV_SupplierDepositor spd" in sql
     assert "spd.spd_SupplierID = s.spl_ID AND spd.spd_DepositorID = ?" in sql
-    assert conn.cur.last_params == (14, 0, 50)
+    assert "LV_Receipt rct" in sql
+    assert "rct.rct_SupplierID = s.spl_ID AND rct.rct_DepositorID = ?" in sql
+    assert conn.cur.last_params == (14, 14, 0, 50)
 
 
 def test_list_depositors_reads_company_address():

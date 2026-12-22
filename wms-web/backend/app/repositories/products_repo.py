@@ -396,9 +396,13 @@ _SUPPLIER_NAME = (
 
 # Владелец товара у поставщика хранится в связке LV_SupplierDepositor
 # (spd_SupplierID -> LV_Supplier, spd_DepositorID -> LV_Depositor).
+# В этой базе связка пуста, поэтому владелец берётся ещё и из приёмок:
+# у приёмки есть и поставщик (rct_SupplierID), и владелец (rct_DepositorID).
 _SUPPLIER_DEPOSITOR = (
-    "EXISTS (SELECT 1 FROM dbo.LV_SupplierDepositor spd "
-    "WHERE spd.spd_SupplierID = s.spl_ID AND spd.spd_DepositorID = ?)"
+    "(EXISTS (SELECT 1 FROM dbo.LV_SupplierDepositor spd "
+    "WHERE spd.spd_SupplierID = s.spl_ID AND spd.spd_DepositorID = ?) "
+    "OR EXISTS (SELECT 1 FROM dbo.LV_Receipt rct "
+    "WHERE rct.rct_SupplierID = s.spl_ID AND rct.rct_DepositorID = ?))"
 )
 
 
@@ -411,7 +415,7 @@ def _supplier_where(q: str | None, depositor_id: int | None = None) -> tuple[str
         params.extend([like, like, like])
     if depositor_id is not None:
         conditions.append(_SUPPLIER_DEPOSITOR)
-        params.append(depositor_id)
+        params.extend([depositor_id, depositor_id])
     if not conditions:
         return "", []
     return "WHERE " + " AND ".join(conditions) + " ", params

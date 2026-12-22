@@ -13,6 +13,15 @@ class LVUser:
     usr_person_id: int | None
 
 
+def get_user_login(conn, usr_id: int) -> str | None:
+    """Логин пользователя по usr_ID (для восстановления входа после перезагрузки)."""
+    row = conn.cursor().execute(
+        "SELECT usr_Login FROM dbo.LV_Users WHERE usr_ID = ?",
+        usr_id,
+    ).fetchone()
+    return row[0] if row else None
+
+
 def get_user_by_login(conn, login: str) -> LVUser | None:
     """Пользователь LV_Users по логину (точное совпадение, регистр — как в базе).
 

@@ -306,6 +306,34 @@ export async function logout(): Promise<void> {
   await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
 }
 
+// Текущий пользователь по cookie сессии: после перезагрузки страницы вход
+// сохраняется, пока серверная сессия жива.
+export async function fetchMe(): Promise<LoginResponse> {
+  const response = await fetch("/api/auth/me", { credentials: "include" });
+  if (!response.ok) throw new Error(await parseErrorDetail(response));
+  return response.json();
+}
+
+// Последний введённый логин. Пароль не хранится.
+const LOGIN_STORAGE_KEY = "wms.login";
+
+export function rememberedLogin(): string {
+  try {
+    return localStorage.getItem(LOGIN_STORAGE_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function rememberLogin(value: string): void {
+  try {
+    const login = value.trim();
+    if (login) localStorage.setItem(LOGIN_STORAGE_KEY, login);
+  } catch {
+    // Приватный режим без localStorage — просто не запоминаем.
+  }
+}
+
 export async function fetchProducts(
   filters: ProductFilters,
   limit: number,

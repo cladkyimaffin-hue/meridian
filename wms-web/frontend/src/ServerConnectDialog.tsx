@@ -1,5 +1,12 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { connectServer, fetchServerState, login, type ServerState } from "./api";
+import {
+  connectServer,
+  fetchServerState,
+  login,
+  rememberLogin,
+  rememberedLogin,
+  type ServerState,
+} from "./api";
 
 // Окно «Подключиться к серверу» (меню «Настройки системы»). Вид — по апплету
 // входа: шапка с монограммой, карточки серверов, база, пользователь, пароль.
@@ -15,6 +22,8 @@ export default function ServerConnectDialog({
 }) {
   const [state, setState] = useState<ServerState | null>(null);
   const [selected, setSelected] = useState("");
+  // Логин можно вписать свой; последний введённый запоминается в браузере.
+  const [loginValue, setLoginValue] = useState(() => rememberedLogin());
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -27,6 +36,7 @@ export default function ServerConnectDialog({
         if (cancelled) return;
         setState(data);
         setSelected(data.current.id);
+        setLoginValue((value) => value || data.login);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -50,13 +60,19 @@ export default function ServerConnectDialog({
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     if (!option || busy) return;
+    const loginName = loginValue.trim();
+    if (!loginName) {
+      setError("Введите пользователя");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
       await connectServer(option.id);
+      rememberLogin(loginName);
       if (password) {
         // Пароль введён — сразу входим на выбранном сервере.
-        await login(state?.login ?? "", password);
+        await login(loginName, password);
       }
       onConnected();
     } catch (err) {
@@ -118,7 +134,15 @@ export default function ServerConnectDialog({
 
           <label className="sc-field">
             <span className="sc-label">Пользователь</span>
-            <input className="sc-input" type="text" value={state?.login ?? ""} readOnly autoComplete="username" />
+            <input
+              className="sc-input"
+              type="text"
+              value={loginValue}
+              placeholder="Введите логин"
+              autoComplete="username"
+              disabled={busy}
+              onChange={(event) => setLoginValue(event.target.value)}
+            />
           </label>
 
           <label className="sc-field">

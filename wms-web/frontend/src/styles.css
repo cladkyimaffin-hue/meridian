@@ -337,6 +337,14 @@ select {
   text-overflow: ellipsis;
 }
 
+.status-bar__server {
+  flex: none;
+  padding: 0 10px;
+  border-left: 1px solid #b9c7da;
+  color: #4a5568;
+  white-space: nowrap;
+}
+
 .status-bar__org {
   flex: none;
   padding: 0 10px;

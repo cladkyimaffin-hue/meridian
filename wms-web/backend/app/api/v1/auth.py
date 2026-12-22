@@ -5,7 +5,7 @@
 истечение срока делают сессию недействительной."""
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from app.core.config import (
     load_password_crypto_settings,
@@ -16,8 +16,9 @@ from app.core.config import (
 from app.core.db import connect
 from app.core.server_state import current_settings
 from app.core.db_wms_web import connect_wms_web
-from app.deps import SESSION_COOKIE_NAME
+from app.deps import SESSION_COOKIE_NAME, get_current_usr_id
 from app.repositories.sessions_repo import create_session, delete_session
+from app.repositories.users_repo import get_user_login
 from app.schemas.auth import LoginRequest, LoginResponse
 from app.services.auth_service import AuthError, authenticate
 
@@ -58,6 +59,22 @@ def login(body: LoginRequest, response: Response) -> LoginResponse:
         path="/",
     )
     return LoginResponse(usr_id=user.usr_id, usr_login=user.usr_login)
+
+
+@router.get("/auth/me", response_model=LoginResponse)
+def me(usr_id: int = Depends(get_current_usr_id)) -> LoginResponse:
+    """Пользователь текущей сессии — чтобы после перезагрузки не выходить."""
+    try:
+        conn = connect(current_settings())
+    except RuntimeError:
+        raise HTTPException(status_code=503, detail="сервис входа недоступен")
+    try:
+        login = get_user_login(conn, usr_id)
+    finally:
+        conn.close()
+    if not login:
+        raise HTTPException(status_code=401, detail="сессия истекла или недействительна")
+    return LoginResponse(usr_id=usr_id, usr_login=login)
 
 
 @router.post("/auth/logout")

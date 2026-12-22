@@ -23,7 +23,11 @@ const MENU: MenuEntry[] = [
   {
     kind: "menu",
     label: "Настройки системы",
-    items: [{ label: "Подключиться к серверу", server: true }],
+    items: [
+      { label: "Подключиться к серверу", server: true },
+      "separator",
+      { label: "Выйти", logout: true },
+    ],
   },
   { kind: "item", label: "Ячейки" },
   {
@@ -61,6 +65,7 @@ export default function Shell({
   onSelectItem,
   onLogout,
   onOpenServer,
+  serverHost,
   children,
 }: {
   user: LoginResponse | null;
@@ -68,6 +73,7 @@ export default function Shell({
   onSelectItem: (item: string) => void;
   onLogout: () => void;
   onOpenServer: () => void;
+  serverHost: string;
   children: ReactNode;
 }) {
   const [openMenu, setOpenMenu] = useState<string | null>(null);
@@ -192,6 +198,7 @@ export default function Shell({
       <footer className="shell__status">
         <span className="status-bar__spacer" aria-hidden="true" />
         <span className="status-bar__user">{user ? `пользователь (${user.usr_login})` : ""}</span>
+        <span className="status-bar__server">{serverHost ? `сервер: ${serverHost}` : ""}</span>
         <span className="status-bar__org">АО «Меридиан» — Москва, Нижний Новгород</span>
       </footer>
     </div>

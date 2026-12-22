@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { logout, type LoginResponse } from "./api";
+import { useEffect, useState } from "react";
+import { fetchMe, fetchServerState, logout, type LoginResponse } from "./api";
 import LoginDialog from "./LoginDialog";
 import ProductCardScreen from "./ProductCardScreen";
 import ProductsScreen from "./ProductsScreen";
@@ -31,9 +31,48 @@ function makeTab(item: string): WorkspaceTab {
 
 export default function App() {
   const [user, setUser] = useState<LoginResponse | null>(null);
+  const [checkingSession, setCheckingSession] = useState(true);
   const [tabs, setTabs] = useState<WorkspaceTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
   const [serverOpen, setServerOpen] = useState(false);
+  const [serverHost, setServerHost] = useState("");
+
+  // После перезагрузки страницы вход восстанавливается по cookie сессии.
+  useEffect(() => {
+    let cancelled = false;
+    fetchMe()
+      .then((me) => {
+        if (!cancelled) setUser(me);
+      })
+      .catch(() => {
+        // Сессии нет или она истекла — покажем окно входа.
+      })
+      .finally(() => {
+        if (!cancelled) setCheckingSession(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // IP сервера для строки состояния.
+  useEffect(() => {
+    if (!user) {
+      setServerHost("");
+      return;
+    }
+    let cancelled = false;
+    fetchServerState()
+      .then((state) => {
+        if (!cancelled) setServerHost(state.current.host);
+      })
+      .catch(() => {
+        // Строка состояния просто останется без адреса.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
 
   async function handleLogout() {
     try {
@@ -105,6 +144,7 @@ export default function App() {
         onSelectItem={handleSelectItem}
         onLogout={handleLogout}
         onOpenServer={() => setServerOpen(true)}
+        serverHost={serverHost}
       >
         {user && (
           <Workspace
@@ -116,7 +156,7 @@ export default function App() {
           />
         )}
       </Shell>
-      {!user && <LoginDialog onSuccess={setUser} />}
+      {!user && !checkingSession && <LoginDialog onSuccess={setUser} />}
       {user && serverOpen && (
         <ServerConnectDialog
           onClose={() => setServerOpen(false)}

@@ -1,12 +1,12 @@
 import { useState, type FormEvent } from "react";
-import { login, type LoginResponse } from "./api";
+import { login, rememberLogin, rememberedLogin, type LoginResponse } from "./api";
 import Logo from "./Logo";
 
 // Окно входа по образцу клиента (docs/modules/00-shell-login.md).
 // Работают только «Имя пользователя» и «Пароль»; «Домен», «Язык» и
 // «Складской комплекс» — неинтерактивные заглушки.
 export default function LoginDialog({ onSuccess }: { onSuccess: (user: LoginResponse) => void }) {
-  const [loginValue, setLoginValue] = useState("");
+  const [loginValue, setLoginValue] = useState(() => rememberedLogin());
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -17,6 +17,7 @@ export default function LoginDialog({ onSuccess }: { onSuccess: (user: LoginResp
     setBusy(true);
     try {
       const user = await login(loginValue, password);
+      rememberLogin(loginValue);
       setPassword("");
       onSuccess(user);
     } catch (err) {

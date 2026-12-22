@@ -3,6 +3,7 @@ import { logout, type LoginResponse } from "./api";
 import LoginDialog from "./LoginDialog";
 import ProductCardScreen from "./ProductCardScreen";
 import ProductsScreen from "./ProductsScreen";
+import ServerConnectDialog from "./ServerConnectDialog";
 import Shell from "./Shell";
 import type { Product } from "./api";
 import Workspace, { type WorkspaceTab } from "./Workspace";
@@ -32,6 +33,7 @@ export default function App() {
   const [user, setUser] = useState<LoginResponse | null>(null);
   const [tabs, setTabs] = useState<WorkspaceTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
+  const [serverOpen, setServerOpen] = useState(false);
 
   async function handleLogout() {
     try {
@@ -102,6 +104,7 @@ export default function App() {
         activeItem={activeTab?.menuItem ?? null}
         onSelectItem={handleSelectItem}
         onLogout={handleLogout}
+        onOpenServer={() => setServerOpen(true)}
       >
         {user && (
           <Workspace
@@ -114,6 +117,12 @@ export default function App() {
         )}
       </Shell>
       {!user && <LoginDialog onSuccess={setUser} />}
+      {user && serverOpen && (
+        <ServerConnectDialog
+          onClose={() => setServerOpen(false)}
+          onConnected={() => window.location.reload()}
+        />
+      )}
     </>
   );
 }

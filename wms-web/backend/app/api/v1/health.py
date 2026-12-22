@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
 
-from app.core.config import load_settings
 from app.core.db import connect
+from app.core.server_state import current_settings
 
 router = APIRouter(tags=["health"])
 
@@ -17,7 +17,7 @@ def health() -> dict:
 @router.get("/health/db")
 def health_db() -> dict:
     try:
-        conn = connect(load_settings())
+        conn = connect(current_settings())
         try:
             row = conn.cursor().execute("SELECT DB_NAME()").fetchone()
         finally:

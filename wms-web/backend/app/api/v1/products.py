@@ -15,8 +15,8 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ValidationError
 
-from app.core.config import load_settings
 from app.core.db import connect
+from app.core.server_state import current_settings
 from app.deps import get_current_usr_id
 from app.repositories.products_repo import (
     AttributeFilter as AttributeRow,
@@ -79,7 +79,7 @@ def parse_filter_rows(
 def get_product_conn(usr_id: int = Depends(get_current_usr_id)) -> Iterator[object]:
     """Соединение с LV_MERIDIAN после проверки права чтения формы «Товар»."""
     try:
-        conn = connect(load_settings())
+        conn = connect(current_settings())
     except RuntimeError:
         raise HTTPException(status_code=503, detail="сервис недоступен")
     try:

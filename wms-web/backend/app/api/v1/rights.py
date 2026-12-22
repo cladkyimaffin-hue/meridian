@@ -7,8 +7,8 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from app.core.config import load_settings
 from app.core.db import connect
+from app.core.server_state import current_settings
 from app.deps import get_current_usr_id
 from app.services.rights_service import RIGHT_BITS, has_form_right
 
@@ -24,7 +24,7 @@ def check_right(
     if action not in RIGHT_BITS:
         raise HTTPException(status_code=400, detail=f"action должен быть одним из {sorted(RIGHT_BITS)}")
     try:
-        conn = connect(load_settings())
+        conn = connect(current_settings())
     except RuntimeError:
         raise HTTPException(status_code=503, detail="сервис недоступен")
     try:

@@ -9,12 +9,12 @@ from fastapi import APIRouter, HTTPException, Request, Response
 
 from app.core.config import (
     load_password_crypto_settings,
-    load_settings,
     load_wms_web_db_settings,
     session_cookie_secure,
     session_ttl_seconds,
 )
 from app.core.db import connect
+from app.core.server_state import current_settings
 from app.core.db_wms_web import connect_wms_web
 from app.deps import SESSION_COOKIE_NAME
 from app.repositories.sessions_repo import create_session, delete_session
@@ -28,7 +28,7 @@ router = APIRouter(tags=["auth"])
 def login(body: LoginRequest, response: Response) -> LoginResponse:
     try:
         crypto = load_password_crypto_settings()
-        conn = connect(load_settings())
+        conn = connect(current_settings())
     except RuntimeError:
         raise HTTPException(status_code=503, detail="сервис входа недоступен")
     try:

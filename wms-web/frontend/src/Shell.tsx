@@ -44,7 +44,11 @@ const MENU: MenuEntry[] = [
     label: "Окно",
     items: [{ label: "Выход", logout: true }],
   },
+  { kind: "item", label: "Подключиться к серверу" },
 ];
+
+// Пункт меню открывает окно выбора сервера, а не рабочую область.
+const SERVER_MENU_LABEL = "Подключиться к серверу";
 
 function isAction(item: MenuAction | "separator"): item is MenuAction {
   return item !== "separator";
@@ -55,12 +59,14 @@ export default function Shell({
   activeItem,
   onSelectItem,
   onLogout,
+  onOpenServer,
   children,
 }: {
   user: LoginResponse | null;
   activeItem: string | null;
   onSelectItem: (item: string) => void;
   onLogout: () => void;
+  onOpenServer: () => void;
   children: ReactNode;
 }) {
   const [openMenu, setOpenMenu] = useState<string | null>(null);
@@ -95,6 +101,10 @@ export default function Shell({
       return;
     }
     setOpenMenu(null);
+    if (entry.label === SERVER_MENU_LABEL) {
+      onOpenServer();
+      return;
+    }
     onSelectItem(entry.label);
   }
 

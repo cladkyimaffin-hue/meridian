@@ -1330,7 +1330,11 @@ export default function ProductsScreen({
                     className={`ps-grid__row${selected ? " ps-grid__row--selected" : ""}`}
                     aria-selected={selected}
                     title="Двойной щелчок — открыть карточку товара"
-                    onClick={() => setSelectedId(product.prd_id)}
+                    onMouseDown={(event) => {
+                      // Выделяем при нажатии, а не при отпускании: протяжка
+                      // мышью по строкам не должна снимать выбор.
+                      if (event.button === 0) setSelectedId(product.prd_id);
+                    }}
                     onDoubleClick={() => onOpenProduct(product)}
                   >
                     {visibleCols.map((column) => {

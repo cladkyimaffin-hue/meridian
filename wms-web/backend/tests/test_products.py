@@ -1,4 +1,21 @@
-from app.repositories.products_repo import count_products, list_products
+import pytest
+from fastapi import HTTPException
+
+from app.api.v1.products import parse_filter_rows
+from app.repositories.products_repo import (
+    AttributeFilter,
+    ProductFilters,
+    StockAttributeFilter,
+    count_products,
+    count_suppliers,
+    format_label,
+    list_products,
+    list_suppliers,
+)
+from app.schemas.products import (
+    AttributeFilter as AttributeFilterSchema,
+    StockAttributeFilter as StockAttributeFilterSchema,
+)
 
 
 class _FakeCursor:
@@ -6,6 +23,9 @@ class _FakeCursor:
         self.last_sql = None
         self.last_params = None
         self.count_value = 1
+        self.rows = [
+            (1, "ABC-1", "SEC-1", "Тестовый товар", "Тестовый", 0, None, "Шаблон-А", "Шаблон-Б")
+        ]
 
     def execute(self, sql, *params):
         self.last_sql = sql
@@ -16,7 +36,7 @@ class _FakeCursor:
         return (self.count_value,)
 
     def fetchall(self):
-        return [(1, "ABC-1", "SEC-1", 0, "Тестовый товар")]
+        return self.rows
 
 
 class _FakeConn:
@@ -27,52 +47,150 @@ class _FakeConn:
         return self.cur
 
 
-def test_list_products_without_search_has_no_where():
+def test_list_products_without_filters_has_no_where():
     conn = _FakeConn()
-    list_products(conn, limit=50, offset=0, search=None)
-    assert "WHERE" not in conn.cur.last_sql
-    assert conn.cur.last_params == (0, 50)
-
-
-def test_list_products_with_search_has_where_and_params():
-    conn = _FakeConn()
-    list_products(conn, limit=20, offset=10, search="абв")
-    assert "WHERE" in conn.cur.last_sql
-    assert conn.cur.last_params == ("%абв%", "%абв%", 10, 20)
-
-
-def test_list_products_active_filter_with_search():
-    conn = _FakeConn()
-    list_products(conn, limit=50, offset=0, search="абв", active=True)
+    list_products(conn, limit=50, offset=0)
     sql = conn.cur.last_sql
-    assert "WHERE" in sql
-    assert "AND" in sql
-    assert "p.prd_InactiveLED = 0 OR p.prd_InactiveLED IS NULL" in sql
-    assert conn.cur.last_params == ("%абв%", "%абв%", 0, 50)
-
-
-def test_list_products_inactive_filter_without_search():
-    conn = _FakeConn()
-    list_products(conn, limit=50, offset=0, search=None, active=False)
-    assert "p.prd_InactiveLED <> 0" in conn.cur.last_sql
+    outer_sql = sql.split(") pt ", 1)[1]
+    assert "WHERE" not in outer_sql
+    assert "SELECT *" not in sql
+    assert "OUTER APPLY" in sql
+    assert "LEFT JOIN dbo.LV_ProductTemplate rt ON rt.ptn_ID = p.prd_TemplateID" in sql
     assert conn.cur.last_params == (0, 50)
 
 
 def test_list_products_maps_columns():
     conn = _FakeConn()
-    items = list_products(conn, limit=50, offset=0, search=None)
+    items = list_products(conn, limit=50, offset=0)
     assert items == [
         {
             "prd_id": 1,
             "primary_code": "ABC-1",
             "secondary_code": "SEC-1",
-            "inactive": False,
             "description": "Тестовый товар",
+            "short_description": "Тестовый",
+            "inactive": False,
+            "template_flag": False,
+            "product_template": "Шаблон-А",
+            "item_template": "Шаблон-Б",
         }
     ]
 
 
-def test_count_products_without_conditions_has_no_where():
+def test_list_products_text_filters_and_params_order():
+    conn = _FakeConn()
+    filters = ProductFilters(
+        search="абв",
+        active=True,
+        description="опис",
+        code="ABC",
+        short_description="крат",
+        secondary_code="SEC",
+    )
+    list_products(conn, limit=20, offset=10, filters=filters)
+    sql = conn.cur.last_sql
+    assert "WHERE" in sql
+    assert "(p.prd_PrimaryCode LIKE ? OR pl.prdl_Description LIKE ?)" in sql
+    assert "(p.prd_InactiveLED = 0 OR p.prd_InactiveLED IS NULL)" in sql
+    assert "pl.prdl_Description LIKE ?" in sql
+    assert "p.prd_PrimaryCode LIKE ?" in sql
+    assert "pl.prdl_ShortDescription LIKE ?" in sql
+    assert "p.prd_SecondaryCode LIKE ?" in sql
+    assert conn.cur.last_params == (
+        "%абв%",
+        "%абв%",
+        "%опис%",
+        "%ABC%",
+        "%крат%",
+        "%SEC%",
+        10,
+        20,
+    )
+
+
+def test_list_products_inactive_filter_without_search():
+    conn = _FakeConn()
+    list_products(conn, limit=50, offset=0, filters=ProductFilters(active=False))
+    assert "p.prd_InactiveLED <> 0" in conn.cur.last_sql
+    assert conn.cur.last_params == (0, 50)
+
+
+def test_list_products_lookup_filters():
+    conn = _FakeConn()
+    filters = ProductFilters(
+        depositor_id=14,
+        supplier_id=5,
+        barcode="460",
+        unit_id=5,
+        template_id=3,
+        item_type_id=2,
+    )
+    list_products(conn, limit=50, offset=0, filters=filters)
+    sql = conn.cur.last_sql
+    assert "pdp.pdp_DepositorID = ?" in sql
+    assert "prs.prs_SupplierID = ?" in sql
+    assert "pbc.pbc_String LIKE ?" in sql
+    assert "itu.itu_UnitID = ?" in sql
+    assert "p.prd_TemplateID = ?" in sql
+    assert "p.prd_ItemTypeID = ?" in sql
+    assert conn.cur.last_params == (14, 5, "%460%", 5, 3, 2, 0, 50)
+
+
+def test_list_products_ls_flags_and_not_in_stock():
+    conn = _FakeConn()
+    filters = ProductFilters(
+        logistic_site_id=2,
+        ship_price=100.5,
+        retention_percent=10.0,
+        safety_stock_from=1.0,
+        safety_stock_to=5.0,
+        track_serial=True,
+        item_inactive=True,
+        bond=True,
+        keep_kit_inv=True,
+        lot_controlled=True,
+        not_in_stock=True,
+    )
+    list_products(conn, limit=50, offset=0, filters=filters)
+    sql = conn.cur.last_sql
+    assert "pls.pls_LogisticSiteID = ?" in sql
+    assert "pls.pls_SUValue = ?" in sql
+    assert "pls.pls_RetentionPercentage = ?" in sql
+    assert "pls.pls_SafetyStock >= ?" in sql
+    assert "pls.pls_SafetyStock <= ?" in sql
+    assert "pls.pls_SNLED <> 0" in sql
+    assert "p.prd_InactiveLED <> 0" in sql
+    assert "p.prd_BondLED <> 0" in sql
+    assert "p.prd_KeepKitInvLED <> 0" in sql
+    assert "p.prd_LotControlledLED <> 0" in sql
+    assert "NOT EXISTS (SELECT 1 FROM dbo.LV_Stock st" in sql
+    assert conn.cur.last_params == (2, 100.5, 10.0, 1.0, 5.0, 0, 50)
+
+
+def test_list_products_attribute_filters_include_exclude():
+    conn = _FakeConn()
+    filters = ProductFilters(
+        attributes=(
+            AttributeFilter(6, "123", True),
+            AttributeFilter(12, "46", False),
+            AttributeFilter(8, "", True),
+        ),
+        stock_attributes=(
+            StockAttributeFilter(1, True),
+            StockAttributeFilter(3, False),
+        ),
+    )
+    list_products(conn, limit=50, offset=0, filters=filters)
+    sql = conn.cur.last_sql
+    assert "EXISTS (SELECT 1 FROM dbo.LV_ProductAttributesValues pav" in sql
+    assert "NOT EXISTS (SELECT 1 FROM dbo.LV_ProductAttributesValues pav" in sql
+    assert sql.count("AND pav.pav_Value = ?") == 2
+    assert "EXISTS (SELECT 1 FROM dbo.LV_ProductStockAttributes psa" in sql
+    assert "NOT EXISTS (SELECT 1 FROM dbo.LV_ProductStockAttributes psa" in sql
+    assert conn.cur.last_params == (6, "123", 12, "46", 8, 1, 3, 0, 50)
+
+
+def test_count_products_without_filters_has_no_where():
     conn = _FakeConn()
     count_products(conn)
     assert "COUNT_BIG" in conn.cur.last_sql
@@ -83,8 +201,78 @@ def test_count_products_without_conditions_has_no_where():
 def test_count_products_with_filters_uses_same_params():
     conn = _FakeConn()
     conn.cur.count_value = 15476
-    total = count_products(conn, search="абв", active=True)
+    filters = ProductFilters(search="абв", active=True, not_in_stock=True)
+    total = count_products(conn, filters)
     assert total == 15476
     assert "WHERE" in conn.cur.last_sql
-    assert "p.prd_InactiveLED = 0 OR p.prd_InactiveLED IS NULL" in conn.cur.last_sql
+    assert "(p.prd_InactiveLED = 0 OR p.prd_InactiveLED IS NULL)" in conn.cur.last_sql
+    assert "NOT EXISTS (SELECT 1 FROM dbo.LV_Stock st" in conn.cur.last_sql
     assert conn.cur.last_params == ("%абв%", "%абв%")
+
+
+def test_parse_filter_rows_valid_and_empty():
+    assert parse_filter_rows(None, AttributeFilterSchema) == []
+    assert parse_filter_rows("  ", AttributeFilterSchema) == []
+    rows = parse_filter_rows(
+        '[{"attribute_id": 12, "value": "46", "include": false}]', AttributeFilterSchema
+    )
+    assert len(rows) == 1
+    assert rows[0].attribute_id == 12
+    assert rows[0].value == "46"
+    assert rows[0].include is False
+    stock_rows = parse_filter_rows(
+        '[{"attribute_id": 3, "include": true}]', StockAttributeFilterSchema
+    )
+    assert stock_rows[0].attribute_id == 3
+    assert stock_rows[0].include is True
+
+
+@pytest.mark.parametrize(
+    "raw,schema",
+    [
+        ("not json", AttributeFilterSchema),
+        ('{"attribute_id": 1}', AttributeFilterSchema),
+        ('[{"value": "x"}]', AttributeFilterSchema),
+        ('[{"attribute_id": 0}]', AttributeFilterSchema),
+        ('[{"attribute_id": 1, "include": "maybe"}]', StockAttributeFilterSchema),
+    ],
+)
+def test_parse_filter_rows_rejects_bad_input(raw, schema):
+    with pytest.raises(HTTPException) as exc:
+        parse_filter_rows(raw, schema)
+    assert exc.value.status_code == 422
+
+
+def test_parse_filter_rows_limits_count():
+    raw = "[" + ",".join('{"attribute_id": 1}' for _ in range(51)) + "]"
+    with pytest.raises(HTTPException) as exc:
+        parse_filter_rows(raw, StockAttributeFilterSchema)
+    assert exc.value.status_code == 422
+
+
+def test_format_label_skips_empty_parts():
+    assert format_label("01", "Полуфабрикаты") == "01 - Полуфабрикаты"
+    assert format_label("001", "Москва ") == "001 - Москва"
+    assert format_label("", None, "PCS") == "PCS"
+
+
+def test_list_suppliers_search_and_mapping():
+    conn = _FakeConn()
+    conn.cur.rows = [(2, "SPL02", "Клиент 2")]
+    items = list_suppliers(conn, limit=20, q="Клиент")
+    sql = conn.cur.last_sql
+    assert "WHERE (s.spl_Code LIKE ? OR c.cmp_ShortName LIKE ? OR c.cmp_FullName LIKE ?)" in sql
+    assert "OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY" in sql
+    assert conn.cur.last_params == ("%Клиент%", "%Клиент%", "%Клиент%", 20)
+    assert items == [{"id": 2, "code": "SPL02", "name": "Клиент 2"}]
+
+
+def test_count_suppliers_without_and_with_query():
+    conn = _FakeConn()
+    count_suppliers(conn)
+    assert "WHERE" not in conn.cur.last_sql
+    assert conn.cur.last_params == ()
+    conn.cur.count_value = 14183
+    total = count_suppliers(conn, "SPL")
+    assert total == 14183
+    assert conn.cur.last_params == ("%SPL%", "%SPL%", "%SPL%")

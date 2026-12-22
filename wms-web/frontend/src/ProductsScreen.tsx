@@ -1,29 +1,189 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { fetchProducts, type Product } from "./api";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  fetchDictionaries,
+  fetchProducts,
+  type Product,
+  type ProductDictionaries,
+  type ProductFilters,
+  type SupplierOut,
+} from "./api";
+import SupplierSelect from "./SupplierSelect";
+import {
+  BinocularsIcon,
+  DeleteIcon,
+  EditIcon,
+  ExitIcon,
+  HelpIcon,
+  NewIcon,
+  PrintIcon,
+  ResetIcon,
+  SearchIcon,
+  WindowViewIcon,
+} from "./ProductIcons";
 
-type StatusFilter = "all" | "active" | "inactive";
+type FilterTab = "general" | "extra" | "attributes" | "stock";
+type ColumnKey =
+  | "primary_code"
+  | "description"
+  | "short_description"
+  | "template_flag"
+  | "product_template"
+  | "item_template"
+  | "prd_id";
+type StubAction = "new" | "edit" | "delete" | "print" | "help" | "lookup";
+type NoticeTone = "info" | "warn" | "error";
 
-interface AppliedFilters {
-  search: string;
-  active: boolean | null;
+interface Notice {
+  tone: NoticeTone;
+  text: string;
 }
+
+interface FormState {
+  depositorId: string;
+  description: string;
+  code: string;
+  shortDescription: string;
+  secondaryCode: string;
+  barcode: string;
+  unitId: string;
+  templateId: string;
+  logisticSiteId: string;
+  trackSerial: boolean;
+  shipPrice: string;
+  retentionPercent: string;
+  safetyFrom: string;
+  safetyTo: string;
+  itemTypeId: string;
+  itemInactive: boolean;
+  bond: boolean;
+  keepKitInv: boolean;
+  lotControlled: boolean;
+  notInStock: boolean;
+}
+
+interface AttributeRowState {
+  key: number;
+  attributeId: string;
+  value: string;
+  include: boolean;
+}
+
+interface StockAttributeRowState {
+  key: number;
+  attributeId: string;
+  include: boolean;
+}
+
+const FILTER_TABS: Array<{ id: FilterTab; label: string }> = [
+  { id: "general", label: "Общие сведения" },
+  { id: "extra", label: "Дополнительно" },
+  { id: "attributes", label: "Атрибуты" },
+  { id: "stock", label: "Атрибуты хранения" },
+];
+
+const COLUMNS: Array<{ key: ColumnKey; label: string; width?: number; title?: string }> = [
+  { key: "primary_code", label: "Код", width: 100 },
+  { key: "description", label: "Описание", width: 200 },
+  { key: "short_description", label: "Краткое описание", width: 130 },
+  {
+    key: "template_flag",
+    label: "Товарный шаблон",
+    width: 100,
+    title: "Товарный шаблон (признак: Да/Нет)",
+  },
+  { key: "product_template", label: "Товарный шаблон", width: 150 },
+  { key: "item_template", label: "Шаблон товара", width: 150 },
+  { key: "prd_id", label: "prd_ID", width: 100 },
+];
+
+const ALL_COLUMNS_VISIBLE: Record<ColumnKey, boolean> = {
+  primary_code: true,
+  description: true,
+  short_description: true,
+  template_flag: true,
+  product_template: true,
+  item_template: true,
+  prd_id: true,
+};
 
 const PAGE_SIZES = [25, 50, 100, 200];
 
-function toActiveFilter(status: StatusFilter): boolean | null {
-  if (status === "active") return true;
-  if (status === "inactive") return false;
-  return null;
+const EMPTY_FORM: FormState = {
+  depositorId: "",
+  description: "",
+  code: "",
+  shortDescription: "",
+  secondaryCode: "",
+  barcode: "",
+  unitId: "",
+  templateId: "",
+  logisticSiteId: "",
+  trackSerial: false,
+  shipPrice: "",
+  retentionPercent: "",
+  safetyFrom: "",
+  safetyTo: "",
+  itemTypeId: "",
+  itemInactive: false,
+  bond: false,
+  keepKitInv: false,
+  lotControlled: false,
+  notInStock: false,
+};
+
+function optionalNumber(raw: string, label: string, errors: string[]): number | undefined {
+  const text = raw.trim().replace(",", ".");
+  if (!text) return undefined;
+  const value = Number(text);
+  if (!Number.isFinite(value)) {
+    errors.push(label);
+    return undefined;
+  }
+  return value;
 }
 
-// Экран «Товар» (read-only): серверный поиск по коду/названию, фильтр по
-// активности (активные / неактивные), постраничная навигация по total.
-// Таблица — обычный HTML <table> (решение 2026-12-21: AG Grid/TanStack пока
-// не подключаем, см. docs/DECISIONS.md).
-export default function ProductsScreen() {
-  const [searchInput, setSearchInput] = useState("");
-  const [statusInput, setStatusInput] = useState<StatusFilter>("all");
-  const [filters, setFilters] = useState<AppliedFilters>({ search: "", active: null });
+function errorText(err: unknown, fallback: string): string {
+  return err instanceof Error ? err.message : fallback;
+}
+
+function productLabel(product: Product): string {
+  return product.primary_code || `#${product.prd_id}`;
+}
+
+function cellText(product: Product, key: ColumnKey): string {
+  switch (key) {
+    case "primary_code":
+      return product.primary_code ?? "";
+    case "description":
+      return product.description ?? "";
+    case "short_description":
+      return product.short_description ?? "";
+    case "template_flag":
+      return product.template_flag ? "Да" : "Нет";
+    case "product_template":
+      return product.product_template ?? "";
+    case "item_template":
+      return product.item_template ?? "";
+    case "prd_id":
+      return String(product.prd_id);
+  }
+}
+
+// Экран «Товар - Поиск» (read-only): панель команд, вкладки условий
+// («Общие сведения», «Дополнительно», «Атрибуты», «Атрибуты хранения»),
+// таблица результатов с закреплённой шапкой и серверной пагинацией.
+// Изменяющие команды — заглушки с пояснением: LV_MERIDIAN только читается.
+export default function ProductsScreen({ onClose }: { onClose: () => void }) {
+  const [activeTab, setActiveTab] = useState<FilterTab>("general");
+  const [form, setForm] = useState<FormState>(EMPTY_FORM);
+  const [supplier, setSupplier] = useState<SupplierOut | null>(null);
+  const [supplierQuery, setSupplierQuery] = useState("");
+  const [attrRows, setAttrRows] = useState<AttributeRowState[]>([]);
+  const [stockRows, setStockRows] = useState<StockAttributeRowState[]>([]);
+  const [activeAttrKey, setActiveAttrKey] = useState<number | null>(null);
+  const [activeStockKey, setActiveStockKey] = useState<number | null>(null);
+  const [quickSearch, setQuickSearch] = useState("");
+  const [applied, setApplied] = useState<ProductFilters>({});
   const [limit, setLimit] = useState(50);
   const [offset, setOffset] = useState(0);
   const [items, setItems] = useState<Product[]>([]);
@@ -31,119 +191,1048 @@ export default function ProductsScreen() {
   const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [dictionaries, setDictionaries] = useState<ProductDictionaries | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [columnsOpen, setColumnsOpen] = useState(false);
+  const [visibleColumns, setVisibleColumns] = useState<Record<ColumnKey, boolean>>({
+    ...ALL_COLUMNS_VISIBLE,
+  });
+  const nextKeyRef = useRef(1);
+  const columnsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchDictionaries()
+      .then((data) => {
+        if (!cancelled) setDictionaries(data);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setNotice({
+          tone: "error",
+          text: `Не удалось загрузить справочники: ${errorText(err, "ошибка сети")}.`,
+        });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    fetchProducts(filters.search, limit, offset, filters.active)
+    fetchProducts(applied, limit, offset)
       .then((data) => {
         if (cancelled) return;
         setItems(data.items);
         setTotal(data.total);
-        setLoaded(true);
       })
       .catch((err) => {
         if (cancelled) return;
-        setError(err instanceof Error ? err.message : "Не удалось загрузить товары");
+        setItems([]);
+        setTotal(0);
+        setError(errorText(err, "Не удалось загрузить товары"));
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (cancelled) return;
+        setLoading(false);
+        setLoaded(true);
       });
     return () => {
       cancelled = true;
     };
-  }, [filters, limit, offset]);
+  }, [applied, limit, offset]);
 
-  function handleSearch(e: FormEvent) {
-    e.preventDefault();
-    setFilters({ search: searchInput.trim(), active: toActiveFilter(statusInput) });
+  useEffect(() => {
+    if (!columnsOpen) return;
+    function handleOutside(event: MouseEvent) {
+      if (columnsRef.current && !columnsRef.current.contains(event.target as Node)) {
+        setColumnsOpen(false);
+      }
+    }
+    function handleKey(event: KeyboardEvent) {
+      if (event.key === "Escape") setColumnsOpen(false);
+    }
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleKey);
+    };
+  }, [columnsOpen]);
+
+  const visibleCols = COLUMNS.filter((column) => visibleColumns[column.key]);
+  const selectedProduct =
+    selectedId === null ? null : items.find((item) => item.prd_id === selectedId) ?? null;
+  const pages = Math.max(1, Math.ceil(total / limit));
+  const page = Math.floor(offset / limit) + 1;
+  const canPrev = !loading && offset > 0;
+  const canNext = !loading && offset + limit < total;
+
+  function setField<K extends keyof FormState>(key: K, value: FormState[K]) {
+    setForm((current) => ({ ...current, [key]: value }));
+  }
+
+  function handleApply() {
+    const errors: string[] = [];
+    const filters: ProductFilters = {
+      search: quickSearch.trim() || undefined,
+      depositor_id: form.depositorId ? Number(form.depositorId) : undefined,
+      supplier_id: supplier?.id,
+      description: form.description.trim() || undefined,
+      code: form.code.trim() || undefined,
+      short_description: form.shortDescription.trim() || undefined,
+      secondary_code: form.secondaryCode.trim() || undefined,
+      barcode: form.barcode.trim() || undefined,
+      unit_id: form.unitId ? Number(form.unitId) : undefined,
+      template_id: form.templateId ? Number(form.templateId) : undefined,
+      logistic_site_id: form.logisticSiteId ? Number(form.logisticSiteId) : undefined,
+      track_serial: form.trackSerial || undefined,
+      ship_price: optionalNumber(form.shipPrice, "Цена единицы отгрузки", errors),
+      retention_percent: optionalNumber(form.retentionPercent, "Процент блокирования", errors),
+      safety_stock_from: optionalNumber(form.safetyFrom, "Резервный запас «От»", errors),
+      safety_stock_to: optionalNumber(form.safetyTo, "Резервный запас «До»", errors),
+      item_type_id: form.itemTypeId ? Number(form.itemTypeId) : undefined,
+      item_inactive: form.itemInactive || undefined,
+      bond: form.bond || undefined,
+      keep_kit_inv: form.keepKitInv || undefined,
+      lot_controlled: form.lotControlled || undefined,
+      not_in_stock: form.notInStock || undefined,
+      attributes: attrRows
+        .filter((row) => row.attributeId)
+        .map((row) => ({
+          attribute_id: Number(row.attributeId),
+          value: row.value.trim(),
+          include: row.include,
+        })),
+      stock_attributes: stockRows
+        .filter((row) => row.attributeId)
+        .map((row) => ({
+          attribute_id: Number(row.attributeId),
+          include: row.include,
+        })),
+    };
+    if (errors.length > 0) {
+      setNotice({
+        tone: "error",
+        text: `Проверьте числовые поля: ${errors.join(", ")}.`,
+      });
+      return;
+    }
+    setNotice(null);
+    setSelectedId(null);
     setOffset(0);
+    setApplied(filters);
+  }
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    handleApply();
   }
 
   function handleReset() {
-    setSearchInput("");
-    setStatusInput("all");
-    setFilters({ search: "", active: null });
+    setForm(EMPTY_FORM);
+    setSupplier(null);
+    setSupplierQuery("");
+    setAttrRows([]);
+    setStockRows([]);
+    setActiveAttrKey(null);
+    setActiveStockKey(null);
+    setQuickSearch("");
+    setActiveTab("general");
+    setSelectedId(null);
+    setNotice(null);
     setOffset(0);
+    setApplied({});
   }
 
   function handlePageSize(value: number) {
+    setSelectedId(null);
     setLimit(value);
     setOffset(0);
   }
 
-  const pages = Math.max(1, Math.ceil(total / limit));
-  const page = Math.floor(offset / limit) + 1;
+  function goPrev() {
+    if (!canPrev) return;
+    setSelectedId(null);
+    setOffset(Math.max(0, offset - limit));
+  }
+
+  function goNext() {
+    if (!canNext) return;
+    setSelectedId(null);
+    setOffset(offset + limit);
+  }
+
+  function explainStub(action: StubAction) {
+    if (action === "new") {
+      setNotice({
+        tone: "info",
+        text: "«Новый»: создание товара в wms-web недоступно — база LV_MERIDIAN используется только для чтения.",
+      });
+    } else if (action === "edit") {
+      setNotice(
+        selectedProduct
+          ? {
+              tone: "info",
+              text: `«Изменить»: изменение товара «${productLabel(selectedProduct)}» недоступно — только чтение.`,
+            }
+          : { tone: "warn", text: "«Изменить»: сначала выберите строку в таблице результатов." }
+      );
+    } else if (action === "delete") {
+      setNotice(
+        selectedProduct
+          ? {
+              tone: "info",
+              text: `«Удалить»: удаление товара «${productLabel(selectedProduct)}» недоступно — только чтение.`,
+            }
+          : { tone: "warn", text: "«Удалить»: сначала выберите строку в таблице результатов." }
+      );
+    } else if (action === "print") {
+      setNotice({
+        tone: "info",
+        text: "«Печать»: печать этикеток товара в разработке; данные не изменяются.",
+      });
+    } else if (action === "help") {
+      setNotice({
+        tone: "info",
+        text: "Справка: задайте условия на вкладках и нажмите «Поиск». Строка результатов выбирается щелчком, «Сброс» очищает все условия.",
+      });
+    } else {
+      setNotice({
+        tone: "info",
+        text: "Подбор товара: экран выбора из справочника в разработке (только чтение).",
+      });
+    }
+  }
+
+  function addAttrRow() {
+    const key = nextKeyRef.current++;
+    setAttrRows((rows) => [...rows, { key, attributeId: "", value: "", include: true }]);
+    setActiveAttrKey(key);
+  }
+
+  function updateAttrRow(key: number, patch: Partial<AttributeRowState>) {
+    setAttrRows((rows) => rows.map((row) => (row.key === key ? { ...row, ...patch } : row)));
+  }
+
+  function removeAttrRow(key: number) {
+    setAttrRows((rows) => rows.filter((row) => row.key !== key));
+    setActiveAttrKey((current) => (current === key ? null : current));
+  }
+
+  function addStockRow() {
+    const key = nextKeyRef.current++;
+    setStockRows((rows) => [...rows, { key, attributeId: "", include: true }]);
+    setActiveStockKey(key);
+  }
+
+  function updateStockRow(key: number, patch: Partial<StockAttributeRowState>) {
+    setStockRows((rows) => rows.map((row) => (row.key === key ? { ...row, ...patch } : row)));
+  }
+
+  function removeStockRow(key: number) {
+    setStockRows((rows) => rows.filter((row) => row.key !== key));
+    setActiveStockKey((current) => (current === key ? null : current));
+  }
+
+  function toggleColumn(key: ColumnKey) {
+    setVisibleColumns((current) => ({ ...current, [key]: !current[key] }));
+  }
+
+  function renderGeneral() {
+    return (
+      <form className="ps-form ps-form--general" onSubmit={handleSubmit} noValidate autoComplete="off">
+        <div className="ps-row ps-row--two">
+          <div className="ps-field ps-field--216">
+            <label className="ps-label ps-label--link" htmlFor="ps-depositor">
+              Владелец товара
+            </label>
+            <select
+              id="ps-depositor"
+              className="ps-input ps-select"
+              value={form.depositorId}
+              onChange={(event) => setField("depositorId", event.target.value)}
+            >
+              <option value=""></option>
+              {(dictionaries?.depositors ?? []).map((option) => (
+                <option key={option.id} value={String(option.id)}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="ps-field ps-field--216">
+            <label className="ps-label ps-label--link" htmlFor="ps-supplier">
+              Поставщик
+            </label>
+            <SupplierSelect
+              value={supplier}
+              query={supplierQuery}
+              onQueryChange={setSupplierQuery}
+              onSelect={setSupplier}
+            />
+          </div>
+        </div>
+
+        <div className="ps-row ps-row--wide">
+          <div className="ps-field ps-field--216">
+            <label className="ps-label" htmlFor="ps-description">
+              Описание
+            </label>
+            <input
+              id="ps-description"
+              className="ps-input"
+              value={form.description}
+              maxLength={200}
+              onChange={(event) => setField("description", event.target.value)}
+            />
+          </div>
+          <div className="ps-field ps-field--grow">
+            <label className="ps-label ps-label--link" htmlFor="ps-code">
+              Товар
+            </label>
+            <div className="ps-lookup">
+              <div className="ps-lookup__wrap">
+                <input
+                  id="ps-code"
+                  className="ps-input ps-lookup__input"
+                  value={form.code}
+                  maxLength={100}
+                  onChange={(event) => setField("code", event.target.value)}
+                />
+                <span className="ps-lookup__arrow" aria-hidden="true">
+                  <span className="ps-caret" />
+                </span>
+              </div>
+              <button
+                type="button"
+                className="ps-lookup__btn"
+                title="Подбор товара из справочника"
+                aria-label="Подбор товара из справочника"
+                onClick={() => explainStub("lookup")}
+              >
+                <BinocularsIcon />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="ps-row ps-row--three">
+          <div className="ps-field ps-field--216">
+            <label className="ps-label" htmlFor="ps-short-description">
+              Краткое описание
+            </label>
+            <input
+              id="ps-short-description"
+              className="ps-input"
+              value={form.shortDescription}
+              maxLength={200}
+              onChange={(event) => setField("shortDescription", event.target.value)}
+            />
+          </div>
+          <div className="ps-field ps-field--216">
+            <label className="ps-label" htmlFor="ps-secondary-code">
+              Альтернативный код
+            </label>
+            <input
+              id="ps-secondary-code"
+              className="ps-input"
+              value={form.secondaryCode}
+              maxLength={100}
+              onChange={(event) => setField("secondaryCode", event.target.value)}
+            />
+          </div>
+          <div className="ps-field ps-field--216">
+            <label className="ps-label" htmlFor="ps-barcode">
+              Штрих-код товара
+            </label>
+            <input
+              id="ps-barcode"
+              className="ps-input"
+              value={form.barcode}
+              maxLength={100}
+              onChange={(event) => setField("barcode", event.target.value)}
+            />
+          </div>
+        </div>
+
+        <div className="ps-row ps-row--two">
+          <div className="ps-field ps-field--216">
+            <label className="ps-label ps-label--link" htmlFor="ps-unit">
+              Единица
+            </label>
+            <select
+              id="ps-unit"
+              className="ps-input ps-select"
+              value={form.unitId}
+              onChange={(event) => setField("unitId", event.target.value)}
+            >
+              <option value=""></option>
+              {(dictionaries?.units ?? []).map((option) => (
+                <option key={option.id} value={String(option.id)}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="ps-field ps-field--216">
+            <label className="ps-label" htmlFor="ps-template">
+              Шаблон товара
+            </label>
+            <select
+              id="ps-template"
+              className="ps-input ps-select ps-select--disabled"
+              value={form.templateId}
+              disabled
+              title="Шаблон товара: поле недоступно в режиме поиска"
+              onChange={(event) => setField("templateId", event.target.value)}
+            >
+              <option value=""></option>
+              {(dictionaries?.templates ?? []).map((option) => (
+                <option key={option.id} value={String(option.id)}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </form>
+    );
+  }
+
+  function renderExtra() {
+    return (
+      <form className="ps-form ps-form--extra" onSubmit={handleSubmit} noValidate autoComplete="off">
+        <div className="ps-extra">
+          <div className="ps-extra__col">
+            <fieldset className="ps-fieldset">
+              <legend className="visually-hidden">Складской комплекс</legend>
+              <label className="ps-label" htmlFor="ps-site">
+                Складской комплекс
+              </label>
+              <select
+                id="ps-site"
+                className="ps-input ps-select ps-select--grey ps-extra__site"
+                value={form.logisticSiteId}
+                onChange={(event) => setField("logisticSiteId", event.target.value)}
+              >
+                <option value=""></option>
+                {(dictionaries?.logistic_sites ?? []).map((option) => (
+                  <option key={option.id} value={String(option.id)}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </fieldset>
+            <label className="ps-check ps-extra__check">
+              <input
+                type="checkbox"
+                checked={form.trackSerial}
+                onChange={(event) => setField("trackSerial", event.target.checked)}
+              />
+              <span>Отслеживание Сер. Номера</span>
+            </label>
+            <div className="ps-extra__numbers">
+              <div className="ps-extra__prices">
+                <label className="ps-label" htmlFor="ps-ship-price">
+                  Цена единицы отгрузки
+                </label>
+                <input
+                  id="ps-ship-price"
+                  className="ps-input ps-extra__num"
+                  inputMode="decimal"
+                  value={form.shipPrice}
+                  onChange={(event) => setField("shipPrice", event.target.value)}
+                />
+                <label className="ps-label" htmlFor="ps-retention">
+                  Процент блокирования
+                </label>
+                <input
+                  id="ps-retention"
+                  className="ps-input ps-extra__num"
+                  inputMode="decimal"
+                  value={form.retentionPercent}
+                  onChange={(event) => setField("retentionPercent", event.target.value)}
+                />
+              </div>
+              <fieldset className="ps-fieldset ps-fieldset--reserve">
+                <legend className="ps-legend">Резервный запас</legend>
+                <div className="ps-reserve__fields">
+                  <label className="ps-reserve__field">
+                    <span>От</span>
+                    <input
+                      className="ps-input"
+                      inputMode="decimal"
+                      aria-label="Резервный запас от"
+                      value={form.safetyFrom}
+                      onChange={(event) => setField("safetyFrom", event.target.value)}
+                    />
+                  </label>
+                  <label className="ps-reserve__field">
+                    <span>До</span>
+                    <input
+                      className="ps-input"
+                      inputMode="decimal"
+                      aria-label="Резервный запас до"
+                      value={form.safetyTo}
+                      onChange={(event) => setField("safetyTo", event.target.value)}
+                    />
+                  </label>
+                </div>
+              </fieldset>
+            </div>
+          </div>
+
+          <div className="ps-extra__col">
+            <fieldset className="ps-fieldset ps-fieldset--type">
+              <legend className="visually-hidden">Тип товара</legend>
+              <div className="ps-fieldset__title">Тип товара</div>
+              <select
+                className="ps-input ps-select ps-select--grey ps-extra__type"
+                aria-label="Тип товара"
+                value={form.itemTypeId}
+                onChange={(event) => setField("itemTypeId", event.target.value)}
+              >
+                <option value=""></option>
+                {(dictionaries?.item_types ?? []).map((option) => (
+                  <option key={option.id} value={String(option.id)}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+              <label className="ps-check">
+                <input
+                  type="checkbox"
+                  checked={form.itemInactive}
+                  onChange={(event) => setField("itemInactive", event.target.checked)}
+                />
+                <span>Неактивный</span>
+              </label>
+              <label className="ps-check">
+                <input
+                  type="checkbox"
+                  checked={form.bond}
+                  onChange={(event) => setField("bond", event.target.checked)}
+                />
+                <span>Возвратные товары/тара</span>
+              </label>
+              <label className="ps-check">
+                <input
+                  type="checkbox"
+                  checked={form.keepKitInv}
+                  onChange={(event) => setField("keepKitInv", event.target.checked)}
+                />
+                <span>Комплекты товаров (наборы)</span>
+              </label>
+              <label className="ps-check">
+                <input
+                  type="checkbox"
+                  checked={form.lotControlled}
+                  onChange={(event) => setField("lotControlled", event.target.checked)}
+                />
+                <span>Контроль номеров партий</span>
+              </label>
+            </fieldset>
+            <label className="ps-check ps-extra__standalone">
+              <input
+                type="checkbox"
+                checked={form.notInStock}
+                onChange={(event) => setField("notInStock", event.target.checked)}
+              />
+              <span>Товары, отсутствующие на складе</span>
+            </label>
+          </div>
+        </div>
+      </form>
+    );
+  }
+
+  function renderAttributes() {
+    const attributes = dictionaries?.product_attributes ?? [];
+    return (
+      <form className="ps-form ps-form--table" onSubmit={handleSubmit} noValidate autoComplete="off">
+        <div className="ps-attr-wrap">
+          <table className="ps-attr-grid" aria-label="Условия по атрибутам товара">
+            <colgroup>
+              <col style={{ width: "20px" }} />
+              <col style={{ width: "220px" }} />
+              <col style={{ width: "250px" }} />
+              <col style={{ width: "170px" }} />
+              <col style={{ width: "112px" }} />
+              <col style={{ width: "28px" }} />
+              <col />
+            </colgroup>
+            <thead>
+              <tr>
+                <th className="ps-attr-grid__marker" aria-label="Текущая строка" />
+                <th>Название атрибута</th>
+                <th>Код</th>
+                <th>Значение</th>
+                <th>Критерий</th>
+                <th className="ps-attr-grid__actions" aria-label="Действия" />
+                <th className="ps-attr-grid__filler" aria-hidden="true" />
+              </tr>
+            </thead>
+            <tbody>
+              {attrRows.map((row) => {
+                const attribute = attributes.find((item) => String(item.id) === row.attributeId);
+                const options = attribute?.options ?? [];
+                return (
+                  <tr key={row.key} className="ps-attr-grid__row">
+                    <td className="ps-attr-grid__marker">
+                      {row.key === activeAttrKey ? "▶" : ""}
+                    </td>
+                    <td>
+                      <select
+                        className="ps-grid-select"
+                        aria-label="Название атрибута"
+                        value={row.attributeId}
+                        onFocus={() => setActiveAttrKey(row.key)}
+                        onChange={(event) =>
+                          updateAttrRow(row.key, { attributeId: event.target.value, value: "" })
+                        }
+                      >
+                        <option value=""></option>
+                        {attributes.map((item) => (
+                          <option key={item.id} value={String(item.id)}>
+                            {item.label}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      {!row.attributeId ? null : options.length === 0 ? (
+                        <span
+                          className="ps-grid-muted"
+                          title="Для атрибута нет списка значений — введите значение вручную"
+                        >
+                          —
+                        </span>
+                      ) : (
+                        <select
+                          className="ps-grid-select"
+                          aria-label="Код атрибута"
+                          value={options.some((option) => option.value === row.value) ? row.value : ""}
+                          onFocus={() => setActiveAttrKey(row.key)}
+                          onChange={(event) =>
+                            updateAttrRow(row.key, { value: event.target.value })
+                          }
+                        >
+                          <option value="">—</option>
+                          {options.map((option, index) => (
+                            <option key={`${option.value}-${index}`} value={option.value}>
+                              {option.label}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </td>
+                    <td>
+                      <input
+                        className="ps-grid-input"
+                        aria-label="Значение атрибута"
+                        value={row.value}
+                        maxLength={256}
+                        onFocus={() => setActiveAttrKey(row.key)}
+                        onChange={(event) =>
+                          updateAttrRow(row.key, { value: event.target.value })
+                        }
+                      />
+                    </td>
+                    <td>
+                      <select
+                        className="ps-grid-select"
+                        aria-label="Критерий атрибута"
+                        value={row.include ? "include" : "exclude"}
+                        onFocus={() => setActiveAttrKey(row.key)}
+                        onChange={(event) =>
+                          updateAttrRow(row.key, { include: event.target.value === "include" })
+                        }
+                      >
+                        <option value="include">Включить</option>
+                        <option value="exclude">Исключить</option>
+                      </select>
+                    </td>
+                    <td className="ps-attr-grid__actions">
+                      <button
+                        type="button"
+                        className="ps-grid-remove"
+                        title="Удалить строку атрибута"
+                        aria-label="Удалить строку атрибута"
+                        onClick={() => removeAttrRow(row.key)}
+                      >
+                        ×
+                      </button>
+                    </td>
+                    <td className="ps-attr-grid__filler" aria-hidden="true" />
+                  </tr>
+                );
+              })}
+              <tr className="ps-attr-grid__add-row">
+                <td className="ps-attr-grid__marker">*</td>
+                <td colSpan={6}>
+                  <button type="button" className="ps-attr-grid__add" onClick={addAttrRow}>
+                    Добавить строку
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </form>
+    );
+  }
+
+  function renderStockAttributes() {
+    const stockAttributes = dictionaries?.stock_attributes ?? [];
+    return (
+      <form className="ps-form ps-form--table" onSubmit={handleSubmit} noValidate autoComplete="off">
+        <div className="ps-attr-wrap">
+          <table className="ps-attr-grid ps-attr-grid--stock" aria-label="Условия по атрибутам хранения">
+            <colgroup>
+              <col style={{ width: "20px" }} />
+              <col style={{ width: "300px" }} />
+              <col style={{ width: "112px" }} />
+              <col style={{ width: "28px" }} />
+              <col />
+            </colgroup>
+            <thead>
+              <tr>
+                <th className="ps-attr-grid__marker" aria-label="Текущая строка" />
+                <th>Атрибут запаса/склада</th>
+                <th>Критерий</th>
+                <th className="ps-attr-grid__actions" aria-label="Действия" />
+                <th className="ps-attr-grid__filler" aria-hidden="true" />
+              </tr>
+            </thead>
+            <tbody>
+              {stockRows.map((row) => (
+                <tr key={row.key} className="ps-attr-grid__row">
+                  <td className="ps-attr-grid__marker">
+                    {row.key === activeStockKey ? "▶" : ""}
+                  </td>
+                  <td>
+                    <select
+                      className="ps-grid-select"
+                      aria-label="Атрибут запаса/склада"
+                      value={row.attributeId}
+                      onFocus={() => setActiveStockKey(row.key)}
+                      onChange={(event) =>
+                        updateStockRow(row.key, { attributeId: event.target.value })
+                      }
+                    >
+                      <option value=""></option>
+                      {stockAttributes.map((item) => (
+                        <option key={item.id} value={String(item.id)}>
+                          {item.label}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td>
+                    <select
+                      className="ps-grid-select"
+                      aria-label="Критерий атрибута хранения"
+                      value={row.include ? "include" : "exclude"}
+                      onFocus={() => setActiveStockKey(row.key)}
+                      onChange={(event) =>
+                        updateStockRow(row.key, { include: event.target.value === "include" })
+                      }
+                    >
+                      <option value="include">Включить</option>
+                      <option value="exclude">Исключить</option>
+                    </select>
+                  </td>
+                  <td className="ps-attr-grid__actions">
+                    <button
+                      type="button"
+                      className="ps-grid-remove"
+                      title="Удалить строку атрибута хранения"
+                      aria-label="Удалить строку атрибута хранения"
+                      onClick={() => removeStockRow(row.key)}
+                    >
+                      ×
+                    </button>
+                  </td>
+                  <td className="ps-attr-grid__filler" aria-hidden="true" />
+                </tr>
+              ))}
+              <tr className="ps-attr-grid__add-row">
+                <td className="ps-attr-grid__marker">*</td>
+                <td colSpan={4}>
+                  <button type="button" className="ps-attr-grid__add" onClick={addStockRow}>
+                    Добавить строку
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </form>
+    );
+  }
+
+  function renderTab() {
+    if (activeTab === "general") return renderGeneral();
+    if (activeTab === "extra") return renderExtra();
+    if (activeTab === "attributes") return renderAttributes();
+    return renderStockAttributes();
+  }
 
   return (
-    <section className="panel" aria-label="Товар">
-      <header className="panel__title">Товар</header>
-      <div className="panel__body panel__body--products">
-        <form className="toolbar" onSubmit={handleSearch}>
-          <input
-            className="toolbar__input"
-            value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Поиск по коду или названию"
-            maxLength={100}
-          />
-          <select
-            className="toolbar__select"
-            value={statusInput}
-            onChange={(e) => setStatusInput(e.target.value as StatusFilter)}
-            aria-label="Фильтр по активности"
+    <section className="product-search" aria-label="Товар - Поиск">
+      <div className="ps-toolbar" role="toolbar" aria-label="Команды экрана Товар - Поиск">
+        <button
+          type="button"
+          className="ps-tool"
+          title="Выполнить поиск по заданным условиям"
+          onClick={handleApply}
+        >
+          <SearchIcon />
+          <span>Поиск</span>
+          <span className="ps-caret" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className="ps-tool"
+          title="Очистить условия и обновить список"
+          onClick={handleReset}
+        >
+          <ResetIcon />
+          <span>Сброс</span>
+        </button>
+        <button type="button" className="ps-tool" onClick={() => explainStub("new")}>
+          <NewIcon />
+          <span>Новый</span>
+        </button>
+        <button type="button" className="ps-tool" onClick={() => explainStub("edit")}>
+          <EditIcon />
+          <span>Изменить</span>
+        </button>
+        <button type="button" className="ps-tool" onClick={() => explainStub("delete")}>
+          <DeleteIcon />
+          <span>Удалить</span>
+        </button>
+        <button type="button" className="ps-tool" onClick={() => explainStub("print")}>
+          <PrintIcon />
+          <span>Печать</span>
+        </button>
+        <button type="button" className="ps-tool" onClick={() => explainStub("help")}>
+          <HelpIcon />
+          <span>Помощь</span>
+        </button>
+        <button type="button" className="ps-tool" onClick={onClose}>
+          <ExitIcon />
+          <span>Выход</span>
+        </button>
+        <div className="ps-columns" ref={columnsRef}>
+          <span className="ps-toolbar__sep" aria-hidden="true" />
+          <button
+            type="button"
+            className="ps-tool ps-tool--icon"
+            title="Настройка вида окна (видимость колонок)"
+            aria-label="Настройка вида окна"
+            aria-haspopup="true"
+            aria-expanded={columnsOpen}
+            onClick={() => setColumnsOpen((open) => !open)}
           >
-            <option value="all">Все товары</option>
-            <option value="active">Только активные</option>
-            <option value="inactive">Только неактивные</option>
-          </select>
-          <button type="submit" className="btn">
-            Найти
+            <WindowViewIcon />
+            <span className="ps-caret" aria-hidden="true" />
           </button>
-          <button type="button" className="btn" onClick={handleReset}>
-            Сброс
-          </button>
-        </form>
-        {error && <p className="form-error">{error}</p>}
-        <div className="products-table-wrap">
-          {loading && !loaded && <p>Загрузка…</p>}
-          {loaded && !loading && items.length === 0 && !error && <p>Ничего не найдено.</p>}
-          {items.length > 0 && (
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Код</th>
-                  <th>Артикул</th>
-                  <th>Название</th>
-                  <th>Статус</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((p) => (
-                  <tr key={p.prd_id}>
-                    <td>{p.primary_code}</td>
-                    <td>{p.secondary_code}</td>
-                    <td>{p.description}</td>
-                    <td className={p.inactive ? "cell-inactive" : undefined}>
-                      {p.inactive ? "Неактивен" : "Активен"}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          {columnsOpen && (
+            <div className="ps-columns__menu" role="group" aria-label="Видимые колонки таблицы">
+              <div className="ps-columns__title">Колонки таблицы</div>
+              {COLUMNS.map((column) => (
+                <label key={column.key} className="ps-columns__item">
+                  <input
+                    type="checkbox"
+                    checked={visibleColumns[column.key]}
+                    onChange={() => toggleColumn(column.key)}
+                  />
+                  <span>{column.title ?? column.label}</span>
+                </label>
+              ))}
+              <button
+                type="button"
+                className="ps-columns__reset"
+                onClick={() => setVisibleColumns({ ...ALL_COLUMNS_VISIBLE })}
+              >
+                Показать все
+              </button>
+            </div>
           )}
         </div>
-        <div className="pager">
+        <div className="ps-toolbar__spacer" />
+        <input
+          className="ps-quick"
+          aria-label="Быстрый поиск по коду или описанию"
+          title="Быстрый поиск по коду или описанию (Enter)"
+          value={quickSearch}
+          maxLength={100}
+          onChange={(event) => setQuickSearch(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              handleApply();
+            } else if (event.key === "Escape") {
+              setQuickSearch("");
+            }
+          }}
+        />
+        <button
+          type="button"
+          className="ps-nav"
+          title="Предыдущая страница"
+          aria-label="Предыдущая страница"
+          disabled={!canPrev}
+          onClick={goPrev}
+        >
+          ◀
+        </button>
+        <button
+          type="button"
+          className="ps-nav"
+          title="Следующая страница"
+          aria-label="Следующая страница"
+          disabled={!canNext}
+          onClick={goNext}
+        >
+          ▶
+        </button>
+      </div>
+
+      <div className="ps-tabs-row">
+        <div className="ps-filter-tabs" role="tablist" aria-label="Условия поиска">
+          {FILTER_TABS.map((tab) => {
+            const active = tab.id === activeTab;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                id={`ps-tab-${tab.id}`}
+                aria-selected={active}
+                aria-controls="ps-filter-panel"
+                className={`ps-filter-tab${active ? " ps-filter-tab--active" : ""}`}
+                onClick={() => setActiveTab(tab.id)}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {notice && (
+        <div className={`ps-notice ps-notice--${notice.tone}`} role="status">
+          <span className="ps-notice__text">{notice.text}</span>
+          <button
+            type="button"
+            className="ps-notice__close"
+            aria-label="Скрыть сообщение"
+            onClick={() => setNotice(null)}
+          >
+            ×
+          </button>
+        </div>
+      )}
+
+      <div
+        className="ps-filter-panel"
+        id="ps-filter-panel"
+        role="tabpanel"
+        aria-labelledby={`ps-tab-${activeTab}`}
+      >
+        {renderTab()}
+      </div>
+
+      <div className="ps-table-area">
+        <div
+          className={`ps-grid-wrap${loading ? " ps-grid-wrap--loading" : ""}`}
+          aria-busy={loading}
+        >
+          <table className="ps-grid" aria-label="Результаты поиска товаров">
+            <colgroup>
+              {visibleCols.map((column) => (
+                <col
+                  key={column.key}
+                  style={column.width ? { width: `${column.width}px` } : undefined}
+                />
+              ))}
+              <col />
+            </colgroup>
+            <thead>
+              <tr>
+                {visibleCols.map((column) => (
+                  <th key={column.key} scope="col" title={column.title ?? column.label}>
+                    <span className="ps-grid__th">{column.label}</span>
+                  </th>
+                ))}
+                <th scope="col" aria-hidden="true" className="ps-grid__filler" />
+              </tr>
+            </thead>
+            <tbody>
+              {loading && !loaded && (
+                <tr className="ps-grid__message-row">
+                  <td className="ps-grid__message" colSpan={visibleCols.length + 1}>
+                    Загрузка…
+                  </td>
+                </tr>
+              )}
+              {error && (
+                <tr className="ps-grid__message-row">
+                  <td className="ps-grid__message ps-grid__message--error" colSpan={visibleCols.length + 1}>
+                    {error}
+                  </td>
+                </tr>
+              )}
+              {!error && loaded && !loading && items.length === 0 && (
+                <tr className="ps-grid__message-row">
+                  <td className="ps-grid__message" colSpan={visibleCols.length + 1}>
+                    Ничего не найдено
+                  </td>
+                </tr>
+              )}
+              {items.map((product) => {
+                const selected = product.prd_id === selectedId;
+                return (
+                  <tr
+                    key={product.prd_id}
+                    className={`ps-grid__row${selected ? " ps-grid__row--selected" : ""}`}
+                    aria-selected={selected}
+                    onClick={() => setSelectedId(product.prd_id)}
+                  >
+                    {visibleCols.map((column) => {
+                      const text = cellText(product, column.key);
+                      return (
+                        <td key={column.key} title={text || undefined}>
+                          {text}
+                        </td>
+                      );
+                    })}
+                    <td className="ps-grid__filler" aria-hidden="true" />
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <div className="ps-pager">
           <span>Всего: {total}</span>
-          <span className="pager__spacer" />
-          <label className="pager__label">
+          <span>
+            Стр. {page} из {pages}
+          </span>
+          <span className="ps-pager__spacer" />
+          <label className="ps-pager__label">
             На странице:
             <select
-              className="toolbar__select"
+              className="ps-pager__select"
               value={limit}
-              onChange={(e) => handlePageSize(Number(e.target.value))}
               aria-label="Число строк на странице"
+              onChange={(event) => handlePageSize(Number(event.target.value))}
             >
               {PAGE_SIZES.map((size) => (
                 <option key={size} value={size}>
@@ -152,25 +1241,6 @@ export default function ProductsScreen() {
               ))}
             </select>
           </label>
-          <button
-            type="button"
-            className="btn"
-            disabled={loading || offset === 0}
-            onClick={() => setOffset(Math.max(0, offset - limit))}
-          >
-            ◀ Назад
-          </button>
-          <span>
-            Стр. {page} из {pages}
-          </span>
-          <button
-            type="button"
-            className="btn"
-            disabled={loading || offset + limit >= total}
-            onClick={() => setOffset(offset + limit)}
-          >
-            Вперёд ▶
-          </button>
         </div>
       </div>
     </section>

@@ -1,32 +1,80 @@
-"""GET /api/products — список товаров (read-only), постранично.
+"""API экрана «Товар - Поиск»: список товаров, справочники, поставщики.
 
-Право на чтение проверяется через has_form_right(usr_id, "Product", "select")
-(docs/modules/00-auth.md): без него — 403, без сессии вообще — 401
-(app.deps.get_current_usr_id). Фильтры: search (код/название) и active
-(true — только активные, false — только неактивные); ответ содержит total —
-общее число строк под фильтр для постраничной навигации."""
+Все эндпоинты только читают LV_MERIDIAN (constructor_ro) и требуют сессию
+(get_current_usr_id) и право на чтение формы «Товар» (has_form_right,
+frm_SecurityCode = 'Product', действие select): без сессии — 401, без права —
+403. Фильтры соответствуют вкладкам «Общие сведения», «Дополнительно»,
+«Атрибуты» и «Атрибуты хранения» (docs/modules/00-shell-login.md).
+"""
 from __future__ import annotations
 
+import json
+from collections.abc import Iterator
+
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, ValidationError
 
 from app.core.config import load_settings
 from app.core.db import connect
 from app.deps import get_current_usr_id
-from app.repositories.products_repo import count_products, list_products
-from app.schemas.products import ProductListResponse
+from app.repositories.products_repo import (
+    AttributeFilter as AttributeRow,
+    ProductFilters,
+    StockAttributeFilter as StockAttributeRow,
+    count_products,
+    count_suppliers,
+    list_dictionaries,
+    list_products,
+    list_suppliers,
+)
+from app.schemas.products import (
+    AttributeFilter,
+    ProductDictionaries,
+    ProductListResponse,
+    StockAttributeFilter,
+    SupplierListResponse,
+)
 from app.services.rights_service import has_form_right
 
 router = APIRouter(tags=["products"])
 
+_MAX_FILTER_ROWS = 50
 
-@router.get("/products", response_model=ProductListResponse)
-def get_products(
-    limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
-    search: str | None = Query(None, max_length=100),
-    active: bool | None = Query(None, description="true — только активные, false — только неактивные"),
-    usr_id: int = Depends(get_current_usr_id),
-) -> ProductListResponse:
+
+def _clean(value: str | None) -> str | None:
+    if value is None:
+        return None
+    text = value.strip()
+    return text or None
+
+
+def parse_filter_rows(
+    raw: str | None, schema: type[BaseModel], *, max_rows: int = _MAX_FILTER_ROWS
+) -> list[BaseModel]:
+    """Разбирает JSON-массив строк фильтра (вкладки «Атрибуты»)."""
+    if raw is None or not raw.strip():
+        return []
+    try:
+        parsed = json.loads(raw)
+    except (json.JSONDecodeError, ValueError):
+        raise HTTPException(status_code=422, detail="Некорректный JSON в параметре фильтра")
+    if not isinstance(parsed, list):
+        raise HTTPException(status_code=422, detail="Параметр фильтра должен быть JSON-массивом")
+    if len(parsed) > max_rows:
+        raise HTTPException(
+            status_code=422, detail=f"Слишком много строк фильтра (не более {max_rows})"
+        )
+    rows: list[BaseModel] = []
+    for item in parsed:
+        try:
+            rows.append(schema.model_validate(item))
+        except ValidationError:
+            raise HTTPException(status_code=422, detail="Некорректная строка фильтра")
+    return rows
+
+
+def get_product_conn(usr_id: int = Depends(get_current_usr_id)) -> Iterator[object]:
+    """Соединение с LV_MERIDIAN после проверки права чтения формы «Товар»."""
     try:
         conn = connect(load_settings())
     except RuntimeError:
@@ -34,8 +82,108 @@ def get_products(
     try:
         if not has_form_right(conn, usr_id, "Product", "select"):
             raise HTTPException(status_code=403, detail="нет прав на чтение товаров")
-        total = count_products(conn, search, active)
-        items = list_products(conn, limit, offset, search, active)
+    except BaseException:
+        conn.close()
+        raise
+    try:
+        yield conn
     finally:
         conn.close()
+
+
+@router.get("/products", response_model=ProductListResponse)
+def get_products(
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    search: str | None = Query(None, max_length=100),
+    active: bool | None = Query(
+        None, description="true — только активные, false — только неактивные"
+    ),
+    depositor_id: int | None = Query(None, ge=1),
+    supplier_id: int | None = Query(None, ge=1),
+    description: str | None = Query(None, max_length=200),
+    code: str | None = Query(None, max_length=100),
+    short_description: str | None = Query(None, max_length=200),
+    secondary_code: str | None = Query(None, max_length=100),
+    barcode: str | None = Query(None, max_length=100),
+    unit_id: int | None = Query(None, ge=1),
+    template_id: int | None = Query(None, ge=1),
+    logistic_site_id: int | None = Query(None, ge=1),
+    ship_price: float | None = Query(None),
+    retention_percent: float | None = Query(None),
+    safety_stock_from: float | None = Query(None),
+    safety_stock_to: float | None = Query(None),
+    track_serial: bool = Query(False),
+    item_type_id: int | None = Query(None, ge=1),
+    item_inactive: bool = Query(False),
+    bond: bool = Query(False),
+    keep_kit_inv: bool = Query(False),
+    lot_controlled: bool = Query(False),
+    not_in_stock: bool = Query(False),
+    attributes: str | None = Query(
+        None, description='JSON-массив [{"attribute_id":1,"value":"x","include":true}]'
+    ),
+    stock_attributes: str | None = Query(
+        None, description='JSON-массив [{"attribute_id":1,"include":true}]'
+    ),
+    conn=Depends(get_product_conn),
+) -> ProductListResponse:
+    attr_rows = parse_filter_rows(attributes, AttributeFilter)
+    stock_rows = parse_filter_rows(stock_attributes, StockAttributeFilter)
+    filters = ProductFilters(
+        search=_clean(search),
+        active=active,
+        depositor_id=depositor_id,
+        supplier_id=supplier_id,
+        description=_clean(description),
+        code=_clean(code),
+        short_description=_clean(short_description),
+        secondary_code=_clean(secondary_code),
+        barcode=_clean(barcode),
+        unit_id=unit_id,
+        template_id=template_id,
+        logistic_site_id=logistic_site_id,
+        ship_price=ship_price,
+        retention_percent=retention_percent,
+        safety_stock_from=safety_stock_from,
+        safety_stock_to=safety_stock_to,
+        track_serial=track_serial,
+        item_type_id=item_type_id,
+        item_inactive=item_inactive,
+        bond=bond,
+        keep_kit_inv=keep_kit_inv,
+        lot_controlled=lot_controlled,
+        not_in_stock=not_in_stock,
+        attributes=tuple(
+            AttributeRow(
+                attribute_id=row.attribute_id,
+                value=row.value.strip(),
+                include=row.include,
+            )
+            for row in attr_rows
+        ),
+        stock_attributes=tuple(
+            StockAttributeRow(attribute_id=row.attribute_id, include=row.include)
+            for row in stock_rows
+        ),
+    )
+    total = count_products(conn, filters)
+    items = list_products(conn, limit, offset, filters)
     return ProductListResponse(items=items, limit=limit, offset=offset, total=total)
+
+
+@router.get("/products/dictionaries", response_model=ProductDictionaries)
+def get_product_dictionaries(conn=Depends(get_product_conn)) -> ProductDictionaries:
+    return ProductDictionaries(**list_dictionaries(conn))
+
+
+@router.get("/products/suppliers", response_model=SupplierListResponse)
+def get_product_suppliers(
+    q: str | None = Query(None, max_length=100),
+    limit: int = Query(50, ge=1, le=200),
+    conn=Depends(get_product_conn),
+) -> SupplierListResponse:
+    query = _clean(q)
+    total = count_suppliers(conn, query)
+    items = list_suppliers(conn, limit=limit, q=query)
+    return SupplierListResponse(items=items, total=total)

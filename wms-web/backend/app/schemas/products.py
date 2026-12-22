@@ -68,10 +68,55 @@ class SupplierOut(BaseModel):
     id: int
     code: str | None
     name: str | None
+    address: str | None = None
+    area: str | None = None
+    city: str | None = None
 
 
 class SupplierListResponse(BaseModel):
     items: list[SupplierOut]
+    limit: int
+    offset: int
+    total: int
+
+
+class DepositorOut(BaseModel):
+    """Строка окна «Владельцы товара - Поиск»."""
+
+    id: int
+    code: str | None
+    name: str | None
+    address: str | None = None
+    area: str | None = None
+    city: str | None = None
+
+
+class DepositorListResponse(BaseModel):
+    items: list[DepositorOut]
+    limit: int
+    offset: int
+    total: int
+
+
+class UnitOut(BaseModel):
+    """Строка окна «Единица - Поиск»."""
+
+    id: int
+    code: str | None
+    description: str | None
+    short_description: str | None
+    type: str | None
+    dimension: str | None
+    conversion: float | None
+    conv_exponent: int | None
+    type_code: int | None
+    dimension_code: int | None
+
+
+class UnitListResponse(BaseModel):
+    items: list[UnitOut]
+    limit: int
+    offset: int
     total: int
 
 

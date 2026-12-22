@@ -105,10 +105,51 @@ export interface SupplierOut {
   id: number;
   code: string | null;
   name: string | null;
+  address?: string | null;
+  area?: string | null;
+  city?: string | null;
 }
 
 export interface SupplierListResponse {
   items: SupplierOut[];
+  limit: number;
+  offset: number;
+  total: number;
+}
+
+export interface DepositorOut {
+  id: number;
+  code: string | null;
+  name: string | null;
+  address?: string | null;
+  area?: string | null;
+  city?: string | null;
+}
+
+export interface DepositorListResponse {
+  items: DepositorOut[];
+  limit: number;
+  offset: number;
+  total: number;
+}
+
+export interface UnitOut {
+  id: number;
+  code: string | null;
+  description: string | null;
+  short_description: string | null;
+  type: string | null;
+  dimension: string | null;
+  conversion: number | null;
+  conv_exponent: number | null;
+  type_code: number | null;
+  dimension_code: number | null;
+}
+
+export interface UnitListResponse {
+  items: UnitOut[];
+  limit: number;
+  offset: number;
   total: number;
 }
 
@@ -379,10 +420,40 @@ export async function fetchProductDetail(prd_id: number): Promise<ProductDetail>
   return response.json();
 }
 
-export async function fetchSuppliers(q: string, limit = 50): Promise<SupplierListResponse> {
-  const params = new URLSearchParams({ limit: String(limit) });
+export async function fetchSuppliers(
+  q: string,
+  limit = 50,
+  offset = 0,
+  depositorId?: number,
+): Promise<SupplierListResponse> {
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
   if (q.trim()) params.set("q", q.trim());
+  if (depositorId) params.set("depositor_id", String(depositorId));
   const response = await fetch(`/api/products/suppliers?${params.toString()}`, {
+    credentials: "include",
+  });
+  if (!response.ok) throw new Error(await parseErrorDetail(response));
+  return response.json();
+}
+
+export async function fetchDepositors(
+  q: string,
+  limit = 50,
+  offset = 0,
+): Promise<DepositorListResponse> {
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  if (q.trim()) params.set("q", q.trim());
+  const response = await fetch(`/api/products/depositors?${params.toString()}`, {
+    credentials: "include",
+  });
+  if (!response.ok) throw new Error(await parseErrorDetail(response));
+  return response.json();
+}
+
+export async function fetchUnits(q: string, limit = 50, offset = 0): Promise<UnitListResponse> {
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  if (q.trim()) params.set("q", q.trim());
+  const response = await fetch(`/api/products/units?${params.toString()}`, {
     credentials: "include",
   });
   if (!response.ok) throw new Error(await parseErrorDetail(response));

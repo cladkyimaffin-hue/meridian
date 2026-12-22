@@ -7,15 +7,17 @@ import {
 } from "react";
 import {
   fetchDictionaries,
+  fetchDepositors,
   fetchProducts,
+  fetchSuppliers,
+  fetchUnits,
   type Product,
   type ProductDictionaries,
   type ProductFilters,
   type ProductSortKey,
   type SortDirection,
-  type SupplierOut,
 } from "./api";
-import SupplierSelect from "./SupplierSelect";
+import LookupDialog, { type LookupColumn, type LookupRecord } from "./LookupDialog";
 import {
   BinocularsIcon,
   DeleteIcon,
@@ -37,7 +39,7 @@ type ColumnKey =
   | "product_template"
   | "item_template"
   | "prd_id";
-type StubAction = "new" | "edit" | "delete" | "print" | "help" | "lookup";
+type StubAction = "new" | "edit" | "delete" | "print" | "help";
 type NoticeTone = "info" | "warn" | "error";
 
 interface Notice {
@@ -46,13 +48,11 @@ interface Notice {
 }
 
 interface FormState {
-  depositorId: string;
   description: string;
   code: string;
   shortDescription: string;
   secondaryCode: string;
   barcode: string;
-  unitId: string;
   templateId: string;
   logisticSiteId: string;
   trackSerial: boolean;
@@ -134,13 +134,11 @@ const ALL_COLUMNS_VISIBLE: Record<ColumnKey, boolean> = {
 const PAGE_SIZES = [25, 50, 100, 200];
 
 const EMPTY_FORM: FormState = {
-  depositorId: "",
   description: "",
   code: "",
   shortDescription: "",
   secondaryCode: "",
   barcode: "",
-  unitId: "",
   templateId: "",
   logisticSiteId: "",
   trackSerial: false,
@@ -169,6 +167,143 @@ function optionalNumber(raw: string, label: string, errors: string[]): number | 
 
 function errorText(err: unknown, fallback: string): string {
   return err instanceof Error ? err.message : fallback;
+}
+
+// Выбранная запись справочника в поле формы: код и подпись для показа.
+interface LookupOption {
+  id: number;
+  label: string;
+}
+
+function optionLabel(row: LookupRecord, ...keys: string[]): string {
+  const parts = keys
+    .map((key) => row[key])
+    .filter((part): part is string | number => part !== null && part !== undefined && String(part).trim() !== "")
+    .map((part) => String(part).trim());
+  return parts.join(" - ") || `#${row.id}`;
+}
+
+// Окна подбора: поля условий и колонки таблиц — по виду серверного клиента.
+const DEPOSITOR_FIELDS = [
+  { key: "code", label: "Код", width: 120 },
+  { key: "name", label: "Краткое наименование", width: 240 },
+];
+
+const DEPOSITOR_COLUMNS: LookupColumn[] = [
+  { key: "code", label: "Код", width: 120 },
+  { key: "name", label: "Краткое наименование", width: 240 },
+  { key: "address", label: "Адрес", width: 260 },
+  { key: "area", label: "Область/Район", width: 170 },
+  { key: "city", label: "Город", width: 160 },
+  { key: "id", label: "dep_ID", width: 80 },
+];
+
+const SUPPLIER_COLUMNS: LookupColumn[] = [
+  { key: "code", label: "Код", width: 120 },
+  { key: "name", label: "Краткое наименование", width: 240 },
+  { key: "address", label: "Адрес", width: 260 },
+  { key: "area", label: "Область/Район", width: 170 },
+  { key: "city", label: "Город", width: 160 },
+];
+
+const UNIT_FIELDS = [
+  { key: "q", label: "Код / описание", width: 216 },
+];
+
+const UNIT_COLUMNS: LookupColumn[] = [
+  { key: "code", label: "Код", width: 100 },
+  { key: "description", label: "Описание", width: 240 },
+  { key: "short_description", label: "Краткое описание", width: 140 },
+  { key: "type", label: "Тип", width: 140 },
+  { key: "dimension", label: "Размеры", width: 140 },
+  { key: "conversion", label: "Коэффициент пересчёта", width: 160 },
+  { key: "conv_exponent", label: "Степень 10", width: 90 },
+  { key: "type_code", label: "utp_Code", width: 90 },
+  { key: "dimension_code", label: "dim_Code", width: 90 },
+  { key: "id", label: "unit_ID", width: 90 },
+];
+
+const PRODUCT_LOOKUP_FIELDS = [
+  { key: "code", label: "Код", width: 216 },
+  { key: "description", label: "Описание", width: 300 },
+];
+
+const PRODUCT_LOOKUP_COLUMNS: LookupColumn[] = [
+  { key: "code", label: "Код", width: 140 },
+  { key: "description", label: "Описание", width: 380 },
+  { key: "short_description", label: "Краткое описание", width: 200 },
+  { key: "template", label: "Шаблон товара", width: 220 },
+  { key: "prd_id", label: "prd_ID", width: 90 },
+];
+
+// Загрузчики строк окон подбора: отдают записи окну LookupDialog.
+async function loadDepositors(params: Record<string, string>, limit: number, offset: number) {
+  const page = await fetchDepositors(params.name ?? params.code ?? "", limit, offset);
+  return {
+    items: page.items.map((row) => ({
+      id: row.id,
+      code: row.code,
+      name: row.name,
+      address: row.address ?? null,
+      area: row.area ?? null,
+      city: row.city ?? null,
+    })),
+    total: page.total,
+  };
+}
+
+async function loadSuppliers(params: Record<string, string>, limit: number, offset: number) {
+  const owner = params.depositor_id ? Number(params.depositor_id) : undefined;
+  const page = await fetchSuppliers(params.q ?? "", limit, offset, owner);
+  return {
+    items: page.items.map((row) => ({
+      id: row.id,
+      code: row.code,
+      name: row.name,
+      address: row.address ?? null,
+      area: row.area ?? null,
+      city: row.city ?? null,
+    })),
+    total: page.total,
+  };
+}
+
+async function loadUnits(params: Record<string, string>, limit: number, offset: number) {
+  const page = await fetchUnits(params.q ?? "", limit, offset);
+  return {
+    items: page.items.map((row) => ({
+      id: row.id,
+      code: row.code,
+      description: row.description,
+      short_description: row.short_description,
+      type: row.type,
+      dimension: row.dimension,
+      conversion: row.conversion,
+      conv_exponent: row.conv_exponent,
+      type_code: row.type_code,
+      dimension_code: row.dimension_code,
+    })),
+    total: page.total,
+  };
+}
+
+async function loadProductRows(params: Record<string, string>, limit: number, offset: number) {
+  const page = await fetchProducts(
+    { code: params.code, description: params.description },
+    limit,
+    offset,
+  );
+  return {
+    items: page.items.map((row) => ({
+      id: row.prd_id,
+      code: row.primary_code,
+      description: row.description,
+      short_description: row.short_description,
+      template: row.product_template,
+      prd_id: row.prd_id,
+    })),
+    total: page.total,
+  };
 }
 
 function productLabel(product: Product): string {
@@ -205,8 +340,10 @@ export default function ProductsScreen({
 }) {
   const [activeTab, setActiveTab] = useState<FilterTab>("general");
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
-  const [supplier, setSupplier] = useState<SupplierOut | null>(null);
-  const [supplierQuery, setSupplierQuery] = useState("");
+  const [depositor, setDepositor] = useState<LookupOption | null>(null);
+  const [supplier, setSupplier] = useState<LookupOption | null>(null);
+  const [unit, setUnit] = useState<LookupOption | null>(null);
+  const [lookup, setLookup] = useState<"depositor" | "supplier" | "unit" | "product" | null>(null);
   const [attrRows, setAttrRows] = useState<AttributeRowState[]>([]);
   const [stockRows, setStockRows] = useState<StockAttributeRowState[]>([]);
   const [activeAttrKey, setActiveAttrKey] = useState<number | null>(null);
@@ -315,14 +452,14 @@ export default function ProductsScreen({
     const errors: string[] = [];
     const filters: ProductFilters = {
       search: quickSearch.trim() || undefined,
-      depositor_id: form.depositorId ? Number(form.depositorId) : undefined,
+      depositor_id: depositor?.id,
       supplier_id: supplier?.id,
       description: form.description.trim() || undefined,
       code: form.code.trim() || undefined,
       short_description: form.shortDescription.trim() || undefined,
       secondary_code: form.secondaryCode.trim() || undefined,
       barcode: form.barcode.trim() || undefined,
-      unit_id: form.unitId ? Number(form.unitId) : undefined,
+      unit_id: unit?.id,
       template_id: form.templateId ? Number(form.templateId) : undefined,
       logistic_site_id: form.logisticSiteId ? Number(form.logisticSiteId) : undefined,
       track_serial: form.trackSerial || undefined,
@@ -371,8 +508,9 @@ export default function ProductsScreen({
 
   function handleReset() {
     setForm(EMPTY_FORM);
+    setDepositor(null);
     setSupplier(null);
-    setSupplierQuery("");
+    setUnit(null);
     setAttrRows([]);
     setStockRows([]);
     setActiveAttrKey(null);
@@ -438,12 +576,53 @@ export default function ProductsScreen({
         tone: "info",
         text: "Справка: задайте условия на вкладках и нажмите «Поиск». Строка результатов выбирается щелчком, «Сброс» очищает все условия.",
       });
-    } else {
-      setNotice({
-        tone: "info",
-        text: "Подбор товара: экран выбора из справочника в разработке (только чтение).",
-      });
     }
+  }
+
+  // Поле-связка: нажатие на поле или стрелку открывает окно подбора.
+  function renderLinkField(
+    id: string,
+    value: string,
+    onOpen: () => void,
+    onClear: () => void,
+  ) {
+    return (
+      <div className="ps-lookup">
+        <div className="ps-lookup__wrap">
+          <input
+            id={id}
+            className="ps-input ps-lookup__input"
+            value={value}
+            readOnly
+            title={value ? `${value} (нажмите, чтобы выбрать другую запись)` : "Нажмите, чтобы выбрать запись из справочника"}
+            onClick={onOpen}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === "ArrowDown") {
+                event.preventDefault();
+                onOpen();
+              }
+            }}
+          />
+          <span
+            className="ps-lookup__arrow ps-lookup__arrow--active"
+            aria-hidden="true"
+            onClick={onOpen}
+          >
+            <span className="ps-caret" />
+          </span>
+        </div>
+        <button
+          type="button"
+          className="ps-lookup__btn ps-lookup__btn--clear"
+          title="Очистить поле"
+          aria-label="Очистить поле"
+          disabled={!value}
+          onClick={onClear}
+        >
+          ×
+        </button>
+      </div>
+    );
   }
 
   function addAttrRow() {
@@ -537,33 +716,29 @@ export default function ProductsScreen({
             <label className="ps-label ps-label--link" htmlFor="ps-depositor">
               Владелец товара
             </label>
-            <select
-              id="ps-depositor"
-              className="ps-input ps-select"
-              value={form.depositorId}
-              onChange={(event) => setField("depositorId", event.target.value)}
-            >
-              <option value=""></option>
-              {(dictionaries?.depositors ?? []).map((option) => (
-                <option key={option.id} value={String(option.id)}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
+            {renderLinkField(
+              "ps-depositor",
+              depositor?.label ?? "",
+              () => setLookup("depositor"),
+              () => {
+                setDepositor(null);
+                setDirty(true);
+              },
+            )}
           </div>
           <div className="ps-field ps-field--216">
             <label className="ps-label ps-label--link" htmlFor="ps-supplier">
               Поставщик
             </label>
-            <SupplierSelect
-              value={supplier}
-              query={supplierQuery}
-              onQueryChange={setSupplierQuery}
-              onSelect={(value) => {
-                setSupplier(value);
+            {renderLinkField(
+              "ps-supplier",
+              supplier?.label ?? "",
+              () => setLookup("supplier"),
+              () => {
+                setSupplier(null);
                 setDirty(true);
-              }}
-            />
+              },
+            )}
           </div>
         </div>
 
@@ -602,7 +777,7 @@ export default function ProductsScreen({
                 className="ps-lookup__btn"
                 title="Подбор товара из справочника"
                 aria-label="Подбор товара из справочника"
-                onClick={() => explainStub("lookup")}
+                onClick={() => setLookup("product")}
               >
                 <BinocularsIcon />
               </button>
@@ -654,19 +829,15 @@ export default function ProductsScreen({
             <label className="ps-label ps-label--link" htmlFor="ps-unit">
               Единица
             </label>
-            <select
-              id="ps-unit"
-              className="ps-input ps-select"
-              value={form.unitId}
-              onChange={(event) => setField("unitId", event.target.value)}
-            >
-              <option value=""></option>
-              {(dictionaries?.units ?? []).map((option) => (
-                <option key={option.id} value={String(option.id)}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
+            {renderLinkField(
+              "ps-unit",
+              unit?.label ?? "",
+              () => setLookup("unit"),
+              () => {
+                setUnit(null);
+                setDirty(true);
+              },
+            )}
           </div>
           <div className="ps-field ps-field--216">
             <label className="ps-label" htmlFor="ps-template">
@@ -1412,6 +1583,76 @@ export default function ProductsScreen({
             </div>
           </div>
         </div>
+      )}
+
+      {lookup === "depositor" && (
+        <LookupDialog
+          title="Владельцы товара - Поиск"
+          fields={DEPOSITOR_FIELDS}
+          columns={DEPOSITOR_COLUMNS}
+          load={loadDepositors}
+          onChoose={(row) => {
+            setDepositor({ id: row.id, label: optionLabel(row, "code", "name") });
+            setDirty(true);
+            setLookup(null);
+          }}
+          onClose={() => setLookup(null)}
+        />
+      )}
+
+      {lookup === "supplier" && (
+        <LookupDialog
+          title="Поставщики - Поиск"
+          fields={[
+            { key: "q", label: "Код / наименование", width: 216 },
+            {
+              key: "depositor_id",
+              label: "Владелец товара",
+              width: 216,
+              options: (dictionaries?.depositors ?? []).map((option) => ({
+                value: String(option.id),
+                label: option.label,
+              })),
+            },
+          ]}
+          columns={SUPPLIER_COLUMNS}
+          load={loadSuppliers}
+          onChoose={(row) => {
+            setSupplier({ id: row.id, label: optionLabel(row, "code", "name") });
+            setDirty(true);
+            setLookup(null);
+          }}
+          onClose={() => setLookup(null)}
+        />
+      )}
+
+      {lookup === "unit" && (
+        <LookupDialog
+          title="Единица - Поиск"
+          fields={UNIT_FIELDS}
+          columns={UNIT_COLUMNS}
+          load={loadUnits}
+          onChoose={(row) => {
+            setUnit({ id: row.id, label: optionLabel(row, "code", "description") });
+            setDirty(true);
+            setLookup(null);
+          }}
+          onClose={() => setLookup(null)}
+        />
+      )}
+
+      {lookup === "product" && (
+        <LookupDialog
+          title="Товар - Поиск"
+          fields={PRODUCT_LOOKUP_FIELDS}
+          columns={PRODUCT_LOOKUP_COLUMNS}
+          load={loadProductRows}
+          onChoose={(row) => {
+            setField("code", row.code ? String(row.code) : "");
+            setLookup(null);
+          }}
+          onClose={() => setLookup(null)}
+        />
       )}
     </section>
   );

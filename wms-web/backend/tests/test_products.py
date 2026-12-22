@@ -6,12 +6,16 @@ from app.repositories.products_repo import (
     AttributeFilter,
     ProductFilters,
     StockAttributeFilter,
+    count_depositors,
     count_products,
     count_suppliers,
+    count_units,
     format_label,
     get_product_detail,
+    list_depositors,
     list_products,
     list_suppliers,
+    list_units,
     order_by_clause,
 )
 from app.schemas.products import (
@@ -282,13 +286,83 @@ def test_format_label_skips_empty_parts():
 
 def test_list_suppliers_search_and_mapping():
     conn = _FakeConn()
-    conn.cur.rows = [(2, "SPL02", "Клиент 2")]
+    conn.cur.rows = [(2, "SPL02", "Клиент 2", "603009, ул. Ленина, 1", "Нижегородская", "Нижний Новгород")]
     items = list_suppliers(conn, limit=20, q="Клиент")
     sql = conn.cur.last_sql
     assert "WHERE (s.spl_Code LIKE ? OR c.cmp_ShortName LIKE ? OR c.cmp_FullName LIKE ?)" in sql
-    assert "OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY" in sql
-    assert conn.cur.last_params == ("%Клиент%", "%Клиент%", "%Клиент%", 20)
-    assert items == [{"id": 2, "code": "SPL02", "name": "Клиент 2"}]
+    assert "c.cmp_Address, c.cmp_Area, c.cmp_City" in sql
+    assert "OFFSET ? ROWS FETCH NEXT ? ROWS ONLY" in sql
+    assert conn.cur.last_params == ("%Клиент%", "%Клиент%", "%Клиент%", 0, 20)
+    assert items == [
+        {
+            "id": 2,
+            "code": "SPL02",
+            "name": "Клиент 2",
+            "address": "603009, ул. Ленина, 1",
+            "area": "Нижегородская",
+            "city": "Нижний Новгород",
+        }
+    ]
+
+
+def test_list_suppliers_filters_by_depositor_link():
+    conn = _FakeConn()
+    conn.cur.rows = []
+    list_suppliers(conn, limit=50, depositor_id=14)
+    sql = conn.cur.last_sql
+    assert "LV_SupplierDepositor spd" in sql
+    assert "spd.spd_SupplierID = s.spl_ID AND spd.spd_DepositorID = ?" in sql
+    assert conn.cur.last_params == (14, 0, 50)
+
+
+def test_list_depositors_reads_company_address():
+    conn = _FakeConn()
+    conn.cur.rows = [(14, "DEP01", "АО «Меридиан»", "603009, г. Нижний Новгород", "Нижегородская", "Нижний Новгород")]
+    items = list_depositors(conn, limit=25, q="Меридиан")
+    sql = conn.cur.last_sql
+    assert "FROM dbo.LV_Depositor d" in sql
+    assert "LEFT JOIN dbo.LV_Company c ON c.cmp_ID = d.dep_CompanyID" in sql
+    assert "OFFSET ? ROWS FETCH NEXT ? ROWS ONLY" in sql
+    assert conn.cur.last_params == ("%Меридиан%", "%Меридиан%", "%Меридиан%", 0, 25)
+    assert items == [
+        {
+            "id": 14,
+            "code": "DEP01",
+            "name": "АО «Меридиан»",
+            "address": "603009, г. Нижний Новгород",
+            "area": "Нижегородская",
+            "city": "Нижний Новгород",
+        }
+    ]
+
+
+def test_list_units_reads_type_and_dimension():
+    conn = _FakeConn()
+    conn.cur.rows = [(5, "PCS", "Штука", "шт", 1, "Количество", 2, "Объём", 1.0, 0)]
+    items = list_units(conn, limit=10, code="PC")
+    sql = conn.cur.last_sql
+    assert "LEFT JOIN dbo.LV_UnitType ut ON ut.utp_ID = u.unt_TypeID" in sql
+    assert "LEFT JOIN dbo.LV_Dimension dm ON dm.dim_ID = u.unt_DimensionID" in sql
+    assert "u.unt_Code LIKE ?" in sql
+    assert conn.cur.last_params == ("PC%", 0, 10)
+    item = items[0]
+    assert item["id"] == 5
+    assert item["code"] == "PCS"
+    assert item["description"] == "Штука"
+    assert item["type"] == "Количество"
+    assert item["dimension"] == "Объём"
+    assert item["type_code"] == 1
+    assert item["dimension_code"] == 2
+
+
+def test_count_depositors_and_units_use_same_conditions():
+    conn = _FakeConn()
+    conn.cur.count_value = 3
+    assert count_depositors(conn, "Меридиан") == 3
+    assert conn.cur.last_params == ("%Меридиан%", "%Меридиан%", "%Меридиан%")
+    assert count_units(conn, code="PCS") == 3
+    assert "u.unt_Code LIKE ?" in conn.cur.last_sql
+    assert conn.cur.last_params == ("PCS%",)
 
 
 class _DetailCursor:

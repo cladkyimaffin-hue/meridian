@@ -394,36 +394,201 @@ _SUPPLIER_NAME = (
 )
 
 
-def _supplier_where(q: str | None) -> tuple[str, list]:
-    if not q:
+# Владелец товара у поставщика хранится в связке LV_SupplierDepositor
+# (spd_SupplierID -> LV_Supplier, spd_DepositorID -> LV_Depositor).
+_SUPPLIER_DEPOSITOR = (
+    "EXISTS (SELECT 1 FROM dbo.LV_SupplierDepositor spd "
+    "WHERE spd.spd_SupplierID = s.spl_ID AND spd.spd_DepositorID = ?)"
+)
+
+
+def _supplier_where(q: str | None, depositor_id: int | None = None) -> tuple[str, list]:
+    conditions: list[str] = []
+    params: list = []
+    if q:
+        like = f"%{q}%"
+        conditions.append("(s.spl_Code LIKE ? OR c.cmp_ShortName LIKE ? OR c.cmp_FullName LIKE ?)")
+        params.extend([like, like, like])
+    if depositor_id is not None:
+        conditions.append(_SUPPLIER_DEPOSITOR)
+        params.append(depositor_id)
+    if not conditions:
         return "", []
-    like = f"%{q}%"
-    return (
-        "WHERE (s.spl_Code LIKE ? OR c.cmp_ShortName LIKE ? OR c.cmp_FullName LIKE ?) ",
-        [like, like, like],
-    )
+    return "WHERE " + " AND ".join(conditions) + " ", params
 
 
-def count_suppliers(conn, q: str | None = None) -> int:
-    where, params = _supplier_where(q)
+def count_suppliers(conn, q: str | None = None, depositor_id: int | None = None) -> int:
+    where, params = _supplier_where(q, depositor_id)
     row = conn.cursor().execute(
         "SELECT COUNT_BIG(*) " + _SUPPLIER_FROM + where, *params
     ).fetchone()
     return int(row[0]) if row else 0
 
 
-def list_suppliers(conn, limit: int = 50, q: str | None = None) -> list[dict]:
-    where, params = _supplier_where(q)
+def list_suppliers(
+    conn,
+    limit: int = 50,
+    q: str | None = None,
+    depositor_id: int | None = None,
+    offset: int = 0,
+) -> list[dict]:
+    where, params = _supplier_where(q, depositor_id)
     sql = (
         "SELECT s.spl_ID, s.spl_Code, "
         + _SUPPLIER_NAME
-        + " "
+        + ", c.cmp_Address, c.cmp_Area, c.cmp_City "
         + _SUPPLIER_FROM
         + where
-        + "ORDER BY s.spl_ID OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY"
+        + "ORDER BY s.spl_ID OFFSET ? ROWS FETCH NEXT ? ROWS ONLY"
     )
-    rows = conn.cursor().execute(sql, *params, limit).fetchall()
-    return [{"id": r[0], "code": r[1], "name": r[2]} for r in rows]
+    rows = conn.cursor().execute(sql, *params, offset, limit).fetchall()
+    return [
+        {
+            "id": r[0],
+            "code": r[1],
+            "name": r[2],
+            "address": _text(r[3]),
+            "area": _text(r[4]),
+            "city": _text(r[5]),
+        }
+        for r in rows
+    ]
+
+
+# --- Окно «Владельцы товара - Поиск» ---
+
+_DEPOSITOR_FROM = (
+    "FROM dbo.LV_Depositor d "
+    "LEFT JOIN dbo.LV_Company c ON c.cmp_ID = d.dep_CompanyID "
+)
+
+
+def _depositor_where(q: str | None = None, code: str | None = None) -> tuple[str, list]:
+    conditions: list[str] = []
+    params: list = []
+    if q:
+        like = f"%{q}%"
+        conditions.append(
+            "(d.dep_Code LIKE ? OR c.cmp_ShortName LIKE ? OR c.cmp_FullName LIKE ?)"
+        )
+        params.extend([like, like, like])
+    if code:
+        conditions.append("d.dep_Code LIKE ?")
+        params.append(f"{code}%")
+    if not conditions:
+        return "", []
+    return "WHERE " + " AND ".join(conditions) + " ", params
+
+
+def count_depositors(conn, q: str | None = None, code: str | None = None) -> int:
+    where, params = _depositor_where(q, code)
+    row = conn.cursor().execute(
+        "SELECT COUNT_BIG(*) " + _DEPOSITOR_FROM + where, *params
+    ).fetchone()
+    return int(row[0]) if row else 0
+
+
+def list_depositors(
+    conn,
+    limit: int = 50,
+    offset: int = 0,
+    q: str | None = None,
+    code: str | None = None,
+) -> list[dict]:
+    where, params = _depositor_where(q, code)
+    sql = (
+        "SELECT d.dep_ID, d.dep_Code, "
+        "COALESCE(NULLIF(LTRIM(RTRIM(c.cmp_ShortName)), N''), c.cmp_FullName), "
+        "c.cmp_Address, c.cmp_Area, c.cmp_City "
+        + _DEPOSITOR_FROM
+        + where
+        + "ORDER BY d.dep_ID OFFSET ? ROWS FETCH NEXT ? ROWS ONLY"
+    )
+    rows = conn.cursor().execute(sql, *params, offset, limit).fetchall()
+    return [
+        {
+            "id": r[0],
+            "code": r[1],
+            "name": r[2],
+            "address": _text(r[3]),
+            "area": _text(r[4]),
+            "city": _text(r[5]),
+        }
+        for r in rows
+    ]
+
+
+# --- Окно «Единица - Поиск» ---
+
+_UNIT_FROM = (
+    "FROM dbo.LV_Unit u "
+    "LEFT JOIN dbo.LV_UnitLang ul ON ul.untl_UnitID = u.unt_ID AND ul.untl_LanguageID = 4 "
+    "LEFT JOIN dbo.LV_UnitType ut ON ut.utp_ID = u.unt_TypeID "
+    "LEFT JOIN dbo.LV_Dimension dm ON dm.dim_ID = u.unt_DimensionID "
+    "OUTER APPLY (SELECT TOP 1 msg.msg_Greek FROM dbo.LV_Messages msg "
+    "WHERE msg.msg_code = ut.utp_MessageCode AND msg.msg_languageID = 4 "
+    "ORDER BY msg.msg_ID) m "
+    "OUTER APPLY (SELECT TOP 1 msg.msg_Greek FROM dbo.LV_Messages msg "
+    "WHERE msg.msg_code = dm.dim_MessageCode AND msg.msg_languageID = 4 "
+    "ORDER BY msg.msg_ID) m2 "
+)
+
+
+def _unit_where(q: str | None = None, code: str | None = None) -> tuple[str, list]:
+    conditions: list[str] = []
+    params: list = []
+    if q:
+        like = f"%{q}%"
+        conditions.append("(u.unt_Code LIKE ? OR ul.untl_Description LIKE ?)")
+        params.extend([like, like])
+    if code:
+        conditions.append("u.unt_Code LIKE ?")
+        params.append(f"{code}%")
+    if not conditions:
+        return "", []
+    return "WHERE " + " AND ".join(conditions) + " ", params
+
+
+def count_units(conn, q: str | None = None, code: str | None = None) -> int:
+    where, params = _unit_where(q, code)
+    row = conn.cursor().execute(
+        "SELECT COUNT_BIG(*) " + _UNIT_FROM + where, *params
+    ).fetchone()
+    return int(row[0]) if row else 0
+
+
+def list_units(
+    conn,
+    limit: int = 50,
+    offset: int = 0,
+    q: str | None = None,
+    code: str | None = None,
+) -> list[dict]:
+    where, params = _unit_where(q, code)
+    sql = (
+        "SELECT u.unt_ID, u.unt_Code, ul.untl_Description, ul.untl_ShortDescription, "
+        "ut.utp_Code, m.msg_Greek, dm.dim_Code, m2.msg_Greek, "
+        "u.unt_Conversion, u.unt_ConvExponent "
+        + _UNIT_FROM
+        + where
+        + "ORDER BY u.unt_ID OFFSET ? ROWS FETCH NEXT ? ROWS ONLY"
+    )
+    rows = conn.cursor().execute(sql, *params, offset, limit).fetchall()
+    return [
+        {
+            "id": r[0],
+            "code": r[1],
+            "description": _text(r[2]),
+            "short_description": _text(r[3]),
+            "type": _text(r[5]) or _text(r[4]),
+            "dimension": _text(r[7]) or (_text(r[6]) and str(r[6])),
+            "conversion": r[8],
+            "conv_exponent": r[9],
+            "type_code": r[4],
+            "dimension_code": r[6],
+        }
+        for r in rows
+    ]
 
 
 # --- Карточка «Товар - Управление» (чтение) ---

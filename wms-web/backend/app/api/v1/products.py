@@ -22,20 +22,26 @@ from app.repositories.products_repo import (
     AttributeFilter as AttributeRow,
     ProductFilters,
     StockAttributeFilter as StockAttributeRow,
+    count_depositors,
     count_products,
     count_suppliers,
+    count_units,
     get_product_detail,
+    list_depositors,
     list_dictionaries,
     list_products,
     list_suppliers,
+    list_units,
 )
 from app.schemas.products import (
     AttributeFilter,
+    DepositorListResponse,
     ProductDetailResponse,
     ProductDictionaries,
     ProductListResponse,
     StockAttributeFilter,
     SupplierListResponse,
+    UnitListResponse,
 )
 from app.services.rights_service import has_form_right
 
@@ -193,13 +199,47 @@ def get_product_dictionaries(conn=Depends(get_product_conn)) -> ProductDictionar
 @router.get("/products/suppliers", response_model=SupplierListResponse)
 def get_product_suppliers(
     q: str | None = Query(None, max_length=100),
+    depositor_id: int | None = Query(None, ge=1),
     limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     conn=Depends(get_product_conn),
 ) -> SupplierListResponse:
     query = _clean(q)
-    total = count_suppliers(conn, query)
-    items = list_suppliers(conn, limit=limit, q=query)
-    return SupplierListResponse(items=items, total=total)
+    total = count_suppliers(conn, query, depositor_id)
+    items = list_suppliers(conn, limit=limit, q=query, depositor_id=depositor_id, offset=offset)
+    return SupplierListResponse(items=items, limit=limit, offset=offset, total=total)
+
+
+@router.get("/products/depositors", response_model=DepositorListResponse)
+def get_product_depositors(
+    q: str | None = Query(None, max_length=100),
+    code: str | None = Query(None, max_length=20),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    conn=Depends(get_product_conn),
+) -> DepositorListResponse:
+    """Справочник владельцев товара (окно «Владельцы товара - Поиск»)."""
+    query = _clean(q)
+    code_query = _clean(code)
+    total = count_depositors(conn, query, code_query)
+    items = list_depositors(conn, limit=limit, offset=offset, q=query, code=code_query)
+    return DepositorListResponse(items=items, limit=limit, offset=offset, total=total)
+
+
+@router.get("/products/units", response_model=UnitListResponse)
+def get_product_units(
+    q: str | None = Query(None, max_length=100),
+    code: str | None = Query(None, max_length=50),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    conn=Depends(get_product_conn),
+) -> UnitListResponse:
+    """Справочник единиц измерения (окно «Единица - Поиск»)."""
+    query = _clean(q)
+    code_query = _clean(code)
+    total = count_units(conn, query, code_query)
+    items = list_units(conn, limit=limit, offset=offset, q=query, code=code_query)
+    return UnitListResponse(items=items, limit=limit, offset=offset, total=total)
 
 
 @router.get("/products/{product_id}", response_model=ProductDetailResponse)

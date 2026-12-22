@@ -63,7 +63,7 @@ export default function App() {
   }
 
   function renderTab(tab: WorkspaceTab) {
-    if (tab.menuItem === "Товар") return <ProductsScreen />;
+    if (tab.menuItem === "Товар") return <ProductsScreen onClose={() => handleCloseTab(tab.id)} />;
     return <StubScreen title={tab.title} />;
   }
 

@@ -26,7 +26,6 @@ type ColumnKey =
   | "primary_code"
   | "description"
   | "short_description"
-  | "template_flag"
   | "product_template"
   | "item_template"
   | "prd_id";
@@ -81,26 +80,31 @@ const FILTER_TABS: Array<{ id: FilterTab; label: string }> = [
   { id: "stock", label: "Атрибуты хранения" },
 ];
 
-const COLUMNS: Array<{ key: ColumnKey; label: string; width?: number; title?: string }> = [
-  { key: "primary_code", label: "Код", width: 100 },
-  { key: "description", label: "Описание", width: 200 },
-  { key: "short_description", label: "Краткое описание", width: 130 },
+// Доля ширины столбца: ширины в процентах считаются от суммы долей видимых
+// столбцов, поэтому таблица всегда заполняет окно и столбцы не обрезаются.
+const COLUMNS: Array<{ key: ColumnKey; label: string; share: number; title?: string }> = [
+  { key: "primary_code", label: "Код", share: 10 },
+  { key: "description", label: "Описание", share: 30 },
+  { key: "short_description", label: "Краткое описание", share: 14 },
   {
-    key: "template_flag",
-    label: "Товарный шаблон",
-    width: 100,
-    title: "Товарный шаблон (признак: Да/Нет)",
+    key: "product_template",
+    label: "Шаблон товара",
+    share: 15,
+    title: "Шаблон товара (назначен товару в поле «Шаблон товара»)",
   },
-  { key: "product_template", label: "Товарный шаблон", width: 150 },
-  { key: "item_template", label: "Шаблон товара", width: 150 },
-  { key: "prd_id", label: "prd_ID", width: 100 },
+  {
+    key: "item_template",
+    label: "Товарный шаблон",
+    share: 16,
+    title: "Товарный шаблон (наименование товара в справочнике шаблонов)",
+  },
+  { key: "prd_id", label: "prd_ID", share: 6 },
 ];
 
 const ALL_COLUMNS_VISIBLE: Record<ColumnKey, boolean> = {
   primary_code: true,
   description: true,
   short_description: true,
-  template_flag: true,
   product_template: true,
   item_template: true,
   prd_id: true,
@@ -158,8 +162,6 @@ function cellText(product: Product, key: ColumnKey): string {
       return product.description ?? "";
     case "short_description":
       return product.short_description ?? "";
-    case "template_flag":
-      return product.template_flag ? "Да" : "Нет";
     case "product_template":
       return product.product_template ?? "";
     case "item_template":
@@ -264,6 +266,7 @@ export default function ProductsScreen({ onClose }: { onClose: () => void }) {
   }, [columnsOpen]);
 
   const visibleCols = COLUMNS.filter((column) => visibleColumns[column.key]);
+  const shareSum = visibleCols.reduce((sum, column) => sum + column.share, 0) || 1;
   const selectedProduct =
     selectedId === null ? null : items.find((item) => item.prd_id === selectedId) ?? null;
   const pages = Math.max(1, Math.ceil(total / limit));
@@ -1159,10 +1162,9 @@ export default function ProductsScreen({ onClose }: { onClose: () => void }) {
               {visibleCols.map((column) => (
                 <col
                   key={column.key}
-                  style={column.width ? { width: `${column.width}px` } : undefined}
+                  style={{ width: `${((column.share / shareSum) * 100).toFixed(3)}%` }}
                 />
               ))}
-              <col />
             </colgroup>
             <thead>
               <tr>
@@ -1171,27 +1173,26 @@ export default function ProductsScreen({ onClose }: { onClose: () => void }) {
                     <span className="ps-grid__th">{column.label}</span>
                   </th>
                 ))}
-                <th scope="col" aria-hidden="true" className="ps-grid__filler" />
               </tr>
             </thead>
             <tbody>
               {loading && !loaded && (
                 <tr className="ps-grid__message-row">
-                  <td className="ps-grid__message" colSpan={visibleCols.length + 1}>
+                  <td className="ps-grid__message" colSpan={visibleCols.length}>
                     Загрузка…
                   </td>
                 </tr>
               )}
               {error && (
                 <tr className="ps-grid__message-row">
-                  <td className="ps-grid__message ps-grid__message--error" colSpan={visibleCols.length + 1}>
+                  <td className="ps-grid__message ps-grid__message--error" colSpan={visibleCols.length}>
                     {error}
                   </td>
                 </tr>
               )}
               {!error && loaded && !loading && items.length === 0 && (
                 <tr className="ps-grid__message-row">
-                  <td className="ps-grid__message" colSpan={visibleCols.length + 1}>
+                  <td className="ps-grid__message" colSpan={visibleCols.length}>
                     Ничего не найдено
                   </td>
                 </tr>
@@ -1213,7 +1214,6 @@ export default function ProductsScreen({ onClose }: { onClose: () => void }) {
                         </td>
                       );
                     })}
-                    <td className="ps-grid__filler" aria-hidden="true" />
                   </tr>
                 );
               })}

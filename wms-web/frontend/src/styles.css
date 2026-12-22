@@ -1543,7 +1543,7 @@ select {
 
 .ps-grid {
   width: 100%;
-  min-width: 880px;
+  min-width: 1080px;
   border-collapse: separate;
   border-spacing: 0;
   table-layout: fixed;
@@ -1598,11 +1598,6 @@ select {
 .ps-grid__row--selected td,
 .ps-grid__row--selected:hover td {
   background: #b9d9f8;
-}
-
-.ps-grid th.ps-grid__filler,
-.ps-grid td.ps-grid__filler {
-  border-right: 0;
 }
 
 .ps-grid .ps-grid__message {

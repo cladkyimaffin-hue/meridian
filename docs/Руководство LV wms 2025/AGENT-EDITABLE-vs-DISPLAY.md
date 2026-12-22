@@ -286,7 +286,7 @@
 | Причины отбраковки | `edit` (FK) | `dbo.LV_Stock` | `stk_UnsuitReasonID` | → `LV_UnsuitabilityReason` |
 | Количество | `edit` | `dbo.LV_Stock` | `stk_CUQuantity` | Менять **синхронно** с «Доступное количество», затем «Внести изменение» |
 | Доступное количество | `edit` | `dbo.LV_Stock` | `stk_CUQuantityFree` | Менять **синхронно** с «Количество» |
-| «Журнал склада» (история операций) | `READ-ONLY` | `dbo.LV_Log`, `dbo.LV_LogStock`, `dbo.LV_LogStockContainer`, `dbo.LV_LogStockPackType`, `dbo.LV_LogStockAttrValue` | `log_DateTime`, `log_UserID`, `log_TransactionTypeID`, `lsk_ProductID`, `lsk_LocationID`, `lsk_FromLocationID`, `lsk_CUQuantity`, `Lsc_SSCC`, `lsp_Quantity`, `lsa_Value` | В таблицах `LV_Log*` нет FK (лог-снимки транзакций); только чтение |
+| «Журнал склада» (история операций) | `READ-ONLY` | `dbo.LV_Log`, `dbo.LV_LogStock`, `dbo.LV_LogStockContainer`, `dbo.LV_LogStockPackType`, `dbo.LV_LogStockAttrValue` | `log_DateTime`, `log_UserID`, `log_TransactionTypeID`, `lsk_ProductID`, `lsk_LocationID`, `lsk_FromStockID`, `lsk_ToStockID`, `lsk_CUQuantity`, `Lsc_SSCC`, `lsp_Quantity`, `lsa_Value` | В таблицах `LV_Log*` нет FK (лог-снимки транзакций); только чтение |
 
 ---
 

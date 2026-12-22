@@ -4,6 +4,7 @@ import {
   useState,
   type FormEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from "react";
 import {
   fetchDictionaries,
@@ -306,6 +307,40 @@ async function loadProductRows(params: Record<string, string>, limit: number, of
   };
 }
 
+// Условия и вид таблицы переживают F5: открытая вкладка после
+// перезагрузки показывает те же строки, которые были на экране.
+const STATE_KEY = "wms.products.state";
+
+interface SavedState {
+  activeTab?: FilterTab;
+  form?: FormState;
+  depositor?: LookupOption | null;
+  supplier?: LookupOption | null;
+  unit?: LookupOption | null;
+  quickSearch?: string;
+  applied?: ProductFilters;
+  limit?: number;
+  offset?: number;
+  sort?: { key: ProductSortKey; dir: SortDirection } | null;
+  attrRows?: AttributeRowState[];
+  stockRows?: StockAttributeRowState[];
+  visibleColumns?: Record<ColumnKey, boolean>;
+  colWidths?: Record<ColumnKey, number>;
+  dirty?: boolean;
+}
+
+function loadState(): SavedState | null {
+  try {
+    const raw = sessionStorage.getItem(STATE_KEY);
+    if (!raw) return null;
+    const saved = JSON.parse(raw) as SavedState;
+    if (!saved || typeof saved !== "object") return null;
+    return saved;
+  } catch {
+    return null;
+  }
+}
+
 function productLabel(product: Product): string {
   return product.primary_code || `#${product.prd_id}`;
 }
@@ -332,26 +367,32 @@ function cellText(product: Product, key: ColumnKey): string {
 // таблица результатов с закреплённой шапкой и серверной пагинацией.
 // Изменяющие команды — заглушки с пояснением: LV_MERIDIAN только читается.
 export default function ProductsScreen({
+  active,
   onClose,
   onOpenProduct,
+  onOpenLookup,
 }: {
+  /** Вкладка видима: только она загружает и обновляет таблицу. */
+  active: boolean;
   onClose: () => void;
   onOpenProduct: (product: Product) => void;
+  /** Открыть окно подбора отдельной вкладкой рабочей области. */
+  onOpenLookup: (title: string, content: (close: () => void) => ReactNode) => void;
 }) {
-  const [activeTab, setActiveTab] = useState<FilterTab>("general");
-  const [form, setForm] = useState<FormState>(EMPTY_FORM);
-  const [depositor, setDepositor] = useState<LookupOption | null>(null);
-  const [supplier, setSupplier] = useState<LookupOption | null>(null);
-  const [unit, setUnit] = useState<LookupOption | null>(null);
-  const [lookup, setLookup] = useState<"depositor" | "supplier" | "unit" | "product" | null>(null);
-  const [attrRows, setAttrRows] = useState<AttributeRowState[]>([]);
-  const [stockRows, setStockRows] = useState<StockAttributeRowState[]>([]);
+  const [saved] = useState(loadState);
+  const [activeTab, setActiveTab] = useState<FilterTab>(saved?.activeTab ?? "general");
+  const [form, setForm] = useState<FormState>({ ...EMPTY_FORM, ...(saved?.form ?? {}) });
+  const [depositor, setDepositor] = useState<LookupOption | null>(saved?.depositor ?? null);
+  const [supplier, setSupplier] = useState<LookupOption | null>(saved?.supplier ?? null);
+  const [unit, setUnit] = useState<LookupOption | null>(saved?.unit ?? null);
+  const [attrRows, setAttrRows] = useState<AttributeRowState[]>(saved?.attrRows ?? []);
+  const [stockRows, setStockRows] = useState<StockAttributeRowState[]>(saved?.stockRows ?? []);
   const [activeAttrKey, setActiveAttrKey] = useState<number | null>(null);
   const [activeStockKey, setActiveStockKey] = useState<number | null>(null);
-  const [quickSearch, setQuickSearch] = useState("");
-  const [applied, setApplied] = useState<ProductFilters>({});
-  const [limit, setLimit] = useState(50);
-  const [offset, setOffset] = useState(0);
+  const [quickSearch, setQuickSearch] = useState(saved?.quickSearch ?? "");
+  const [applied, setApplied] = useState<ProductFilters>(saved?.applied ?? {});
+  const [limit, setLimit] = useState(saved?.limit ?? 50);
+  const [offset, setOffset] = useState(saved?.offset ?? 0);
   const [items, setItems] = useState<Product[]>([]);
   const [total, setTotal] = useState(0);
   const [loaded, setLoaded] = useState(false);
@@ -363,14 +404,63 @@ export default function ProductsScreen({
   const [columnsOpen, setColumnsOpen] = useState(false);
   const [visibleColumns, setVisibleColumns] = useState<Record<ColumnKey, boolean>>({
     ...ALL_COLUMNS_VISIBLE,
+    ...(saved?.visibleColumns ?? {}),
   });
-  const [colWidths, setColWidths] = useState<Record<ColumnKey, number>>({ ...DEFAULT_WIDTHS });
-  const [sort, setSort] = useState<{ key: ProductSortKey; dir: SortDirection } | null>(null);
+  const [colWidths, setColWidths] = useState<Record<ColumnKey, number>>({
+    ...DEFAULT_WIDTHS,
+    ...(saved?.colWidths ?? {}),
+  });
+  const [sort, setSort] = useState<{ key: ProductSortKey; dir: SortDirection } | null>(
+    saved?.sort ?? null,
+  );
   // «Грязная» форма: условия меняли, но «Поиск» или «Сброс» не нажимали.
-  const [dirty, setDirty] = useState(false);
+  const [dirty, setDirty] = useState(saved?.dirty ?? false);
   const [exitAsk, setExitAsk] = useState(false);
   const nextKeyRef = useRef(1);
   const columnsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(
+        STATE_KEY,
+        JSON.stringify({
+          activeTab,
+          form,
+          depositor,
+          supplier,
+          unit,
+          quickSearch,
+          applied,
+          limit,
+          offset,
+          sort,
+          attrRows,
+          stockRows,
+          visibleColumns,
+          colWidths,
+          dirty,
+        } satisfies SavedState),
+      );
+    } catch {
+      // Приватный режим без sessionStorage — просто не сохраняем.
+    }
+  }, [
+    activeTab,
+    form,
+    depositor,
+    supplier,
+    unit,
+    quickSearch,
+    applied,
+    limit,
+    offset,
+    sort,
+    attrRows,
+    stockRows,
+    visibleColumns,
+    colWidths,
+    dirty,
+  ]);
 
   useEffect(() => {
     let cancelled = false;
@@ -391,6 +481,7 @@ export default function ProductsScreen({
   }, []);
 
   useEffect(() => {
+    if (!active) return;
     let cancelled = false;
     setLoading(true);
     setError(null);
@@ -414,7 +505,7 @@ export default function ProductsScreen({
     return () => {
       cancelled = true;
     };
-  }, [applied, limit, offset, sort]);
+  }, [active, applied, limit, offset, sort]);
 
   useEffect(() => {
     if (!columnsOpen) return;
@@ -719,7 +810,7 @@ export default function ProductsScreen({
             {renderLinkField(
               "ps-depositor",
               depositor?.label ?? "",
-              () => setLookup("depositor"),
+              () => openLookup("depositor"),
               () => {
                 setDepositor(null);
                 setDirty(true);
@@ -733,7 +824,7 @@ export default function ProductsScreen({
             {renderLinkField(
               "ps-supplier",
               supplier?.label ?? "",
-              () => setLookup("supplier"),
+              () => openLookup("supplier"),
               () => {
                 setSupplier(null);
                 setDirty(true);
@@ -777,7 +868,7 @@ export default function ProductsScreen({
                 className="ps-lookup__btn"
                 title="Подбор товара из справочника"
                 aria-label="Подбор товара из справочника"
-                onClick={() => setLookup("product")}
+                onClick={() => openLookup("product")}
               >
                 <BinocularsIcon />
               </button>
@@ -832,7 +923,7 @@ export default function ProductsScreen({
             {renderLinkField(
               "ps-unit",
               unit?.label ?? "",
-              () => setLookup("unit"),
+              () => openLookup("unit"),
               () => {
                 setUnit(null);
                 setDirty(true);
@@ -845,10 +936,9 @@ export default function ProductsScreen({
             </label>
             <select
               id="ps-template"
-              className="ps-input ps-select ps-select--disabled"
+              className="ps-input ps-select"
               value={form.templateId}
-              disabled
-              title="Шаблон товара: поле недоступно в режиме поиска"
+              title="Шаблон товара"
               onChange={(event) => setField("templateId", event.target.value)}
             >
               <option value=""></option>
@@ -1236,6 +1326,89 @@ export default function ProductsScreen({
     );
   }
 
+  // Окна подбора открываются вкладками рабочей области, а не поверх таблицы.
+  function openLookup(kind: "depositor" | "supplier" | "unit" | "product") {
+    if (kind === "depositor") {
+      onOpenLookup("Владельцы товара - Поиск", (close) => (
+        <LookupDialog
+          inTab
+          title="Владельцы товара - Поиск"
+          fields={DEPOSITOR_FIELDS}
+          columns={DEPOSITOR_COLUMNS}
+          load={loadDepositors}
+          onChoose={(row) => {
+            setDepositor({ id: row.id, label: optionLabel(row, "code", "name") });
+            setDirty(true);
+            close();
+          }}
+          onClose={close}
+        />
+      ));
+      return;
+    }
+    if (kind === "supplier") {
+      onOpenLookup("Поставщики - Поиск", (close) => (
+        <LookupDialog
+          inTab
+          title="Поставщики - Поиск"
+          fields={[
+            { key: "q", label: "Код / наименование", width: 216 },
+            {
+              key: "depositor_id",
+              label: "Владелец товара",
+              width: 216,
+              options: (dictionaries?.depositors ?? []).map((option) => ({
+                value: String(option.id),
+                label: option.label,
+              })),
+            },
+          ]}
+          columns={SUPPLIER_COLUMNS}
+          load={loadSuppliers}
+          onChoose={(row) => {
+            setSupplier({ id: row.id, label: optionLabel(row, "code", "name") });
+            setDirty(true);
+            close();
+          }}
+          onClose={close}
+        />
+      ));
+      return;
+    }
+    if (kind === "unit") {
+      onOpenLookup("Единица - Поиск", (close) => (
+        <LookupDialog
+          inTab
+          title="Единица - Поиск"
+          fields={UNIT_FIELDS}
+          columns={UNIT_COLUMNS}
+          load={loadUnits}
+          onChoose={(row) => {
+            setUnit({ id: row.id, label: optionLabel(row, "code", "description") });
+            setDirty(true);
+            close();
+          }}
+          onClose={close}
+        />
+      ));
+      return;
+    }
+    onOpenLookup("Товар - Поиск", (close) => (
+      <LookupDialog
+        inTab
+        title="Товар - Поиск"
+        fields={PRODUCT_LOOKUP_FIELDS}
+        columns={PRODUCT_LOOKUP_COLUMNS}
+        load={loadProductRows}
+        onChoose={(row) => {
+          setField("code", row.code ? String(row.code) : "");
+          close();
+        }}
+        onClose={close}
+      />
+    ));
+  }
+
   function renderTab() {
     if (activeTab === "general") return renderGeneral();
     if (activeTab === "extra") return renderExtra();
@@ -1583,76 +1756,6 @@ export default function ProductsScreen({
             </div>
           </div>
         </div>
-      )}
-
-      {lookup === "depositor" && (
-        <LookupDialog
-          title="Владельцы товара - Поиск"
-          fields={DEPOSITOR_FIELDS}
-          columns={DEPOSITOR_COLUMNS}
-          load={loadDepositors}
-          onChoose={(row) => {
-            setDepositor({ id: row.id, label: optionLabel(row, "code", "name") });
-            setDirty(true);
-            setLookup(null);
-          }}
-          onClose={() => setLookup(null)}
-        />
-      )}
-
-      {lookup === "supplier" && (
-        <LookupDialog
-          title="Поставщики - Поиск"
-          fields={[
-            { key: "q", label: "Код / наименование", width: 216 },
-            {
-              key: "depositor_id",
-              label: "Владелец товара",
-              width: 216,
-              options: (dictionaries?.depositors ?? []).map((option) => ({
-                value: String(option.id),
-                label: option.label,
-              })),
-            },
-          ]}
-          columns={SUPPLIER_COLUMNS}
-          load={loadSuppliers}
-          onChoose={(row) => {
-            setSupplier({ id: row.id, label: optionLabel(row, "code", "name") });
-            setDirty(true);
-            setLookup(null);
-          }}
-          onClose={() => setLookup(null)}
-        />
-      )}
-
-      {lookup === "unit" && (
-        <LookupDialog
-          title="Единица - Поиск"
-          fields={UNIT_FIELDS}
-          columns={UNIT_COLUMNS}
-          load={loadUnits}
-          onChoose={(row) => {
-            setUnit({ id: row.id, label: optionLabel(row, "code", "description") });
-            setDirty(true);
-            setLookup(null);
-          }}
-          onClose={() => setLookup(null)}
-        />
-      )}
-
-      {lookup === "product" && (
-        <LookupDialog
-          title="Товар - Поиск"
-          fields={PRODUCT_LOOKUP_FIELDS}
-          columns={PRODUCT_LOOKUP_COLUMNS}
-          load={loadProductRows}
-          onChoose={(row) => {
-            setField("code", row.code ? String(row.code) : "");
-            setLookup(null);
-          }}
-          onClose={() => setLookup(null)}
-        />
       )}
     </section>
   );

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { fetchMe, fetchServerState, logout, type LoginResponse } from "./api";
 import LoginDialog from "./LoginDialog";
 import ProductCardScreen from "./ProductCardScreen";
@@ -29,13 +29,63 @@ function makeTab(item: string): WorkspaceTab {
   return { id: item, title: item, menuItem: item };
 }
 
+// Открытые вкладки переживают перезагрузку страницы (F5). Окна подбора не
+// сохраняются: они принадлежат вкладке и без неё не нужны.
+const WORKSPACE_KEY = "wms.workspace";
+
+function loadWorkspace(): { tabs: WorkspaceTab[]; activeTabId: string | null } {
+  try {
+    const raw = sessionStorage.getItem(WORKSPACE_KEY);
+    if (!raw) return { tabs: [], activeTabId: null };
+    const saved = JSON.parse(raw) as { tabs?: unknown; activeTabId?: unknown };
+    if (!Array.isArray(saved.tabs)) return { tabs: [], activeTabId: null };
+    const tabs: WorkspaceTab[] = [];
+    for (const entry of saved.tabs) {
+      if (!entry || typeof entry !== "object") continue;
+      const item = entry as Record<string, unknown>;
+      if (typeof item.id !== "string" || typeof item.title !== "string") continue;
+      if (typeof item.menuItem !== "string") continue;
+      tabs.push({
+        id: item.id,
+        title: item.title,
+        menuItem: item.menuItem,
+        productId: typeof item.productId === "number" ? item.productId : undefined,
+      });
+    }
+    const activeTabId =
+      typeof saved.activeTabId === "string" && tabs.some((tab) => tab.id === saved.activeTabId)
+        ? saved.activeTabId
+        : tabs[0]?.id ?? null;
+    return { tabs, activeTabId };
+  } catch {
+    return { tabs: [], activeTabId: null };
+  }
+}
+
+function saveWorkspace(tabs: WorkspaceTab[], activeTabId: string | null): void {
+  try {
+    const saved = tabs
+      .filter((tab) => !tab.parentId)
+      .map(({ id, title, menuItem, productId }) => ({ id, title, menuItem, productId }));
+    sessionStorage.setItem(WORKSPACE_KEY, JSON.stringify({ tabs: saved, activeTabId }));
+  } catch {
+    // Приватный режим без sessionStorage — просто не сохраняем.
+  }
+}
+
 export default function App() {
   const [user, setUser] = useState<LoginResponse | null>(null);
   const [checkingSession, setCheckingSession] = useState(true);
-  const [tabs, setTabs] = useState<WorkspaceTab[]>([]);
-  const [activeTabId, setActiveTabId] = useState<string | null>(null);
+  const [workspace] = useState(loadWorkspace);
+  const [tabs, setTabs] = useState<WorkspaceTab[]>(workspace.tabs);
+  const [activeTabId, setActiveTabId] = useState<string | null>(workspace.activeTabId);
   const [serverOpen, setServerOpen] = useState(false);
   const [serverHost, setServerHost] = useState("");
+
+  useEffect(() => {
+    if (!user) return;
+    saveWorkspace(tabs, activeTabId);
+  }, [user, tabs, activeTabId]);
 
   // После перезагрузки страницы вход восстанавливается по cookie сессии.
   useEffect(() => {
@@ -83,6 +133,11 @@ export default function App() {
     setUser(null);
     setTabs([]);
     setActiveTabId(null);
+    try {
+      sessionStorage.removeItem(WORKSPACE_KEY);
+    } catch {
+      // Хранилище недоступно — очистим при следующем сохранении.
+    }
   }
 
   function handleSelectItem(item: string) {
@@ -97,12 +152,29 @@ export default function App() {
   function handleCloseTab(id: string) {
     const index = tabs.findIndex((t) => t.id === id);
     if (index < 0) return;
-    const next = tabs.filter((t) => t.id !== id);
+    // Окна подбора закрываются вместе со своей вкладкой.
+    const next = tabs.filter((t) => t.id !== id && t.parentId !== id);
     setTabs(next);
-    if (activeTabId === id) {
+    if (activeTabId === id || tabs.some((t) => t.id === activeTabId && t.parentId === id)) {
       const neighbor = next[index] ?? next[index - 1] ?? null;
       setActiveTabId(neighbor ? neighbor.id : null);
     }
+  }
+
+  // Окно подбора (например, «Поставщики - Поиск») открывается вкладкой
+  // рядом с вкладкой, из которой его вызвали, а не поверх таблицы.
+  function handleOpenLookup(title: string, content: (close: () => void) => ReactNode) {
+    if (!activeTabId) return;
+    const parent = tabs.find((t) => t.id === activeTabId);
+    if (!parent) return;
+    const id = `${parent.id}:lookup:${title}`;
+    if (!tabs.some((t) => t.id === id)) {
+      setTabs((current) => [
+        ...current,
+        { id, title, menuItem: parent.menuItem, parentId: parent.id, content },
+      ]);
+    }
+    setActiveTabId(id);
   }
 
   function handleOpenProduct(product: Product) {
@@ -118,6 +190,9 @@ export default function App() {
   }
 
   function renderTab(tab: WorkspaceTab) {
+    if (tab.content) {
+      return tab.content(() => handleCloseTab(tab.id));
+    }
     if (tab.productId !== undefined) {
       return (
         <ProductCardScreen productId={tab.productId} onClose={() => handleCloseTab(tab.id)} />
@@ -126,8 +201,10 @@ export default function App() {
     if (tab.menuItem === "Товар") {
       return (
         <ProductsScreen
+          active={tab.id === activeTabId}
           onClose={() => handleCloseTab(tab.id)}
           onOpenProduct={handleOpenProduct}
+          onOpenLookup={handleOpenLookup}
         />
       );
     }

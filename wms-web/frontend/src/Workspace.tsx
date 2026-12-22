@@ -5,6 +5,9 @@ export interface WorkspaceTab {
   title: string;
   menuItem: string;
   productId?: number;
+  /** Окно подбора живёт вкладкой внутри своей основной вкладки. */
+  parentId?: string;
+  content?: (close: () => void) => ReactNode;
 }
 
 // Рабочее поле главного окна: полоса вкладок и области открытых окон.

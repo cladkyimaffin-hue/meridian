@@ -51,6 +51,7 @@ export default function LookupDialog({
   onChoose,
   onClose,
   extraFilter,
+  inTab = false,
 }: {
   title: string;
   fields: LookupField[];
@@ -59,6 +60,8 @@ export default function LookupDialog({
   onChoose: (row: LookupRecord) => void;
   onClose: () => void;
   extraFilter?: ReactNode;
+  /** Окно открыто вкладкой рабочей области, а не поверх таблицы. */
+  inTab?: boolean;
 }) {
   const [values, setValues] = useState<Record<string, string>>(() =>
     Object.fromEntries(fields.map((field) => [field.key, ""])),
@@ -97,12 +100,13 @@ export default function LookupDialog({
   }, [applied, offset, load]);
 
   useEffect(() => {
+    if (inTab) return;
     function handleKey(event: KeyboardEvent) {
       if (event.key === "Escape") onClose();
     }
     document.addEventListener("keydown", handleKey);
     return () => document.removeEventListener("keydown", handleKey);
-  }, [onClose]);
+  }, [onClose, inTab]);
 
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const page = Math.floor(offset / PAGE_SIZE) + 1;
@@ -142,11 +146,11 @@ export default function LookupDialog({
   }
 
   return (
-    <div className="lk-overlay">
+    <div className={inTab ? "lk-tab" : "lk-overlay"}>
       <section
         className="lk-window"
-        role="dialog"
-        aria-modal="true"
+        role={inTab ? "region" : "dialog"}
+        aria-modal={inTab ? undefined : true}
         aria-label={title}
         onKeyDown={(event) => {
           if (event.key === "Enter" && selected) {

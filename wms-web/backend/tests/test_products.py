@@ -135,11 +135,15 @@ def test_list_products_lookup_filters():
     sql = conn.cur.last_sql
     assert "pdp.pdp_DepositorID = ?" in sql
     assert "prs.prs_SupplierID = ?" in sql
+    assert "LV_ReceiptItem rci" in sql
+    assert "rct.rct_ID = rci.rci_ReceiptID" in sql
+    assert "rci.rci_ProductID = p.prd_ID AND rct.rct_SupplierID = ?" in sql
     assert "pbc.pbc_String LIKE ?" in sql
     assert "itu.itu_UnitID = ?" in sql
     assert "p.prd_TemplateID = ?" in sql
+    assert "tpl.ptn_ProductID = p.prd_ID AND tpl.ptn_ID = ?" in sql
     assert "p.prd_ItemTypeID = ?" in sql
-    assert conn.cur.last_params == (14, 5, "%460%", 5, 3, 2, 0, 50)
+    assert conn.cur.last_params == (14, 5, 5, "%460%", 5, 3, 3, 2, 0, 50)
 
 
 def test_list_products_ls_flags_and_not_in_stock():

@@ -92,11 +92,17 @@ def _build_where(filters: ProductFilters | None) -> tuple[str, list]:
         )
         params.append(f.depositor_id)
     if f.supplier_id is not None:
+        # Связка LV_ProductSupplier в этой базе пуста, поэтому поставщик
+        # товара берётся ещё и из приёмок: товар в LV_ReceiptItem, поставщик
+        # в шапке LV_Receipt.
         conditions.append(
-            "EXISTS (SELECT 1 FROM dbo.LV_ProductSupplier prs "
-            "WHERE prs.prs_ProductID = p.prd_ID AND prs.prs_SupplierID = ?)"
+            "(EXISTS (SELECT 1 FROM dbo.LV_ProductSupplier prs "
+            "WHERE prs.prs_ProductID = p.prd_ID AND prs.prs_SupplierID = ?) "
+            "OR EXISTS (SELECT 1 FROM dbo.LV_ReceiptItem rci "
+            "JOIN dbo.LV_Receipt rct ON rct.rct_ID = rci.rci_ReceiptID "
+            "WHERE rci.rci_ProductID = p.prd_ID AND rct.rct_SupplierID = ?))"
         )
-        params.append(f.supplier_id)
+        params.extend([f.supplier_id, f.supplier_id])
     if f.description:
         conditions.append("pl.prdl_Description LIKE ?")
         params.append(f"%{f.description}%")
@@ -122,8 +128,13 @@ def _build_where(filters: ProductFilters | None) -> tuple[str, list]:
         )
         params.append(f.unit_id)
     if f.template_id is not None:
-        conditions.append("p.prd_TemplateID = ?")
-        params.append(f.template_id)
+        # «Шаблон товара» — запись LV_ProductTemplate, привязанная к товару
+        # через ptn_ProductID; значение p.prd_TemplateID проверяется тоже.
+        conditions.append(
+            "(p.prd_TemplateID = ? OR EXISTS (SELECT 1 FROM dbo.LV_ProductTemplate tpl "
+            "WHERE tpl.ptn_ProductID = p.prd_ID AND tpl.ptn_ID = ?))"
+        )
+        params.extend([f.template_id, f.template_id])
 
     ls_conditions: list[str] = []
     ls_params: list = []

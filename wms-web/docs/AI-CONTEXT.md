@@ -24,6 +24,7 @@
 * **Схема БД** (2026-12-21, `tools/export_schema.py` под `constructor_ro`, `--env-file /opt/wms-constructor-secrets/app.env`): `docs/db/generated/` — 1237 таблиц, 12127 колонок, 2076 FK, 51 процедура/функция, 1306 представлений, темы `product`, `access`, `stock`; данные и определения не выгружались; см. `docs/db/README.md`.
 * 45 тестов (`pytest backend/tests`), все проходят на сервере (2026-12-22).
 * SSH-ключ на сервере даёт `git push` в `meridian`: код и документация пишутся и коммитятся прямо на сервере.
+* **База (2026-12-22):** приложение работает с тестовой `wmsDB-TEST` (192.168.12.201): `LV_MERIDIAN` (3 товара: `test`, `PRDTEST001`, `PRDTEST004`) и `WMS_WEB` для сессий. Настройки — `/opt/wms-web-secrets/app.env` (`MSSQL_HOST`, `WMS_WEB_DB_HOST`; в общем `/opt/wms-constructor-secrets/app.env` остался 153), копия для отката — `app.env.bak-20261222`. На тесте созданы логины `constructor_ro` (`db_datareader`) и `wms_web_app` (`db_datareader` + `db_datawriter`), база `WMS_WEB` с `dbo.Sessions`, пользователь `123` с ролью на категорию 1 «Администратор». После правки `env_file` нужен `docker compose up -d --force-recreate backend`: простой `up -d` старое окружение оставляет.
 
 ## Не сделано / открыто
 

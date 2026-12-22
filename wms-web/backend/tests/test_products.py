@@ -12,6 +12,7 @@ from app.repositories.products_repo import (
     get_product_detail,
     list_products,
     list_suppliers,
+    order_by_clause,
 )
 from app.schemas.products import (
     AttributeFilter as AttributeFilterSchema,
@@ -189,6 +190,28 @@ def test_list_products_attribute_filters_include_exclude():
     assert "EXISTS (SELECT 1 FROM dbo.LV_ProductStockAttributes psa" in sql
     assert "NOT EXISTS (SELECT 1 FROM dbo.LV_ProductStockAttributes psa" in sql
     assert conn.cur.last_params == (6, "123", 12, "46", 8, 1, 3, 0, 50)
+
+
+def test_order_by_clause_default_and_unknown_key():
+    assert order_by_clause(None) == "ORDER BY p.prd_ID "
+    assert order_by_clause("prd_id") == "ORDER BY p.prd_ID "
+    assert order_by_clause("drop table") == "ORDER BY p.prd_ID "
+
+
+def test_order_by_clause_known_columns_and_direction():
+    assert order_by_clause("description") == "ORDER BY pl.prdl_Description ASC, p.prd_ID ASC "
+    assert (
+        order_by_clause("description", "desc")
+        == "ORDER BY pl.prdl_Description DESC, p.prd_ID ASC "
+    )
+
+
+def test_list_products_with_sort_uses_order_by_and_paging_params():
+    conn = _FakeConn()
+    list_products(conn, limit=50, offset=0, sort="primary_code", direction="desc")
+    sql = conn.cur.last_sql
+    assert "ORDER BY p.prd_PrimaryCode DESC, p.prd_ID ASC OFFSET ? ROWS FETCH NEXT ? ROWS ONLY" in sql
+    assert conn.cur.last_params == (0, 50)
 
 
 def test_count_products_without_filters_has_no_where():

@@ -25,6 +25,17 @@ export interface ProductListResponse {
   total: number;
 }
 
+// Колонки, по которым сервер умеет сортировать таблицу результатов.
+export type ProductSortKey =
+  | "primary_code"
+  | "description"
+  | "short_description"
+  | "product_template"
+  | "item_template"
+  | "prd_id";
+
+export type SortDirection = "asc" | "desc";
+
 export interface AttributeFilterPayload {
   attribute_id: number;
   value: string;
@@ -266,9 +277,15 @@ export async function logout(): Promise<void> {
 export async function fetchProducts(
   filters: ProductFilters,
   limit: number,
-  offset: number
+  offset: number,
+  sort?: ProductSortKey | null,
+  direction?: SortDirection
 ): Promise<ProductListResponse> {
   const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  if (sort) {
+    params.set("sort", sort);
+    params.set("direction", direction ?? "asc");
+  }
   for (const [key, value] of Object.entries(filters)) {
     if (value === undefined || value === null || value === "") continue;
     if (key === "active") {

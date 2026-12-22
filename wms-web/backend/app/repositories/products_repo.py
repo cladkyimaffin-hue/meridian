@@ -201,8 +201,34 @@ def count_products(conn, filters: ProductFilters | None = None) -> int:
     return int(row[0]) if row else 0
 
 
+# Сортировка таблицы результатов: только известные ключи (белый список),
+# чтобы значение параметра не попадало в SQL.
+_SORT_COLUMNS = {
+    "primary_code": "p.prd_PrimaryCode",
+    "description": "pl.prdl_Description",
+    "short_description": "pl.prdl_ShortDescription",
+    "product_template": "pt.ptn_Description",
+    "item_template": "rt.ptn_Description",
+    "prd_id": "p.prd_ID",
+}
+
+
+def order_by_clause(sort: str | None, direction: str = "asc") -> str:
+    """ORDER BY для списка товаров. Неизвестный ключ — по prd_ID."""
+    column = _SORT_COLUMNS.get(sort or "")
+    if column is None or column == "p.prd_ID":
+        return "ORDER BY p.prd_ID "
+    keyword = "DESC" if direction.lower() == "desc" else "ASC"
+    return f"ORDER BY {column} {keyword}, p.prd_ID ASC "
+
+
 def list_products(
-    conn, limit: int, offset: int, filters: ProductFilters | None = None
+    conn,
+    limit: int,
+    offset: int,
+    filters: ProductFilters | None = None,
+    sort: str | None = None,
+    direction: str = "asc",
 ) -> list[dict]:
     where, params = _build_where(filters)
     sql = (
@@ -212,7 +238,8 @@ def list_products(
         + _FROM
         + _TEMPLATE_APPLY
         + where
-        + "ORDER BY p.prd_ID OFFSET ? ROWS FETCH NEXT ? ROWS ONLY"
+        + order_by_clause(sort, direction)
+        + "OFFSET ? ROWS FETCH NEXT ? ROWS ONLY"
     )
     rows = conn.cursor().execute(sql, *params, offset, limit).fetchall()
     return [

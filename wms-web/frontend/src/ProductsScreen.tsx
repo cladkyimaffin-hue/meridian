@@ -11,6 +11,8 @@ import {
   type Product,
   type ProductDictionaries,
   type ProductFilters,
+  type ProductSortKey,
+  type SortDirection,
   type SupplierOut,
 } from "./api";
 import SupplierSelect from "./SupplierSelect";
@@ -226,6 +228,10 @@ export default function ProductsScreen({
     ...ALL_COLUMNS_VISIBLE,
   });
   const [colWidths, setColWidths] = useState<Record<ColumnKey, number>>({ ...DEFAULT_WIDTHS });
+  const [sort, setSort] = useState<{ key: ProductSortKey; dir: SortDirection } | null>(null);
+  // «Грязная» форма: условия меняли, но «Поиск» или «Сброс» не нажимали.
+  const [dirty, setDirty] = useState(false);
+  const [exitAsk, setExitAsk] = useState(false);
   const nextKeyRef = useRef(1);
   const columnsRef = useRef<HTMLDivElement>(null);
 
@@ -251,7 +257,7 @@ export default function ProductsScreen({
     let cancelled = false;
     setLoading(true);
     setError(null);
-    fetchProducts(applied, limit, offset)
+    fetchProducts(applied, limit, offset, sort?.key, sort?.dir)
       .then((data) => {
         if (cancelled) return;
         setItems(data.items);
@@ -271,7 +277,7 @@ export default function ProductsScreen({
     return () => {
       cancelled = true;
     };
-  }, [applied, limit, offset]);
+  }, [applied, limit, offset, sort]);
 
   useEffect(() => {
     if (!columnsOpen) return;
@@ -302,6 +308,7 @@ export default function ProductsScreen({
 
   function setField<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((current) => ({ ...current, [key]: value }));
+    setDirty(true);
   }
 
   function handleApply() {
@@ -353,6 +360,7 @@ export default function ProductsScreen({
     setNotice(null);
     setSelectedId(null);
     setOffset(0);
+    setDirty(false);
     setApplied(filters);
   }
 
@@ -374,6 +382,7 @@ export default function ProductsScreen({
     setSelectedId(null);
     setNotice(null);
     setOffset(0);
+    setDirty(false);
     setApplied({});
   }
 
@@ -441,30 +450,56 @@ export default function ProductsScreen({
     const key = nextKeyRef.current++;
     setAttrRows((rows) => [...rows, { key, attributeId: "", value: "", include: true }]);
     setActiveAttrKey(key);
+    setDirty(true);
   }
 
   function updateAttrRow(key: number, patch: Partial<AttributeRowState>) {
     setAttrRows((rows) => rows.map((row) => (row.key === key ? { ...row, ...patch } : row)));
+    setDirty(true);
   }
 
   function removeAttrRow(key: number) {
     setAttrRows((rows) => rows.filter((row) => row.key !== key));
     setActiveAttrKey((current) => (current === key ? null : current));
+    setDirty(true);
   }
 
   function addStockRow() {
     const key = nextKeyRef.current++;
     setStockRows((rows) => [...rows, { key, attributeId: "", include: true }]);
     setActiveStockKey(key);
+    setDirty(true);
   }
 
   function updateStockRow(key: number, patch: Partial<StockAttributeRowState>) {
     setStockRows((rows) => rows.map((row) => (row.key === key ? { ...row, ...patch } : row)));
+    setDirty(true);
   }
 
   function removeStockRow(key: number) {
     setStockRows((rows) => rows.filter((row) => row.key !== key));
     setActiveStockKey((current) => (current === key ? null : current));
+    setDirty(true);
+  }
+
+  // Щелчок по заголовку: первый раз — по возрастанию, повторный — по убыванию.
+  function handleSort(key: ColumnKey) {
+    setSelectedId(null);
+    setSort((current) =>
+      current?.key === key
+        ? { key, dir: current.dir === "asc" ? "desc" : "asc" }
+        : { key, dir: "asc" }
+    );
+    setOffset(0);
+  }
+
+  // Выход из формы: если условия меняли и не применили — спросить.
+  function requestExit() {
+    if (dirty) {
+      setExitAsk(true);
+      return;
+    }
+    onClose();
   }
 
   function toggleColumn(key: ColumnKey) {
@@ -524,7 +559,10 @@ export default function ProductsScreen({
               value={supplier}
               query={supplierQuery}
               onQueryChange={setSupplierQuery}
-              onSelect={setSupplier}
+              onSelect={(value) => {
+                setSupplier(value);
+                setDirty(true);
+              }}
             />
           </div>
         </div>
@@ -1083,7 +1121,7 @@ export default function ProductsScreen({
           <HelpIcon />
           <span>Помощь</span>
         </button>
-        <button type="button" className="ps-tool" onClick={onClose}>
+        <button type="button" className="ps-tool" onClick={requestExit}>
           <ExitIcon />
           <span>Выход</span>
         </button>
@@ -1131,7 +1169,10 @@ export default function ProductsScreen({
           title="Быстрый поиск по коду или описанию (Enter)"
           value={quickSearch}
           maxLength={100}
-          onChange={(event) => setQuickSearch(event.target.value)}
+          onChange={(event) => {
+            setQuickSearch(event.target.value);
+            setDirty(true);
+          }}
           onKeyDown={(event) => {
             if (event.key === "Enter") {
               event.preventDefault();
@@ -1225,9 +1266,26 @@ export default function ProductsScreen({
             </colgroup>
             <thead>
               <tr>
-                {visibleCols.map((column) => (
-                  <th key={column.key} scope="col" title={column.title ?? column.label}>
-                    <span className="ps-grid__th">{column.label}</span>
+                {visibleCols.map((column) => {
+                  const sorted = sort?.key === column.key ? sort.dir : null;
+                  return (
+                  <th
+                    key={column.key}
+                    scope="col"
+                    title={column.title ?? column.label}
+                    aria-sort={sorted === "asc" ? "ascending" : sorted === "desc" ? "descending" : "none"}
+                  >
+                    <button
+                      type="button"
+                      className={`ps-grid__sort${sorted ? " ps-grid__sort--active" : ""}`}
+                      title={`Сортировать по столбцу «${column.label}»`}
+                      onClick={() => handleSort(column.key)}
+                    >
+                      <span className="ps-grid__th">{column.label}</span>
+                      <span className="ps-grid__arrow" aria-hidden="true">
+                        {sorted === "asc" ? "▲" : sorted === "desc" ? "▼" : ""}
+                      </span>
+                    </button>
                     <span
                       className="ps-grid__resize"
                       role="separator"
@@ -1238,7 +1296,8 @@ export default function ProductsScreen({
                       onDoubleClick={() => resetWidth(column.key)}
                     />
                   </th>
-                ))}
+                  );
+                })}
               </tr>
             </thead>
             <tbody>
@@ -1311,6 +1370,45 @@ export default function ProductsScreen({
           </label>
         </div>
       </div>
+
+      {exitAsk && (
+        <div className="ps-modal">
+          <div
+            className="ps-modal__dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="ps-exit-title"
+          >
+            <div className="ps-modal__title" id="ps-exit-title">
+              Выйти без сохранения?
+            </div>
+            <p className="ps-modal__text">
+              Условия поиска изменены. Если выйти, они не будут применены.
+            </p>
+            <div className="ps-modal__actions">
+              <button
+                type="button"
+                className="ps-modal__button ps-modal__button--yes"
+                onClick={() => {
+                  setExitAsk(false);
+                  setDirty(false);
+                  onClose();
+                }}
+              >
+                Да
+              </button>
+              <button
+                type="button"
+                className="ps-modal__button"
+                autoFocus
+                onClick={() => setExitAsk(false)}
+              >
+                Нет
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

@@ -1920,3 +1920,91 @@ body.ps-resizing {
 .pc-message--error {
   color: #a8001d;
 }
+
+/* Сортировка в заголовках таблицы «Товар - Поиск» */
+.ps-grid__sort {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  width: 100%;
+  height: 21px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ps-grid__sort:hover .ps-grid__th {
+  text-decoration: underline;
+}
+
+.ps-grid__arrow {
+  flex: 0 0 auto;
+  font-size: 9px;
+  color: #4a7ebb;
+}
+
+.ps-grid__sort--active .ps-grid__th {
+  color: #1c4c86;
+}
+
+/* Подтверждение выхода из формы поиска */
+.ps-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(24, 40, 64, 0.35);
+}
+
+.ps-modal__dialog {
+  width: 340px;
+  padding: 14px 16px 12px;
+  border: 1px solid #7d8fa8;
+  border-radius: 3px;
+  background: #fff;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.25);
+}
+
+.ps-modal__title {
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #12365f;
+}
+
+.ps-modal__text {
+  margin: 0 0 12px;
+  font-size: 12px;
+  color: #333;
+}
+
+.ps-modal__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.ps-modal__button {
+  min-width: 72px;
+  height: 24px;
+  padding: 0 12px;
+  border: 1px solid #9aa7b8;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #ffffff 0%, #e9eef6 100%);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ps-modal__button--yes {
+  border-color: #4a7ebb;
+  background: linear-gradient(180deg, #f4f8ff 0%, #d6e4f7 100%);
+}

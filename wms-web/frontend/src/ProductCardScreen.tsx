@@ -133,9 +133,19 @@ export default function ProductCardScreen({
         <div className="pc-grid-3 pc-grid-3--top">
           <div className="pc-column">
             <Row label="Тип товара" value={general.item_type} width={280} />
-            <Flag label="Только детальное представление" checked={general.use_whole_unit} />
+            {/* Сверено с LVision по товару PRDTEST004 (prd_ID=5, те же данные):
+                «Только детальное представление» — не отдельная колонка, а состояние,
+                когда оба уровня (prd_UseWholeUnitLED и prd_UseExtInvLED) выключены
+                (руководство, гл. 1 и гл. 4). «Контроль по аналитическому представлению»
+                = prd_UseExtInvLED. «Не резервировать товар на контроль качества» в
+                LVision отмечен при prd_AllocateQCStockLED = 1 — значит значение
+                колонки в этой базе хранится в смысле «не резервировать». */}
+            <Flag
+              label="Только детальное представление"
+              checked={!general.use_whole_unit && !general.use_ext_inv}
+            />
             <Flag label="Контроль по аналитическому представлению" checked={general.use_ext_inv} />
-            <Flag label="Не резервировать товар на контроль качества" checked={!general.allocate_qc_stock} />
+            <Flag label="Не резервировать товар на контроль качества" checked={general.allocate_qc_stock} />
             <Flag label="Комплекты товаров (наборы)" checked={general.keep_kit_inv} />
             <Flag label="Исключить из учтенного запаса" checked={general.no_account_stock} />
           </div>

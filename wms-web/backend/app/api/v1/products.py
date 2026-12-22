@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ValidationError
@@ -128,6 +129,16 @@ def get_products(
     stock_attributes: str | None = Query(
         None, description='JSON-массив [{"attribute_id":1,"include":true}]'
     ),
+    sort: Literal[
+        "primary_code",
+        "description",
+        "short_description",
+        "product_template",
+        "item_template",
+        "prd_id",
+    ]
+    | None = Query(None, description="Колонка сортировки таблицы результатов"),
+    direction: Literal["asc", "desc"] = Query("asc", description="Направление сортировки"),
     conn=Depends(get_product_conn),
 ) -> ProductListResponse:
     attr_rows = parse_filter_rows(attributes, AttributeFilter)
@@ -170,7 +181,7 @@ def get_products(
         ),
     )
     total = count_products(conn, filters)
-    items = list_products(conn, limit, offset, filters)
+    items = list_products(conn, limit, offset, filters, sort=sort, direction=direction)
     return ProductListResponse(items=items, limit=limit, offset=offset, total=total)
 
 

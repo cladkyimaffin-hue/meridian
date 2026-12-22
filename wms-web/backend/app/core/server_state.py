@@ -2,7 +2,8 @@
 
 Список серверов задаётся окружением: MSSQL_HOST (основной, он же текущий
 после запуска) и MSSQL_ALT_HOST (второй сервер). Учётные данные и имя базы
-общие. Выбранный сервер хранится в памяти процесса до перезапуска backend.
+общие. Выбранный сервер хранится в строке сессии (WMS_WEB.dbo.Sessions) и при
+каждом запросе восстанавливается из неё в память процесса (см. app.deps).
 """
 from __future__ import annotations
 
@@ -62,6 +63,28 @@ def _current_option(options: tuple[ServerOption, ...]) -> ServerOption:
             if option.host == _current_host:
                 return option
     return options[0]
+
+
+def current_host() -> str | None:
+    """Адрес выбранного сервера; None — сервер по умолчанию."""
+    with _lock:
+        return _current_host
+
+
+def set_current_host(host: str | None) -> None:
+    """Восстанавливает выбор сервера из сессии.
+
+    Неизвестный адрес (нет в окружении) и адрес по умолчанию дают None.
+    """
+    global _current_host
+    default_host = (os.environ.get("MSSQL_HOST") or "").strip()
+    known = any(option.host == host for option in _options_from_env())
+    if not host or host == default_host or not known:
+        with _lock:
+            _current_host = None
+        return
+    with _lock:
+        _current_host = host
 
 
 def current_settings() -> Settings:

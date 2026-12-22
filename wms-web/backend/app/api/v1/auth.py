@@ -14,6 +14,7 @@ from app.core.config import (
     session_ttl_seconds,
 )
 from app.core.db import connect
+from app.core import server_state
 from app.core.server_state import current_settings
 from app.core.db_wms_web import connect_wms_web
 from app.deps import SESSION_COOKIE_NAME, get_current_usr_id
@@ -45,7 +46,11 @@ def login(body: LoginRequest, response: Response) -> LoginResponse:
         raise HTTPException(status_code=503, detail="сервис входа недоступен")
     try:
         ttl = session_ttl_seconds()
-        session_id = create_session(web_conn, user.usr_id, ttl)
+        # Выбранный сервер пишем в сессию: после перезапуска backend он
+        # восстановится (app.deps) вместе с входом.
+        session_id = create_session(
+            web_conn, user.usr_id, ttl, server_host=server_state.current_host()
+        )
     finally:
         web_conn.close()
 

@@ -44,6 +44,30 @@ def test_unknown_server_rejected(monkeypatch):
         server_state.connect_server("nope")
 
 
+def test_restore_selected_host_from_session(monkeypatch):
+    _set_env(monkeypatch)
+    server_state.set_current_host("10.0.0.2")
+    assert server_state.current_host() == "10.0.0.2"
+    assert server_state.current_settings().mssql_host == "10.0.0.2"
+
+
+def test_restore_default_host_from_session(monkeypatch):
+    _set_env(monkeypatch)
+    server_state.set_current_host("10.0.0.2")
+    server_state.set_current_host("10.0.0.1")
+    assert server_state.current_host() is None
+    assert server_state.current_settings().mssql_host == "10.0.0.1"
+
+
+def test_restore_unknown_host_falls_back(monkeypatch):
+    _set_env(monkeypatch)
+    server_state.set_current_host("10.0.0.2")
+    server_state.set_current_host(None)
+    assert server_state.current_host() is None
+    server_state.set_current_host("10.9.9.9")
+    assert server_state.current_host() is None
+
+
 def test_current_settings_follows_selected_host(monkeypatch):
     _set_env(monkeypatch)
     # без реального подключения: подменяем проверку соединения

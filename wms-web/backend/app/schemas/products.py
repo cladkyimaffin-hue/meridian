@@ -265,12 +265,65 @@ class ProductSubstituteRow(BaseModel):
     use_attributes: bool
 
 
+class ProductSaveLSRow(BaseModel):
+    """Строка вкладки «Дополнительно» (складской комплекс) при сохранении."""
+
+    id: int = Field(ge=1)
+    track_serial: bool = False
+    sn_top_pack: bool = False
+    sn_per_sscc: bool = False
+    safety_stock: float | None = None
+    retention_percent: float | None = None
+    ship_price: float | None = None
+    reorder_review_period: int | None = None
+    po_lead_time: int | None = None
+    replenishment_qty: float | None = None
+    replenishment_unit_id: int | None = Field(default=None, ge=1)
+
+
+class ProductSaveAttributeRow(BaseModel):
+    """Строка вкладки «Атрибуты» при сохранении; id <= 0 — новая строка."""
+
+    id: int | None = None
+    attribute_id: int | None = Field(default=None, ge=1)
+    value: str | None = Field(default=None, max_length=256)
+    order: int | None = None
+    required_for_storage: bool = False
+    not_for_putting: bool = False
+
+
+class ProductSaveStockAttributeRow(BaseModel):
+    """Строка вкладки «Атрибуты хранения» при сохранении; id <= 0 — новая."""
+
+    id: int | None = None
+    attribute_id: int | None = Field(default=None, ge=1)
+    multiple_values: bool = False
+    unique_per_cu: bool = False
+    use_in_variant: bool = False
+    use_in_lot: bool = False
+    use_in_inv: bool = False
+    use_in_extra_inv: bool = False
+    order_preference: bool = False
+    policy_priority: int | None = None
+
+
+class ProductSaveBarcodeRow(BaseModel):
+    """Строка вкладки «Штрихкоды» при сохранении; id <= 0 — новая."""
+
+    id: int | None = None
+    barcode: str | None = Field(default=None, max_length=40)
+    barcode_type_id: int | None = Field(default=None, ge=1)
+    unit_id: int | None = Field(default=None, ge=1)
+    multiplier: int | None = None
+    memo: str | None = Field(default=None, max_length=256)
+    use_in_cont_label: bool = False
+
+
 class ProductSaveRequest(BaseModel):
     """Тело сохранения карточки товара: только поля со статусом edit из спецификации.
 
-    Эндпоинт сохранения пока возвращает 501: запись в LV_MERIDIAN не разрешена и
-    хранимой процедуры вендора для товара нет. Схема нужна, чтобы форма могла
-    отправить данные и получить понятный отказ.
+    Сохранение идёт одной транзакцией: LV_Product, LV_ProductLang (язык 4),
+    владельцы, складские комплексы, атрибуты, атрибуты хранения, штрихкоды.
     """
 
     primary_code: str | None = Field(default=None, max_length=40)
@@ -299,6 +352,10 @@ class ProductSaveRequest(BaseModel):
     validation: str | None = Field(default=None, max_length=4000)
     use_local_validation: bool = False
     owners: list[int] = Field(default_factory=list)
+    ls_rows: list[ProductSaveLSRow] = Field(default_factory=list)
+    attributes: list[ProductSaveAttributeRow] = Field(default_factory=list)
+    stock_attributes: list[ProductSaveStockAttributeRow] = Field(default_factory=list)
+    barcodes: list[ProductSaveBarcodeRow] = Field(default_factory=list)
 
 
 class ProductCreateRequest(ProductSaveRequest):

@@ -462,24 +462,108 @@ def test_count_suppliers_without_and_with_query():
     assert conn.cur.last_params == ("%SPL%", "%SPL%", "%SPL%")
 
 
-def test_product_write_endpoints_return_501():
-    """Запись в LV_MERIDIAN не разрешена: создание, сохранение и удаление — 501."""
-    from app.api.v1.products import create_product, delete_product, save_product
-    from app.schemas.products import ProductCreateRequest, ProductSaveRequest
+def test_product_create_and_delete_return_501():
+    """Создание и удаление товара не входят в задачу: отказ 501."""
+    from app.api.v1.products import create_product, delete_product
+    from app.schemas.products import ProductCreateRequest
 
     with pytest.raises(HTTPException) as create_err:
         create_product(ProductCreateRequest(primary_code="NEW-1"))
     assert create_err.value.status_code == 501
-    assert "не разрешена" in create_err.value.detail
-
-    with pytest.raises(HTTPException) as save_err:
-        save_product(5, ProductSaveRequest())
-    assert save_err.value.status_code == 501
-    assert "не разрешена" in save_err.value.detail
+    assert "не реализована" in create_err.value.detail
 
     with pytest.raises(HTTPException) as delete_err:
         delete_product(5)
     assert delete_err.value.status_code == 501
+
+
+class _SaveCursor:
+    def __init__(self, product_row):
+        self.product_row = product_row
+        self.statements = []
+        self.rowcount = 1
+
+    def execute(self, sql, *params):
+        self.statements.append((sql, params))
+        self.last_sql = sql
+        return self
+
+    def fetchone(self):
+        if "FROM dbo.LV_Product WITH" in self.last_sql:
+            return self.product_row
+        if "ISNULL(MAX(" in self.last_sql:
+            return (1,)
+        return None
+
+    def fetchall(self):
+        return []
+
+
+class _SaveConn:
+    def __init__(self, product_row):
+        self.cur = _SaveCursor(product_row)
+        self.committed = False
+        self.rolled_back = False
+
+    def cursor(self):
+        return self.cur
+
+    def commit(self):
+        self.committed = True
+
+    def rollback(self):
+        self.rolled_back = True
+
+
+def test_save_product_commits_one_transaction():
+    """Сохранение пишет карточку и завершается одним commit."""
+    from app.repositories.products_repo import save_product
+    from app.schemas.products import ProductSaveRequest
+
+    conn = _SaveConn((0,))
+    payload = ProductSaveRequest(
+        primary_code="PRDTEST004", description="Новое имя", owners=[14]
+    )
+    assert save_product(conn, 5, payload) is True
+    assert conn.committed is True
+    assert conn.rolled_back is False
+    sql_text = " ".join(sql for sql, _ in conn.cur.statements)
+    assert "UPDATE dbo.LV_Product SET" in sql_text
+    assert "UPDATE dbo.LV_ProductLang" in sql_text
+    assert "INSERT INTO dbo.LV_ProductDepositor" in sql_text
+
+
+def test_save_product_missing_returns_false():
+    from app.repositories.products_repo import save_product
+    from app.schemas.products import ProductSaveRequest
+
+    conn = _SaveConn(None)
+    assert save_product(conn, 999, ProductSaveRequest()) is False
+    assert conn.rolled_back is True
+    assert conn.committed is False
+
+
+def test_save_product_rejects_duplicate_code():
+    from app.repositories.products_repo import ProductSaveConflict, save_product
+    from app.schemas.products import ProductSaveRequest
+
+    class _DupCursor(_SaveCursor):
+        def fetchone(self):
+            return (1,)
+
+    conn = _SaveConn((0,))
+    conn.cur = _DupCursor((0,))
+    with pytest.raises(ProductSaveConflict):
+        save_product(conn, 5, ProductSaveRequest(primary_code="DUP"))
+    assert conn.rolled_back is True
+
+
+def test_attribute_order_only_for_several_values():
+    from app.repositories.products_repo import attribute_order
+
+    assert attribute_order({1: 1}, 1, 5) is None
+    assert attribute_order({1: 2}, 1, 5) == 5
+    assert attribute_order({}, None, 3) is None
 
 
 def test_product_write_rejects_bad_id():

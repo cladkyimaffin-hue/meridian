@@ -1,6 +1,7 @@
 """Репозиторий экрана «Товар - Поиск»: фильтры, список товаров и справочники.
 
-Только чтение LV_MERIDIAN (constructor_ro). Запросы параметризованные, без
+Чтение — LV_MERIDIAN (constructor_ro). Запись — только карточка товара
+(`save_product`, учётная запись MSSQL_WRITE_USER, одна транзакция). Запросы параметризованные, без
 SELECT *; постраничная выдача — OFFSET/FETCH с ORDER BY по первичному ключу
 prd_ID. Условия соответствуют вкладкам «Общие сведения», «Дополнительно»,
 «Атрибуты» и «Атрибуты хранения» (docs/modules/00-shell-login.md).
@@ -949,3 +950,325 @@ def get_product_detail(conn, prd_id: int) -> dict | None:
         "bonds": bonds,
         "substitutes": substitutes,
     }
+
+
+# --- Сохранение карточки «Товар - Управление» ---
+#
+# Решение 2026-12-23 (docs/DECISIONS.md): администратор разрешил прямую запись
+# в тестовую LV_MERIDIAN. Пишем только таблицы товара, одной транзакцией, через
+# отдельную учётную запись без прав на другие таблицы и без DDL.
+
+
+class ProductSaveConflict(ValueError):
+    """Сохранение отклонено проверкой данных (например, повтор кода товара)."""
+
+
+def _next_id(cur, table: str, column: str) -> int:
+    """Следующий ключ таблицы. Имена таблицы и колонки — только константы."""
+    row = cur.execute(
+        "SELECT ISNULL(MAX("
+        + column
+        + "), 0) + 1 FROM dbo."
+        + table
+        + " WITH (UPDLOCK, HOLDLOCK)"
+    ).fetchone()
+    return int(row[0])
+
+
+def _bit(value: bool) -> int:
+    return 1 if value else 0
+
+
+def attribute_order(
+    counts: dict[int, int], attribute_id: int | None, order: int | None
+) -> int | None:
+    """`pav_Order` разрешён только когда у атрибута больше одного значения."""
+    if attribute_id is None or counts.get(attribute_id, 0) < 2:
+        return None
+    return order
+
+
+def save_product(conn, prd_id: int, data) -> bool:
+    """Сохраняет карточку товара одной транзакцией.
+
+    data — app.schemas.products.ProductSaveRequest. Возвращает False, если
+    товара нет. При нарушении проверок бросает ProductSaveConflict.
+    """
+    cur = conn.cursor()
+    try:
+        row = cur.execute(
+            "SELECT prd_DomainID FROM dbo.LV_Product WITH (UPDLOCK, ROWLOCK) "
+            "WHERE prd_ID = ?",
+            prd_id,
+        ).fetchone()
+        if row is None:
+            conn.rollback()
+            return False
+        domain_id = row[0]
+        if data.primary_code:
+            duplicate = cur.execute(
+                "SELECT 1 FROM dbo.LV_Product WHERE prd_PrimaryCode = ? AND prd_ID <> ?",
+                data.primary_code,
+                prd_id,
+            ).fetchone()
+            if duplicate is not None:
+                raise ProductSaveConflict("Код товара уже занят: " + data.primary_code)
+
+        cur.execute(
+            "UPDATE dbo.LV_Product SET prd_PrimaryCode = ?, prd_SecondaryCode = ?, "
+            "prd_ItemTypeID = ?, prd_TemplateID = ?, prd_InactiveLED = ?, "
+            "prd_LotControlledLED = ?, prd_VariantControlledLED = ?, "
+            "prd_VarCodeGenerateLED = ?, prd_AllowFreeStockAttrLED = ?, "
+            "prd_NoAccountStockLED = ?, prd_PackingMaterialLED = ?, "
+            "prd_KeepKitInvLED = ?, prd_AllocateQCStockLED = ?, prd_UseExtInvLED = ?, "
+            "prd_UseWholeUnitLED = ?, prd_BondLED = ?, prd_KeepPickTasksInSULED = ?, "
+            "prd_PutByFIFOLED = ?, prd_TryPutInPickingSectorLED = ?, "
+            "prd_MergeDifAltQtyLED = ?, prd_LotFormula = ?, prd_Validation = ?, "
+            "prd_UseLocalValidationLED = ?, prd_LastUpdateTime = GETDATE() "
+            "WHERE prd_ID = ?",
+            data.primary_code,
+            data.secondary_code,
+            data.item_type_id,
+            data.template_id,
+            _bit(data.inactive),
+            _bit(data.lot_controlled),
+            _bit(data.variant_controlled),
+            _bit(data.var_code_generate),
+            _bit(data.allow_free_stock_attr),
+            _bit(data.no_account_stock),
+            _bit(data.packing_material),
+            _bit(data.keep_kit_inv),
+            _bit(data.allocate_qc_stock),
+            _bit(data.use_ext_inv),
+            _bit(data.use_whole_unit),
+            _bit(data.bond),
+            _bit(data.keep_pick_tasks_in_su),
+            _bit(data.put_by_fifo),
+            _bit(data.try_put_in_picking_sector),
+            _bit(data.merge_dif_alt_qty),
+            data.lot_formula,
+            data.validation,
+            _bit(data.use_local_validation),
+            prd_id,
+        )
+
+        # Описание хранится в LV_ProductLang, язык 4.
+        cur.execute(
+            "UPDATE dbo.LV_ProductLang SET prdl_Description = ?, "
+            "prdl_ShortDescription = ? WHERE prdl_ProductID = ? AND prdl_LanguageID = 4",
+            data.description,
+            data.short_description,
+            prd_id,
+        )
+        if cur.rowcount == 0:
+            cur.execute(
+                "INSERT INTO dbo.LV_ProductLang (prdl_ID, prdl_ProductID, "
+                "prdl_Description, prdl_ShortDescription, prdl_LanguageID, "
+                "prdl_DomainID) VALUES (?, ?, ?, ?, 4, ?)",
+                _next_id(cur, "LV_ProductLang", "prdl_ID"),
+                prd_id,
+                data.description,
+                data.short_description,
+                domain_id,
+            )
+
+        # Владельцы: строки только добавляются и удаляются, поля у них не меняются.
+        owners = {r[0]: r[1] for r in cur.execute(
+            "SELECT pdp_ID, pdp_DepositorID FROM dbo.LV_ProductDepositor "
+            "WHERE pdp_ProductID = ?",
+            prd_id,
+        ).fetchall()}
+        wanted_owners = list(dict.fromkeys(data.owners))
+        for owner_id, depositor_id in owners.items():
+            if depositor_id not in wanted_owners:
+                cur.execute(
+                    "DELETE FROM dbo.LV_ProductDepositor WHERE pdp_ID = ? AND pdp_ProductID = ?",
+                    owner_id,
+                    prd_id,
+                )
+        for depositor_id in wanted_owners:
+            if depositor_id not in owners.values():
+                cur.execute(
+                    "INSERT INTO dbo.LV_ProductDepositor (pdp_ID, pdp_ProductID, "
+                    "pdp_DepositorID, pdp_DomainID) VALUES (?, ?, ?, ?)",
+                    _next_id(cur, "LV_ProductDepositor", "pdp_ID"),
+                    prd_id,
+                    depositor_id,
+                    domain_id,
+                )
+
+        # Складские комплексы: строки задаёт сервер, меняются только поля.
+        for ls in data.ls_rows:
+            cur.execute(
+                "UPDATE dbo.LV_ProductLS SET pls_SafetyStock = ?, pls_SNLED = ?, "
+                "pls_TopQtySNLED = ?, pls_SNPerSSCCLED = ?, "
+                "pls_RetentionPercentage = ?, pls_SUValue = ?, "
+                "pls_ReorderReviewPeriod = ?, pls_POLeadTime = ?, "
+                "pls_MinReplQty = ?, pls_ReplItemUnitID = ? "
+                "WHERE pls_ID = ? AND pls_ProductID = ?",
+                ls.safety_stock,
+                _bit(ls.track_serial),
+                _bit(ls.sn_top_pack),
+                _bit(ls.sn_per_sscc),
+                ls.retention_percent,
+                ls.ship_price,
+                ls.reorder_review_period,
+                ls.po_lead_time,
+                ls.replenishment_qty,
+                ls.replenishment_unit_id,
+                ls.id,
+                prd_id,
+            )
+
+        # Атрибуты: приоритет (pav_Order) только для атрибута с > 1 значением.
+        attr_counts: dict[int, int] = {}
+        for item in data.attributes:
+            if item.attribute_id is not None:
+                attr_counts[item.attribute_id] = attr_counts.get(item.attribute_id, 0) + 1
+        attr_ids = {r[0] for r in cur.execute(
+            "SELECT pav_ID FROM dbo.LV_ProductAttributesValues WHERE pav_ProductID = ?",
+            prd_id,
+        ).fetchall()}
+        kept_attrs: set[int] = set()
+        for item in data.attributes:
+            if item.attribute_id is None:
+                continue
+            values = (
+                item.attribute_id,
+                item.value,
+                attribute_order(attr_counts, item.attribute_id, item.order),
+                _bit(item.required_for_storage),
+                _bit(item.not_for_putting),
+            )
+            if item.id is not None and item.id in attr_ids and item.id not in kept_attrs:
+                cur.execute(
+                    "UPDATE dbo.LV_ProductAttributesValues SET pav_attributeID = ?, "
+                    "pav_Value = ?, pav_Order = ?, pav_RequiredForStorageLed = ?, "
+                    "pav_NotForPuttingLED = ? WHERE pav_ID = ? AND pav_ProductID = ?",
+                    *values,
+                    item.id,
+                    prd_id,
+                )
+                kept_attrs.add(item.id)
+            else:
+                cur.execute(
+                    "INSERT INTO dbo.LV_ProductAttributesValues (pav_ID, "
+                    "pav_ProductID, pav_attributeID, pav_Value, pav_Order, "
+                    "pav_RequiredForStorageLed, pav_NotForPuttingLED, pav_DomainID) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    _next_id(cur, "LV_ProductAttributesValues", "pav_ID"),
+                    prd_id,
+                    *values,
+                    domain_id,
+                )
+        for attr_id in attr_ids - kept_attrs:
+            cur.execute(
+                "DELETE FROM dbo.LV_ProductAttributesValues "
+                "WHERE pav_ID = ? AND pav_ProductID = ?",
+                attr_id,
+                prd_id,
+            )
+
+        # Атрибуты хранения.
+        stock_ids = {r[0] for r in cur.execute(
+            "SELECT psa_ID FROM dbo.LV_ProductStockAttributes WHERE psa_ProductID = ?",
+            prd_id,
+        ).fetchall()}
+        kept_stock: set[int] = set()
+        for item in data.stock_attributes:
+            if item.attribute_id is None:
+                continue
+            values = (
+                item.attribute_id,
+                _bit(item.multiple_values),
+                _bit(item.unique_per_cu),
+                _bit(item.use_in_variant),
+                _bit(item.use_in_lot),
+                _bit(item.use_in_inv),
+                _bit(item.use_in_extra_inv),
+                _bit(item.order_preference),
+                item.policy_priority,
+            )
+            if item.id is not None and item.id in stock_ids and item.id not in kept_stock:
+                cur.execute(
+                    "UPDATE dbo.LV_ProductStockAttributes SET psa_AttributeID = ?, "
+                    "psa_MultipleValuesLED = ?, psa_UniquePerCULED = ?, "
+                    "psa_UseInVariantLED = ?, psa_UseInLotLED = ?, "
+                    "psa_UseInInvLED = ?, psa_UseInInvExtLED = ?, "
+                    "psa_OrderPreferenceLED = ?, psa_PolicyPriority = ? "
+                    "WHERE psa_ID = ? AND psa_ProductID = ?",
+                    *values,
+                    item.id,
+                    prd_id,
+                )
+                kept_stock.add(item.id)
+            else:
+                cur.execute(
+                    "INSERT INTO dbo.LV_ProductStockAttributes (psa_ID, "
+                    "psa_ProductID, psa_AttributeID, psa_MultipleValuesLED, "
+                    "psa_UniquePerCULED, psa_UseInVariantLED, psa_UseInLotLED, "
+                    "psa_UseInInvLED, psa_UseInInvExtLED, psa_OrderPreferenceLED, "
+                    "psa_PolicyPriority, psa_DomainID) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    _next_id(cur, "LV_ProductStockAttributes", "psa_ID"),
+                    prd_id,
+                    *values,
+                    domain_id,
+                )
+        for stock_id in stock_ids - kept_stock:
+            cur.execute(
+                "DELETE FROM dbo.LV_ProductStockAttributes "
+                "WHERE psa_ID = ? AND psa_ProductID = ?",
+                stock_id,
+                prd_id,
+            )
+
+        # Штрихкоды.
+        barcode_ids = {r[0] for r in cur.execute(
+            "SELECT pbc_ID FROM dbo.LV_ProductBarcode WHERE pbc_ProductID = ?",
+            prd_id,
+        ).fetchall()}
+        kept_barcodes: set[int] = set()
+        for item in data.barcodes:
+            values = (
+                item.barcode,
+                item.unit_id,
+                item.barcode_type_id,
+                item.multiplier,
+                item.memo,
+                _bit(item.use_in_cont_label),
+            )
+            if item.id is not None and item.id in barcode_ids and item.id not in kept_barcodes:
+                cur.execute(
+                    "UPDATE dbo.LV_ProductBarcode SET pbc_String = ?, "
+                    "pbc_ItemUnitID = ?, pbc_BarcodeTypeID = ?, pbc_Multiplier = ?, "
+                    "pbc_Memo = ?, pbc_UseInContLabelLED = ? "
+                    "WHERE pbc_ID = ? AND pbc_ProductID = ?",
+                    *values,
+                    item.id,
+                    prd_id,
+                )
+                kept_barcodes.add(item.id)
+            else:
+                cur.execute(
+                    "INSERT INTO dbo.LV_ProductBarcode (pbc_ID, pbc_ProductID, "
+                    "pbc_String, pbc_ItemUnitID, pbc_BarcodeTypeID, pbc_Multiplier, "
+                    "pbc_Memo, pbc_UseInContLabelLED, pbc_DomainID) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    _next_id(cur, "LV_ProductBarcode", "pbc_ID"),
+                    prd_id,
+                    *values,
+                    domain_id,
+                )
+        for barcode_id in barcode_ids - kept_barcodes:
+            cur.execute(
+                "DELETE FROM dbo.LV_ProductBarcode WHERE pbc_ID = ? AND pbc_ProductID = ?",
+                barcode_id,
+                prd_id,
+            )
+
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        raise

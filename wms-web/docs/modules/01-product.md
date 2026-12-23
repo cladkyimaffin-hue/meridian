@@ -90,17 +90,28 @@
 | GET | `/api/products` | фильтры и таблица результатов |
 | GET | `/api/products/dictionaries` | справочники, в том числе `barcode_types` |
 | GET | `/api/products/{id}` | карточка |
-| POST | `/api/products` | 501 |
-| PUT | `/api/products/{id}` | 501 |
-| DELETE | `/api/products/{id}` | 501 |
+| POST | `/api/products` | 501, вне задачи |
+| PUT | `/api/products/{id}` | 200, карточка сохранена |
+| DELETE | `/api/products/{id}` | 501, вне задачи |
 
-Тело сохранения — `ProductSaveRequest`: только поля со статусом edit (26 полей и список владельцев). Ответ 501: «Сохранение товара не реализовано: запись в LV_MERIDIAN не разрешена».
+Тело сохранения — `ProductSaveRequest`: поля со статусом edit, список владельцев и строки таблиц (`ls_rows`, `attributes`, `stock_attributes`, `barcodes`).
+
+Сохранение идёт **одной транзакцией** отдельной учётной записью `MSSQL_WRITE_USER` (`wms_web_rw`):
+
+1. `UPDATE dbo.LV_Product` — 23 поля и `prd_LastUpdateTime`; проверка повтора `prd_PrimaryCode` (409).
+2. `UPDATE dbo.LV_ProductLang` для языка 4; если строки нет — `INSERT`.
+3. `LV_ProductDepositor`, `LV_ProductAttributesValues`, `LV_ProductStockAttributes`, `LV_ProductBarcode` — по строкам: `UPDATE` по id, `INSERT` для новых, `DELETE` для убранных.
+4. `UPDATE dbo.LV_ProductLS` — по id строки складского комплекса.
+5. `pav_Order` пишется только когда у атрибута больше одного значения, иначе `NULL`.
+6. `commit`; при любой ошибке — `rollback` и ответ 500.
+
+Ответ — обновлённая карточка (`ProductDetailResponse`). Нет товара — 404, нет права `update` на форму `Product` — 403, нет учётной записи для записи — 503.
 
 ## 4. Открытые вопросы (NEEDS HUMAN VERIFICATION)
 
-1. Запись: администратор разрешил писать в тестовую базу с его разрешения, но хранимой процедуры вендора для товара нет (`routines.csv` — только функции отчётов). Прямые `INSERT/UPDATE/DELETE` в `LV_*` запрещены (`AGENTS.md` §4.5). Нужно решение.
+1. Запись напрямую в `LV_*` разрешена 2026-12-23 для тестовой базы (см. `DECISIONS.md`); хранимой процедуры вендора для товара нет. Закрыто.
 2. «Товарный шаблон» — это `prd_TemplateLED`?
 3. Полярность `prd_AllocateQCStockLED` (1 = «не резервировать»?).
 4. «Подразделение» и «Приоритеты типов ячеек» вкладки «Дополнительно»: колонок в `LV_ProductLS` нет, таблицы не найдены.
-5. «Условие» для `pav_Order` (блокировка при одном значении атрибута) не реализовано.
+5. «Условие» для `pav_Order`: поле отключено, когда у атрибута одно значение; сервер в этом случае пишет `NULL`. Закрыто.
 6. Связь полей вкладок «Скрипт проверки» и «Формула» со столбцами — `INFERRED`.

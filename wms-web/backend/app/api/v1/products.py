@@ -1,6 +1,8 @@
 """API экрана «Товар - Поиск»: список товаров, справочники, поставщики.
 
-Все эндпоинты только читают LV_MERIDIAN (constructor_ro) и требуют сессию
+Чтение — LV_MERIDIAN (constructor_ro); сохранение карточки «Товар - Управление»
+пишет в LV_MERIDIAN отдельной учётной записью, одной транзакцией (решение
+2026-12-23, docs/DECISIONS.md). Все эндпоинты требуют сессию
 (get_current_usr_id) и право на чтение формы «Товар» (has_form_right,
 frm_SecurityCode = 'Product', действие select): без сессии — 401, без права —
 403. Фильтры соответствуют вкладкам «Общие сведения», «Дополнительно»,
@@ -9,18 +11,20 @@ frm_SecurityCode = 'Product', действие select): без сессии — 
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Iterator
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ValidationError
 
-from app.core.db import connect
+from app.core.db import connect, connect_write
 from app.core.server_state import current_settings
 from app.deps import get_current_usr_id
 from app.repositories.products_repo import (
     AttributeFilter as AttributeRow,
     ProductFilters,
+    ProductSaveConflict,
     StockAttributeFilter as StockAttributeRow,
     count_depositors,
     count_products,
@@ -32,6 +36,7 @@ from app.repositories.products_repo import (
     list_products,
     list_suppliers,
     list_units,
+    save_product as save_product_row,
 )
 from app.schemas.products import (
     AttributeFilter,
@@ -48,6 +53,8 @@ from app.schemas.products import (
 from app.services.rights_service import has_form_right
 
 router = APIRouter(tags=["products"])
+
+logger = logging.getLogger(__name__)
 
 _MAX_FILTER_ROWS = 50
 
@@ -255,35 +262,60 @@ def get_product(product_id: int, conn=Depends(get_product_conn)) -> ProductDetai
     return ProductDetailResponse(**data)
 
 
-# --- Сохранение (ещё не реализовано) ---
+# --- Запись карточки ---
 #
-# Поля карточки активны, но запись в LV_MERIDIAN запрещена: нет решения
-# администратора в docs/DECISIONS.md и нет хранимой процедуры вендора для
-# товара (routines.csv). Прямые INSERT/UPDATE в LV_* не делаем.
+# 2026-12-23 администратор разрешил прямую запись в тестовую LV_MERIDIAN.
+# Сохранение карточки идёт одной транзакцией учётной записью MSSQL_WRITE_USER;
+# создание и удаление товара пока не реализованы (501).
 
-_SAVE_DISABLED = (
-    "Сохранение товара не реализовано: запись в LV_MERIDIAN не разрешена. "
-    "Нужны решение администратора и хранимая процедура вендора."
+_NOT_IMPLEMENTED = (
+    "Операция не реализована: создание и удаление товара не входят в задачу "
+    "«Товар - Управление», глава 1."
 )
 
 
 @router.post("/products", status_code=501)
 def create_product(payload: ProductCreateRequest) -> None:
-    """Создание товара: отказ 501, пока запись не разрешена."""
-    raise HTTPException(status_code=501, detail=_SAVE_DISABLED)
+    """Создание товара: отказ 501, операция не реализована."""
+    raise HTTPException(status_code=501, detail=_NOT_IMPLEMENTED)
 
 
-@router.put("/products/{product_id}", status_code=501)
-def save_product(product_id: int, payload: ProductSaveRequest) -> None:
-    """Сохранение карточки товара: отказ 501, пока запись не разрешена."""
+@router.put("/products/{product_id}", response_model=ProductDetailResponse)
+def save_product(
+    product_id: int,
+    payload: ProductSaveRequest,
+    usr_id: int = Depends(get_current_usr_id),
+) -> ProductDetailResponse:
+    """Сохранение карточки «Товар - Управление» одной транзакцией."""
     if product_id < 1:
         raise HTTPException(status_code=422, detail="Некорректный идентификатор товара")
-    raise HTTPException(status_code=501, detail=_SAVE_DISABLED)
+    try:
+        conn = connect_write(current_settings())
+    except RuntimeError:
+        raise HTTPException(status_code=503, detail="сервис недоступен")
+    try:
+        if not has_form_right(conn, usr_id, "Product", "update"):
+            raise HTTPException(status_code=403, detail="нет права на изменение товара")
+        try:
+            saved = save_product_row(conn, product_id, payload)
+        except ProductSaveConflict as err:
+            raise HTTPException(status_code=409, detail=str(err))
+        except HTTPException:
+            raise
+        except Exception:
+            logger.exception("Не удалось сохранить товар prd_ID=%s", product_id)
+            raise HTTPException(status_code=500, detail="Не удалось сохранить карточку товара")
+        if not saved:
+            raise HTTPException(status_code=404, detail="Товар не найден")
+        data = get_product_detail(conn, product_id)
+    finally:
+        conn.close()
+    return ProductDetailResponse(**data)
 
 
 @router.delete("/products/{product_id}", status_code=501)
 def delete_product(product_id: int) -> None:
-    """Удаление товара: отказ 501, пока запись не разрешена."""
+    """Удаление товара: отказ 501, операция не реализована."""
     if product_id < 1:
         raise HTTPException(status_code=422, detail="Некорректный идентификатор товара")
-    raise HTTPException(status_code=501, detail=_SAVE_DISABLED)
+    raise HTTPException(status_code=501, detail=_NOT_IMPLEMENTED)

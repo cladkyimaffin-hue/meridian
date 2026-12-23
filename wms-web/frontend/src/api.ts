@@ -296,6 +296,53 @@ export interface ProductDetail {
   substitutes: ProductSubstituteRow[];
 }
 
+// Строки таблиц карточки при сохранении; id <= 0 — новая строка.
+export interface ProductSaveLSRow {
+  id: number;
+  track_serial: boolean;
+  sn_top_pack: boolean;
+  sn_per_sscc: boolean;
+  safety_stock: number | null;
+  retention_percent: number | null;
+  ship_price: number | null;
+  reorder_review_period: number | null;
+  po_lead_time: number | null;
+  replenishment_qty: number | null;
+  replenishment_unit_id: number | null;
+}
+
+export interface ProductSaveAttributeRow {
+  id: number | null;
+  attribute_id: number | null;
+  value: string | null;
+  order: number | null;
+  required_for_storage: boolean;
+  not_for_putting: boolean;
+}
+
+export interface ProductSaveStockAttributeRow {
+  id: number | null;
+  attribute_id: number | null;
+  multiple_values: boolean;
+  unique_per_cu: boolean;
+  use_in_variant: boolean;
+  use_in_lot: boolean;
+  use_in_inv: boolean;
+  use_in_extra_inv: boolean;
+  order_preference: boolean;
+  policy_priority: number | null;
+}
+
+export interface ProductSaveBarcodeRow {
+  id: number | null;
+  barcode: string | null;
+  barcode_type_id: number | null;
+  unit_id: number | null;
+  multiplier: number | null;
+  memo: string | null;
+  use_in_cont_label: boolean;
+}
+
 // Поля карточки со статусом edit из спецификации главы 1.
 export interface ProductSavePayload {
   primary_code: string | null;
@@ -324,6 +371,10 @@ export interface ProductSavePayload {
   validation: string | null;
   use_local_validation: boolean;
   owners: number[];
+  ls_rows: ProductSaveLSRow[];
+  attributes: ProductSaveAttributeRow[];
+  stock_attributes: ProductSaveStockAttributeRow[];
+  barcodes: ProductSaveBarcodeRow[];
 }
 
 async function parseErrorDetail(response: Response): Promise<string> {
@@ -458,7 +509,10 @@ export async function fetchProductDetail(prd_id: number): Promise<ProductDetail>
 
 // Сохранение карточки. Запись в LV_MERIDIAN пока не разрешена: сервер отвечает
 // 501 с текстом причины, ошибка показывается в карточке.
-export async function saveProduct(prd_id: number, payload: ProductSavePayload): Promise<void> {
+export async function saveProduct(
+  prd_id: number,
+  payload: ProductSavePayload,
+): Promise<ProductDetail> {
   const response = await fetch(`/api/products/${prd_id}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
@@ -466,6 +520,7 @@ export async function saveProduct(prd_id: number, payload: ProductSavePayload): 
     body: JSON.stringify(payload),
   });
   if (!response.ok) throw new Error(await parseErrorDetail(response));
+  return response.json();
 }
 
 export async function createProduct(payload: ProductSavePayload): Promise<void> {

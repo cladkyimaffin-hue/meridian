@@ -60,7 +60,7 @@ function toNumber(value: string): number | null {
 // Поля карточки: статусы взяты из docs/…/AGENT-EDITABLE-vs-DISPLAY.md, глава 1.
 // edit / edit (FK) / edit (flag) / edit (таблица) — активные элементы ввода.
 // create-only, computed, readonly — только показ или disabled.
-// saving: запись в LV_MERIDIAN пока не разрешена, PUT/POST/DELETE возвращают 501.
+// saving: PUT сохраняет карточку одной транзакцией (решение 2026-12-23).
 
 function Field({
   label,
@@ -216,12 +216,54 @@ function payloadFrom(detail: ProductDetail): ProductSavePayload {
     validation: detail.validation.script,
     use_local_validation: detail.validation.use_local,
     owners: detail.owners.map((owner) => owner.depositor_id),
+    ls_rows: detail.ls_rows.map((row) => ({
+      id: row.id,
+      track_serial: row.track_serial,
+      sn_top_pack: row.sn_top_pack,
+      sn_per_sscc: row.sn_per_sscc,
+      safety_stock: row.safety_stock,
+      retention_percent: row.retention_percent,
+      ship_price: row.ship_price,
+      reorder_review_period: row.reorder_review_period,
+      po_lead_time: row.po_lead_time,
+      replenishment_qty: row.replenishment_qty,
+      replenishment_unit_id: row.replenishment_unit_id,
+    })),
+    attributes: detail.attributes.map((row) => ({
+      id: row.id > 0 ? row.id : null,
+      attribute_id: row.attribute_id,
+      value: row.value,
+      order: row.order,
+      required_for_storage: row.required_for_storage,
+      not_for_putting: row.not_for_putting,
+    })),
+    stock_attributes: detail.stock_attributes.map((row) => ({
+      id: row.id > 0 ? row.id : null,
+      attribute_id: row.attribute_id,
+      multiple_values: row.multiple_values,
+      unique_per_cu: row.unique_per_cu,
+      use_in_variant: row.use_in_variant,
+      use_in_lot: row.use_in_lot,
+      use_in_inv: row.use_in_inv,
+      use_in_extra_inv: row.use_in_extra_inv,
+      order_preference: row.order_preference,
+      policy_priority: row.policy_priority,
+    })),
+    barcodes: detail.barcodes.map((row) => ({
+      id: row.id > 0 ? row.id : null,
+      barcode: row.barcode,
+      barcode_type_id: row.barcode_type_id,
+      unit_id: row.unit_id,
+      multiplier: row.multiplier,
+      memo: row.memo,
+      use_in_cont_label: row.use_in_cont_label,
+    })),
   };
 }
 
 // Экран «Товар - Управление»: карточка товара с восемью вкладками.
 // Открывается двойным щелчком по строке поиска. Поля со статусом edit активны;
-// сохранение в LV_MERIDIAN ещё не разрешено, поэтому сервер отвечает 501.
+// кнопка «Сохранить» пишет карточку одной транзакцией.
 export default function ProductCardScreen({
   productId,
   onClose,
@@ -478,7 +520,8 @@ export default function ProductCardScreen({
       return;
     }
     try {
-      await saveProduct(detail.general.prd_id, payloadFrom(detail));
+      const saved = await saveProduct(detail.general.prd_id, payloadFrom(detail));
+      setDetail(saved);
       setNotice("Карточка сохранена");
       setDirty(false);
     } catch (err) {
@@ -935,6 +978,12 @@ export default function ProductCardScreen({
   function renderAttributes() {
     if (!detail) return null;
     const attributeOptions = dictionaries?.product_attributes ?? [];
+    const attributeCounts = new Map<number, number>();
+    for (const row of detail.attributes) {
+      if (row.attribute_id !== null) {
+        attributeCounts.set(row.attribute_id, (attributeCounts.get(row.attribute_id) ?? 0) + 1);
+      }
+    }
     return (
       <div className="pc-tab-body">
         <div className="pc-section">
@@ -1021,6 +1070,11 @@ export default function ProductCardScreen({
                           className="ps-input"
                           type="number"
                           value={text(row.order)}
+                          disabled={
+                            row.attribute_id === null ||
+                            (attributeCounts.get(row.attribute_id) ?? 0) < 2
+                          }
+                          title="Приоритет задаётся, когда у атрибута больше одного значения"
                           onChange={(event) =>
                             updateAttribute(index, { order: toNumber(event.target.value) })
                           }

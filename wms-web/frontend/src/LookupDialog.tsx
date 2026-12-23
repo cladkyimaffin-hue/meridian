@@ -6,6 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  BinocularsIcon,
   DeleteIcon,
   EditIcon,
   ExitIcon,
@@ -354,9 +355,9 @@ export default function LookupDialog({
   );
 }
 
-// Поле-связка: список записей раскрывается прямо под полем, а не отдельным
-// окном. Щелчок по строке выбирает запись. Полное окно подбора открывается
-// ссылкой в нижней строке списка.
+// Поле-связка: щелчок по полю (или ссылке-заголовку, или биноклю) открывает
+// окно подбора отдельной вкладкой, как в серверном клиенте. Стрелка вниз у
+// поля раскрывает короткий список записей поверх таблицы, без перехода.
 const COMBO_LIMIT = 50;
 
 // Открытый список закрывает список другого поля: раскрыт только один.
@@ -499,8 +500,17 @@ export function LookupCombo({
           value={value}
           readOnly={!editable}
           autoComplete="off"
-          title="Нажмите, чтобы раскрыть список записей"
-          onClick={() => show(true)}
+          title={
+            editable
+              ? "Наберите код или нажмите стрелку вниз, чтобы раскрыть список"
+              : "Нажмите, чтобы выбрать запись в окне подбора"
+          }
+          onClick={() => {
+            if (editable) return;
+            setOpen(false);
+            if (onOpenWindow) onOpenWindow();
+            else show(true);
+          }}
           onChange={(event) => {
             if (!editable) return;
             onChange?.(event.target.value);
@@ -510,18 +520,35 @@ export function LookupCombo({
           onKeyDown={(event) => {
             if (event.key === "Enter" || event.key === "ArrowDown") {
               event.preventDefault();
-              show(true);
+              if (editable) show(true);
+              else if (onOpenWindow) onOpenWindow();
+              else show(true);
             }
           }}
         />
         <span
           className="ps-lookup__arrow ps-lookup__arrow--active"
           aria-hidden="true"
+          title="Раскрыть список записей"
           onClick={() => show(!open)}
         >
           <span className="ps-caret" />
         </span>
       </div>
+      {editable && onOpenWindow && (
+        <button
+          type="button"
+          className="ps-lookup__btn"
+          title="Подбор товара из справочника"
+          aria-label="Подбор товара из справочника"
+          onClick={() => {
+            setOpen(false);
+            onOpenWindow();
+          }}
+        >
+          <BinocularsIcon />
+        </button>
+      )}
       {onClear && (
         <button
           type="button"

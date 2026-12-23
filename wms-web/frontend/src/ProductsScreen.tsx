@@ -674,8 +674,8 @@ export default function ProductsScreen({
     }
   }
 
-  // Поле-связка: щелчок по полю или стрелке раскрывает список записей прямо
-  // под полем. Полное окно подбора открывается из нижней строки списка.
+  // Поле-связка: щелчок по полю открывает окно подбора, стрелка вниз —
+  // короткий список записей поверх таблицы.
   function renderLinkField(
     id: string,
     value: string,
@@ -788,7 +788,11 @@ export default function ProductsScreen({
       <form className="ps-form ps-form--general" onSubmit={handleSubmit} noValidate autoComplete="off">
         <div className="ps-row ps-row--two">
           <div className="ps-field ps-field--216">
-            <label className="ps-label ps-label--link" htmlFor="ps-depositor">
+            <label
+              className="ps-label ps-label--link"
+              htmlFor="ps-depositor"
+              onClick={() => openLookup("depositor")}
+            >
               Владелец товара
             </label>
             {renderLinkField(
@@ -809,7 +813,11 @@ export default function ProductsScreen({
             )}
           </div>
           <div className="ps-field ps-field--216">
-            <label className="ps-label ps-label--link" htmlFor="ps-supplier">
+            <label
+              className="ps-label ps-label--link"
+              htmlFor="ps-supplier"
+              onClick={() => openLookup("supplier")}
+            >
               Поставщик
             </label>
             {renderLinkField(
@@ -845,7 +853,11 @@ export default function ProductsScreen({
             />
           </div>
           <div className="ps-field ps-field--grow">
-            <label className="ps-label ps-label--link" htmlFor="ps-code">
+            <label
+              className="ps-label ps-label--link"
+              htmlFor="ps-code"
+              onClick={() => openLookup("product")}
+            >
               Товар
             </label>
             <LookupCombo
@@ -903,7 +915,11 @@ export default function ProductsScreen({
 
         <div className="ps-row ps-row--two">
           <div className="ps-field ps-field--216">
-            <label className="ps-label ps-label--link" htmlFor="ps-unit">
+            <label
+              className="ps-label ps-label--link"
+              htmlFor="ps-unit"
+              onClick={() => openLookup("unit")}
+            >
               Единица
             </label>
             {renderLinkField(

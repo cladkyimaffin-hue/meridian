@@ -1,0 +1,106 @@
+# 01. Товар (глава 1)
+
+Спецификация модуля «Товар» для `wms-web`. Источник полей: `docs/Руководство LV wms 2025/AGENT-EDITABLE-vs-DISPLAY.md`, раздел 1 (глава 1), и разделы руководства `005`–`018`. Статусы полей (`edit`, `create-only`, `computed`, `readonly`, `conditional`) взяты оттуда.
+
+## 1. Экраны
+
+| Экран | Режим | Реализация |
+|---|---|---|
+| «Товар – Поиск» (4 вкладки) | read-only, фильтры не пишутся в базу | `ProductsScreen.tsx`, `GET /api/products` |
+| «Товар – Управление» | editable по статусам полей | `ProductCardScreen.tsx`, `GET /api/products/{id}` |
+
+Окна подбора («Владельцы товара – Поиск», «Поставщики – Поиск», «Единица – Поиск», «Товар – Поиск») открываются вкладками рабочей области.
+
+## 2. Поля «Товар – Управление»
+
+Статусы: `edit` — ввод, `FK` — выбор из справочника, `flag` — переключатель, `create-only` — только при создании, `readonly` — просмотр.
+
+### Общие сведения (`011`)
+
+| Поле | Статус | Таблица.колонка |
+|---|---|---|
+| Код | edit | `LV_Product.prd_PrimaryCode` |
+| Альтернативный код | edit | `LV_Product.prd_SecondaryCode` |
+| Описание | edit | `LV_ProductLang.prdl_Description` (`LanguageID=4`) |
+| Краткое описание | edit | `LV_ProductLang.prdl_ShortDescription` |
+| Тип товара | FK | `LV_Product.prd_ItemTypeID` → `SYS_ItemType` |
+| Шаблон товара | create-only | `LV_Product.prd_TemplateID` → `LV_ProductTemplate` |
+| Товарный шаблон | flag | `LV_Product.prd_TemplateLED` (`INFERRED`) |
+| Неактивный | flag | `prd_InactiveLED` |
+| Контроль номеров партий | flag | `prd_LotControlledLED` |
+| Контроль вариантов | flag | `prd_VariantControlledLED` |
+| Авто код вариантов | flag | `prd_VarCodeGenerateLED` |
+| Счетчик вариантов | readonly | `prd_VariantSeq` |
+| Исключить из учтенного запаса | flag | `prd_NoAccountStockLED` |
+| Упаковочный материал | flag | `prd_PackingMaterialLED` |
+| Разрешить свободные атрибуты | flag | `prd_AllowFreeStockAttrLED` |
+| Комплекты товаров (наборы) | flag | `prd_KeepKitInvLED` (`INFERRED`) |
+| Не резервировать на контроль качества | flag | `prd_AllocateQCStockLED` (`INFERRED`, полярность) |
+| Детальный уровень запаса | flag | `prd_UseWholeUnitLED` |
+| Контроль по аналитическому представлению | flag | `prd_UseExtInvLED` |
+| Возвращаемый | flag | `prd_BondLED` (`INFERRED`) |
+| Владельцы товара | таблица | `LV_ProductDepositor.pdp_ProductID`, `pdp_DepositorID`, `pdp_DomainID` |
+
+### Дополнительно (`012`)
+
+| Поле | Статус | Таблица.колонка |
+|---|---|---|
+| Сохранять задания отбора в SU | flag | `prd_KeepPickTasksInSULED` |
+| Размещать с учетом FIFO | flag | `prd_PutByFIFOLED` |
+| Размещать в зону ячеек отбора | flag | `prd_TryPutInPickingSectorLED` |
+| Игнорировать альтернативные единицы | flag | `prd_MergeDifAltQtyLED` |
+| Складской комплекс | FK | `LV_ProductLS.pls_LogisticSiteID` |
+| Отслеживание серийного номера | flag | `pls_SNLED` |
+| SN по верхнему типу упаковки | flag | `pls_TopQtySNLED` (`INFERRED`) |
+| Track SN by SSCC | flag | `pls_SNPerSSCCLED` |
+| Резервный запас | edit | `pls_SafetyStock` |
+| Процент блокирования | edit | `pls_RetentionPercentage` |
+| Цена единицы отгрузки | edit | `pls_SUValue` |
+| Период пересмотра повторных заказов | edit | `pls_ReorderReviewPeriod` |
+| Ожидаемое время поступления прихода | edit | `pls_POLeadTime` (`INFERRED`) |
+| Единица пополнения | FK | `pls_ReplItemUnitID` (`INFERRED`) |
+| Мин. количество пополнения | edit | `pls_MinReplQty` (`INFERRED`) |
+
+### Единицы измерения (`013`)
+
+Дерево и две сводные таблицы — просмотр: `LV_ItemUnit`, `LV_ItemPackTypeHierarchy`, `LV_Unit`. Форма «Единицы измерения – Управление» (`020`, `021`) в этот модуль не входит.
+
+### Атрибуты (`014`)
+
+| Поле | Статус | Таблица.колонка |
+|---|---|---|
+| Атрибут, значение | edit | `LV_ProductAttributesValues.pav_attributeID`, `pav_Value` |
+| Приоритеты | conditional | `pav_Order` — только при нескольких значениях одного атрибута |
+| Требуется для хранения | flag | `pav_RequiredForStorageLed` |
+| Не использовать при размещении | flag | `pav_NotForPuttingLED` |
+| Атрибуты хранения | таблица | `LV_ProductStockAttributes.psa_*` |
+
+### Штрихкоды (`015`)
+
+`LV_ProductBarcode`: `pbc_String`, `pbc_BarcodeTypeID` → `LV_BarcodeType`, `pbc_ItemUnitID` → `LV_ItemUnit`, `pbc_Multiplier`, `pbc_Memo`, `pbc_UseInContLabelLED`. Все поля — edit.
+
+### Скрипт проверки (`016`), Возвратные товары/тара (`017`), Формула (`018`)
+
+Поля в руководстве не описаны. Связь `prd_Validation`, `prd_UseLocalValidationLED`, `prd_LotFormula`, `prd_LotSeq`, `prd_LotLastSeqRefVal` — `INFERRED`, поля активны. Таблицы «Возвратные товары/тара» и «Заменители» — просмотр, TODO до сверки с живой формой.
+
+## 3. API
+
+| Метод | Путь | Статус |
+|---|---|---|
+| GET | `/api/products` | фильтры и таблица результатов |
+| GET | `/api/products/dictionaries` | справочники, в том числе `barcode_types` |
+| GET | `/api/products/{id}` | карточка |
+| POST | `/api/products` | 501 |
+| PUT | `/api/products/{id}` | 501 |
+| DELETE | `/api/products/{id}` | 501 |
+
+Тело сохранения — `ProductSaveRequest`: только поля со статусом edit (26 полей и список владельцев). Ответ 501: «Сохранение товара не реализовано: запись в LV_MERIDIAN не разрешена».
+
+## 4. Открытые вопросы (NEEDS HUMAN VERIFICATION)
+
+1. Запись: администратор разрешил писать в тестовую базу с его разрешения, но хранимой процедуры вендора для товара нет (`routines.csv` — только функции отчётов). Прямые `INSERT/UPDATE/DELETE` в `LV_*` запрещены (`AGENTS.md` §4.5). Нужно решение.
+2. «Товарный шаблон» — это `prd_TemplateLED`?
+3. Полярность `prd_AllocateQCStockLED` (1 = «не резервировать»?).
+4. «Подразделение» и «Приоритеты типов ячеек» вкладки «Дополнительно»: колонок в `LV_ProductLS` нет, таблицы не найдены.
+5. «Условие» для `pav_Order` (блокировка при одном значении атрибута) не реализовано.
+6. Связь полей вкладок «Скрипт проверки» и «Формула» со столбцами — `INFERRED`.

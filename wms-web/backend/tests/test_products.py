@@ -460,3 +460,35 @@ def test_count_suppliers_without_and_with_query():
     total = count_suppliers(conn, "SPL")
     assert total == 14183
     assert conn.cur.last_params == ("%SPL%", "%SPL%", "%SPL%")
+
+
+def test_product_write_endpoints_return_501():
+    """Запись в LV_MERIDIAN не разрешена: создание, сохранение и удаление — 501."""
+    from app.api.v1.products import create_product, delete_product, save_product
+    from app.schemas.products import ProductCreateRequest, ProductSaveRequest
+
+    with pytest.raises(HTTPException) as create_err:
+        create_product(ProductCreateRequest(primary_code="NEW-1"))
+    assert create_err.value.status_code == 501
+    assert "не разрешена" in create_err.value.detail
+
+    with pytest.raises(HTTPException) as save_err:
+        save_product(5, ProductSaveRequest())
+    assert save_err.value.status_code == 501
+    assert "не разрешена" in save_err.value.detail
+
+    with pytest.raises(HTTPException) as delete_err:
+        delete_product(5)
+    assert delete_err.value.status_code == 501
+
+
+def test_product_write_rejects_bad_id():
+    from app.api.v1.products import delete_product, save_product
+    from app.schemas.products import ProductSaveRequest
+
+    with pytest.raises(HTTPException) as save_err:
+        save_product(0, ProductSaveRequest())
+    assert save_err.value.status_code == 422
+    with pytest.raises(HTTPException) as delete_err:
+        delete_product(0)
+    assert delete_err.value.status_code == 422

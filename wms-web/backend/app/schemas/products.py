@@ -62,6 +62,7 @@ class ProductDictionaries(BaseModel):
     item_types: list[DictionaryOption]
     product_attributes: list[ProductAttributeDictionary]
     stock_attributes: list[DictionaryOption]
+    barcode_types: list[DictionaryOption]
 
 
 class SupplierOut(BaseModel):
@@ -170,6 +171,7 @@ class ProductValidation(BaseModel):
 
 class ProductOwnerRow(BaseModel):
     id: int
+    depositor_id: int
     label: str
 
 
@@ -187,6 +189,7 @@ class ProductLSRow(BaseModel):
     po_lead_time: int | None
     replenishment_qty: float | None
     replenishment_unit: str | None
+    replenishment_unit_id: int | None
 
 
 class ProductUnitRow(BaseModel):
@@ -199,6 +202,7 @@ class ProductUnitRow(BaseModel):
 
 class ProductAttributeRow(BaseModel):
     id: int
+    attribute_id: int | None
     code: str | None
     label: str | None
     value: str | None
@@ -210,6 +214,7 @@ class ProductAttributeRow(BaseModel):
 
 class ProductStockAttributeRow(BaseModel):
     id: int
+    attribute_id: int | None
     code: str | None
     label: str | None
     multiple_values: bool
@@ -225,6 +230,8 @@ class ProductStockAttributeRow(BaseModel):
 class ProductBarcodeRow(BaseModel):
     id: int
     barcode: str | None
+    barcode_type_id: int | None
+    unit_id: int | None
     unit: str | None
     barcode_type: str | None
     multiplier: int | None
@@ -256,6 +263,48 @@ class ProductSubstituteRow(BaseModel):
     substitute_qty: float | None
     priority: int | None
     use_attributes: bool
+
+
+class ProductSaveRequest(BaseModel):
+    """Тело сохранения карточки товара: только поля со статусом edit из спецификации.
+
+    Эндпоинт сохранения пока возвращает 501: запись в LV_MERIDIAN не разрешена и
+    хранимой процедуры вендора для товара нет. Схема нужна, чтобы форма могла
+    отправить данные и получить понятный отказ.
+    """
+
+    primary_code: str | None = Field(default=None, max_length=40)
+    secondary_code: str | None = Field(default=None, max_length=50)
+    description: str | None = Field(default=None, max_length=256)
+    short_description: str | None = Field(default=None, max_length=50)
+    item_type_id: int | None = Field(default=None, ge=1)
+    template_id: int | None = Field(default=None, ge=1)
+    inactive: bool = False
+    lot_controlled: bool = False
+    variant_controlled: bool = False
+    var_code_generate: bool = False
+    allow_free_stock_attr: bool = False
+    no_account_stock: bool = False
+    packing_material: bool = False
+    keep_kit_inv: bool = False
+    allocate_qc_stock: bool = False
+    use_ext_inv: bool = False
+    use_whole_unit: bool = False
+    bond: bool = False
+    keep_pick_tasks_in_su: bool = False
+    put_by_fifo: bool = False
+    try_put_in_picking_sector: bool = False
+    merge_dif_alt_qty: bool = False
+    lot_formula: str | None = Field(default=None, max_length=128)
+    validation: str | None = Field(default=None, max_length=4000)
+    use_local_validation: bool = False
+    owners: list[int] = Field(default_factory=list)
+
+
+class ProductCreateRequest(ProductSaveRequest):
+    """Создание товара: к полям сохранения добавляется код товара."""
+
+    primary_code: str = Field(min_length=1, max_length=40)
 
 
 class ProductDetailResponse(BaseModel):

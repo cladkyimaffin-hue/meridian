@@ -99,6 +99,7 @@ export interface ProductDictionaries {
   item_types: DictionaryOption[];
   product_attributes: ProductAttributeDictionary[];
   stock_attributes: DictionaryOption[];
+  barcode_types: DictionaryOption[];
 }
 
 export interface SupplierOut {
@@ -203,6 +204,7 @@ export interface ProductDetailLSRow {
   po_lead_time: number | null;
   replenishment_qty: number | null;
   replenishment_unit: string | null;
+  replenishment_unit_id: number | null;
 }
 
 export interface ProductUnitRow {
@@ -215,6 +217,7 @@ export interface ProductUnitRow {
 
 export interface ProductAttributeRow {
   id: number;
+  attribute_id: number | null;
   code: string | null;
   label: string | null;
   value: string | null;
@@ -226,6 +229,7 @@ export interface ProductAttributeRow {
 
 export interface ProductStockAttributeRow {
   id: number;
+  attribute_id: number | null;
   code: string | null;
   label: string | null;
   multiple_values: boolean;
@@ -241,6 +245,8 @@ export interface ProductStockAttributeRow {
 export interface ProductBarcodeRow {
   id: number;
   barcode: string | null;
+  barcode_type_id: number | null;
+  unit_id: number | null;
   unit: string | null;
   barcode_type: string | null;
   multiplier: number | null;
@@ -279,7 +285,7 @@ export interface ProductDetail {
   extra: ProductDetailExtra;
   formula: { lot_formula: string | null; lot_seq: number | null; lot_last_seq_ref_val: string | null };
   validation: { script: string | null; use_local: boolean };
-  owners: Array<{ id: number; label: string }>;
+  owners: Array<{ id: number; depositor_id: number; label: string }>;
   ls_rows: ProductDetailLSRow[];
   units: ProductUnitRow[];
   attributes: ProductAttributeRow[];
@@ -288,6 +294,36 @@ export interface ProductDetail {
   suppliers: ProductSupplierRow[];
   bonds: ProductBondRow[];
   substitutes: ProductSubstituteRow[];
+}
+
+// Поля карточки со статусом edit из спецификации главы 1.
+export interface ProductSavePayload {
+  primary_code: string | null;
+  secondary_code: string | null;
+  description: string | null;
+  short_description: string | null;
+  item_type_id: number | null;
+  template_id: number | null;
+  inactive: boolean;
+  lot_controlled: boolean;
+  variant_controlled: boolean;
+  var_code_generate: boolean;
+  allow_free_stock_attr: boolean;
+  no_account_stock: boolean;
+  packing_material: boolean;
+  keep_kit_inv: boolean;
+  allocate_qc_stock: boolean;
+  use_ext_inv: boolean;
+  use_whole_unit: boolean;
+  bond: boolean;
+  keep_pick_tasks_in_su: boolean;
+  put_by_fifo: boolean;
+  try_put_in_picking_sector: boolean;
+  merge_dif_alt_qty: boolean;
+  lot_formula: string | null;
+  validation: string | null;
+  use_local_validation: boolean;
+  owners: number[];
 }
 
 async function parseErrorDetail(response: Response): Promise<string> {
@@ -418,6 +454,36 @@ export async function fetchProductDetail(prd_id: number): Promise<ProductDetail>
   const response = await fetch(`/api/products/${prd_id}`, { credentials: "include" });
   if (!response.ok) throw new Error(await parseErrorDetail(response));
   return response.json();
+}
+
+// Сохранение карточки. Запись в LV_MERIDIAN пока не разрешена: сервер отвечает
+// 501 с текстом причины, ошибка показывается в карточке.
+export async function saveProduct(prd_id: number, payload: ProductSavePayload): Promise<void> {
+  const response = await fetch(`/api/products/${prd_id}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw new Error(await parseErrorDetail(response));
+}
+
+export async function createProduct(payload: ProductSavePayload): Promise<void> {
+  const response = await fetch("/api/products", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw new Error(await parseErrorDetail(response));
+}
+
+export async function deleteProduct(prd_id: number): Promise<void> {
+  const response = await fetch(`/api/products/${prd_id}`, {
+    method: "DELETE",
+    credentials: "include",
+  });
+  if (!response.ok) throw new Error(await parseErrorDetail(response));
 }
 
 export async function fetchSuppliers(

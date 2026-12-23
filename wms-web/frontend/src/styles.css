@@ -2397,3 +2397,14 @@ body.ps-resizing {
   pointer-events: auto;
   cursor: pointer;
 }
+
+/* Карточка «Товар - Управление»: подсказка под таблицей */
+.pc-hint {
+  margin: 6px 0 0;
+  font-size: 11px;
+  color: #5a6b7e;
+}
+
+.pc-table .ps-input {
+  min-width: 90px;
+}

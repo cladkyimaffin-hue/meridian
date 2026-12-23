@@ -36,9 +36,11 @@ from app.repositories.products_repo import (
 from app.schemas.products import (
     AttributeFilter,
     DepositorListResponse,
+    ProductCreateRequest,
     ProductDetailResponse,
     ProductDictionaries,
     ProductListResponse,
+    ProductSaveRequest,
     StockAttributeFilter,
     SupplierListResponse,
     UnitListResponse,
@@ -251,3 +253,37 @@ def get_product(product_id: int, conn=Depends(get_product_conn)) -> ProductDetai
     if data is None:
         raise HTTPException(status_code=404, detail="Товар не найден")
     return ProductDetailResponse(**data)
+
+
+# --- Сохранение (ещё не реализовано) ---
+#
+# Поля карточки активны, но запись в LV_MERIDIAN запрещена: нет решения
+# администратора в docs/DECISIONS.md и нет хранимой процедуры вендора для
+# товара (routines.csv). Прямые INSERT/UPDATE в LV_* не делаем.
+
+_SAVE_DISABLED = (
+    "Сохранение товара не реализовано: запись в LV_MERIDIAN не разрешена. "
+    "Нужны решение администратора и хранимая процедура вендора."
+)
+
+
+@router.post("/products", status_code=501)
+def create_product(payload: ProductCreateRequest) -> None:
+    """Создание товара: отказ 501, пока запись не разрешена."""
+    raise HTTPException(status_code=501, detail=_SAVE_DISABLED)
+
+
+@router.put("/products/{product_id}", status_code=501)
+def save_product(product_id: int, payload: ProductSaveRequest) -> None:
+    """Сохранение карточки товара: отказ 501, пока запись не разрешена."""
+    if product_id < 1:
+        raise HTTPException(status_code=422, detail="Некорректный идентификатор товара")
+    raise HTTPException(status_code=501, detail=_SAVE_DISABLED)
+
+
+@router.delete("/products/{product_id}", status_code=501)
+def delete_product(product_id: int) -> None:
+    """Удаление товара: отказ 501, пока запись не разрешена."""
+    if product_id < 1:
+        raise HTTPException(status_code=422, detail="Некорректный идентификатор товара")
+    raise HTTPException(status_code=501, detail=_SAVE_DISABLED)

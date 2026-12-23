@@ -1,5 +1,17 @@
-import { useEffect, useState } from "react";
-import { fetchProductDetail, type ProductDetail } from "./api";
+import { useEffect, useMemo, useState } from "react";
+import {
+  createProduct,
+  deleteProduct,
+  fetchDictionaries,
+  fetchProductDetail,
+  saveProduct,
+  type DictionaryOption,
+  type ProductDetail,
+  type ProductDetailGeneral,
+  type ProductDetailExtra,
+  type ProductDictionaries,
+  type ProductSavePayload,
+} from "./api";
 import {
   DeleteIcon,
   ExitIcon,
@@ -38,34 +50,178 @@ function text(value: string | number | null | undefined): string {
   return value === null || value === undefined ? "" : String(value);
 }
 
-function Row({
+function toNumber(value: string): number | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const parsed = Number(trimmed.replace(",", "."));
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+// Поля карточки: статусы взяты из docs/…/AGENT-EDITABLE-vs-DISPLAY.md, глава 1.
+// edit / edit (FK) / edit (flag) / edit (таблица) — активные элементы ввода.
+// create-only, computed, readonly — только показ или disabled.
+// saving: запись в LV_MERIDIAN пока не разрешена, PUT/POST/DELETE возвращают 501.
+
+function Field({
   label,
   value,
+  onChange,
   width,
+  disabled,
+  readOnly,
+  hint,
 }: {
   label: string;
   value: string | number | null | undefined;
+  onChange: (value: string) => void;
   width?: number;
+  disabled?: boolean;
+  readOnly?: boolean;
+  hint?: string;
 }) {
   return (
-    <label className="pc-field" style={width ? { width } : undefined}>
+    <label className="pc-field" style={width ? { width } : undefined} title={hint}>
       <span className="ps-label">{label}</span>
-      <input className="ps-input" value={text(value)} readOnly tabIndex={-1} />
+      <input
+        className="ps-input"
+        value={text(value)}
+        readOnly={readOnly}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value)}
+      />
     </label>
   );
 }
 
-function Flag({ label, checked }: { label: string; checked: boolean }) {
+function NumberField({
+  label,
+  value,
+  onChange,
+  width,
+  disabled,
+  hint,
+}: {
+  label: string;
+  value: number | null | undefined;
+  onChange: (value: number | null) => void;
+  width?: number;
+  disabled?: boolean;
+  hint?: string;
+}) {
   return (
-    <label className="ps-check pc-flag">
-      <input type="checkbox" checked={checked} readOnly disabled tabIndex={-1} />
+    <label className="pc-field" style={width ? { width } : undefined} title={hint}>
+      <span className="ps-label">{label}</span>
+      <input
+        className="ps-input"
+        type="number"
+        value={text(value)}
+        disabled={disabled}
+        onChange={(event) => onChange(toNumber(event.target.value))}
+      />
+    </label>
+  );
+}
+
+function SelectField({
+  label,
+  value,
+  options,
+  onChange,
+  width,
+  disabled,
+  emptyLabel = "—",
+  hint,
+}: {
+  label: string;
+  value: number | null | undefined;
+  options: DictionaryOption[];
+  onChange: (value: number | null) => void;
+  width?: number;
+  disabled?: boolean;
+  emptyLabel?: string;
+  hint?: string;
+}) {
+  return (
+    <label className="pc-field" style={width ? { width } : undefined} title={hint}>
+      <span className="ps-label">{label}</span>
+      <select
+        className="ps-input"
+        value={value === null || value === undefined ? "" : String(value)}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value ? Number(event.target.value) : null)}
+      >
+        <option value="">{emptyLabel}</option>
+        {options.map((option) => (
+          <option key={option.id} value={option.id}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function Flag({
+  label,
+  checked,
+  onChange,
+  disabled,
+  hint,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  disabled?: boolean;
+  hint?: string;
+}) {
+  return (
+    <label className="ps-check pc-flag" title={hint}>
+      <input
+        type="checkbox"
+        checked={checked}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.checked)}
+      />
       <span>{label}</span>
     </label>
   );
 }
 
-// Экран «Товар - Управление» (только чтение): карточка товара с восемью
-// вкладками, как в LVision. Открывается двойным щелчком по строке поиска.
+function payloadFrom(detail: ProductDetail): ProductSavePayload {
+  const g = detail.general;
+  return {
+    primary_code: g.primary_code,
+    secondary_code: g.secondary_code,
+    description: g.description,
+    short_description: g.short_description,
+    item_type_id: g.item_type_id,
+    template_id: g.template_id,
+    inactive: g.inactive,
+    lot_controlled: g.lot_controlled,
+    variant_controlled: g.variant_controlled,
+    var_code_generate: g.var_code_generate,
+    allow_free_stock_attr: g.allow_free_stock_attr,
+    no_account_stock: g.no_account_stock,
+    packing_material: g.packing_material,
+    keep_kit_inv: g.keep_kit_inv,
+    allocate_qc_stock: g.allocate_qc_stock,
+    use_ext_inv: g.use_ext_inv,
+    use_whole_unit: g.use_whole_unit,
+    bond: g.bond,
+    keep_pick_tasks_in_su: detail.extra.keep_pick_tasks_in_su,
+    put_by_fifo: detail.extra.put_by_fifo,
+    try_put_in_picking_sector: detail.extra.try_put_in_picking_sector,
+    merge_dif_alt_qty: detail.extra.merge_dif_alt_qty,
+    lot_formula: detail.formula.lot_formula,
+    validation: detail.validation.script,
+    use_local_validation: detail.validation.use_local,
+    owners: detail.owners.map((owner) => owner.depositor_id),
+  };
+}
+
+// Экран «Товар - Управление»: карточка товара с восемью вкладками.
+// Открывается двойным щелчком по строке поиска. Поля со статусом edit активны;
+// сохранение в LV_MERIDIAN ещё не разрешено, поэтому сервер отвечает 501.
 export default function ProductCardScreen({
   productId,
   onClose,
@@ -75,17 +231,23 @@ export default function ProductCardScreen({
 }) {
   const [activeTab, setActiveTab] = useState<CardTab>("general");
   const [detail, setDetail] = useState<ProductDetail | null>(null);
+  const [dictionaries, setDictionaries] = useState<ProductDictionaries | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    fetchProductDetail(productId)
-      .then((data) => {
-        if (!cancelled) setDetail(data);
+    Promise.all([fetchProductDetail(productId), fetchDictionaries()])
+      .then(([card, dicts]) => {
+        if (cancelled) return;
+        setDetail(card);
+        setDictionaries(dicts);
+        setDirty(false);
       })
       .catch((err) => {
         if (!cancelled) setError(errorText(err, "Не удалось загрузить карточку товара"));
@@ -96,89 +258,430 @@ export default function ProductCardScreen({
     return () => {
       cancelled = true;
     };
-  }, [productId]);
+  }, [productId, reloadKey]);
 
-  const general = detail?.general;
+  const unitOptions = useMemo<DictionaryOption[]>(
+    () =>
+      (detail?.units ?? []).map((unit) => ({
+        id: unit.id,
+        label: unit.label ? `${text(unit.code)} - ${unit.label}` : text(unit.code),
+      })),
+    [detail]
+  );
 
-  function explainReadOnly(action: string) {
-    setNotice(`«${action}»: изменение товара в wms-web недоступно — база только для чтения.`);
+  function updateGeneral<K extends keyof ProductDetailGeneral>(
+    key: K,
+    value: ProductDetailGeneral[K]
+  ) {
+    setDetail((current) =>
+      current ? { ...current, general: { ...current.general, [key]: value } } : current
+    );
+    setDirty(true);
+  }
+
+  function updateExtra<K extends keyof ProductDetailExtra>(key: K, value: ProductDetailExtra[K]) {
+    setDetail((current) =>
+      current ? { ...current, extra: { ...current.extra, [key]: value } } : current
+    );
+    setDirty(true);
+  }
+
+  function updateLsRow(index: number, patch: Partial<ProductDetail["ls_rows"][number]>) {
+    setDetail((current) => {
+      if (!current) return current;
+      const rows = current.ls_rows.map((row, rowIndex) =>
+        rowIndex === index ? { ...row, ...patch } : row
+      );
+      return { ...current, ls_rows: rows };
+    });
+    setDirty(true);
+  }
+
+  function updateAttribute(
+    index: number,
+    patch: Partial<ProductDetail["attributes"][number]>
+  ) {
+    setDetail((current) => {
+      if (!current) return current;
+      const rows = current.attributes.map((row, rowIndex) =>
+        rowIndex === index ? { ...row, ...patch } : row
+      );
+      return { ...current, attributes: rows };
+    });
+    setDirty(true);
+  }
+
+  function updateStockAttribute(
+    index: number,
+    patch: Partial<ProductDetail["stock_attributes"][number]>
+  ) {
+    setDetail((current) => {
+      if (!current) return current;
+      const rows = current.stock_attributes.map((row, rowIndex) =>
+        rowIndex === index ? { ...row, ...patch } : row
+      );
+      return { ...current, stock_attributes: rows };
+    });
+    setDirty(true);
+  }
+
+  function updateBarcode(index: number, patch: Partial<ProductDetail["barcodes"][number]>) {
+    setDetail((current) => {
+      if (!current) return current;
+      const rows = current.barcodes.map((row, rowIndex) =>
+        rowIndex === index ? { ...row, ...patch } : row
+      );
+      return { ...current, barcodes: rows };
+    });
+    setDirty(true);
+  }
+
+  function addOwner() {
+    const options = dictionaries?.depositors ?? [];
+    if (options.length === 0) {
+      setNotice("Справочник владельцев пуст");
+      return;
+    }
+    setDetail((current) => {
+      if (!current) return current;
+      const used = new Set(current.owners.map((owner) => owner.depositor_id));
+      const free = options.find((option) => !used.has(option.id)) ?? options[0];
+      const last = current.owners[current.owners.length - 1];
+      const nextId = (last?.id ?? 0) - 1;
+      return {
+        ...current,
+        owners: [...current.owners, { id: nextId, depositor_id: free.id, label: free.label }],
+      };
+    });
+    setDirty(true);
+  }
+
+  function changeOwner(index: number, depositorId: number | null) {
+    const option = (dictionaries?.depositors ?? []).find((item) => item.id === depositorId);
+    setDetail((current) => {
+      if (!current) return current;
+      const rows = current.owners.map((row, rowIndex) =>
+        rowIndex === index
+          ? { ...row, depositor_id: depositorId ?? 0, label: option?.label ?? "" }
+          : row
+      );
+      return { ...current, owners: rows };
+    });
+    setDirty(true);
+  }
+
+  function removeOwner(index: number) {
+    setDetail((current) =>
+      current
+        ? { ...current, owners: current.owners.filter((_, rowIndex) => rowIndex !== index) }
+        : current
+    );
+    setDirty(true);
+  }
+
+  function addRow(kind: "attributes" | "stock_attributes" | "barcodes") {
+    setDetail((current) => {
+      if (!current) return current;
+      const nextId = -Date.now();
+      if (kind === "attributes") {
+        const attribute = dictionaries?.product_attributes[0];
+        return {
+          ...current,
+          attributes: [
+            ...current.attributes,
+            {
+              id: nextId,
+              attribute_id: attribute?.id ?? null,
+              code: null,
+              label: attribute?.label ?? null,
+              value: "",
+              value_label: null,
+              order: null,
+              required_for_storage: false,
+              not_for_putting: false,
+            },
+          ],
+        };
+      }
+      if (kind === "stock_attributes") {
+        const attribute = dictionaries?.stock_attributes[0];
+        return {
+          ...current,
+          stock_attributes: [
+            ...current.stock_attributes,
+            {
+              id: nextId,
+              attribute_id: attribute?.id ?? null,
+              code: null,
+              label: attribute?.label ?? null,
+              multiple_values: false,
+              unique_per_cu: false,
+              use_in_variant: false,
+              use_in_lot: false,
+              use_in_inv: false,
+              use_in_extra_inv: false,
+              order_preference: false,
+              policy_priority: null,
+            },
+          ],
+        };
+      }
+      return {
+        ...current,
+        barcodes: [
+          ...current.barcodes,
+          {
+            id: nextId,
+            barcode: "",
+            barcode_type_id: null,
+            unit_id: null,
+            unit: null,
+            barcode_type: null,
+            multiplier: 1,
+            memo: null,
+            use_in_cont_label: false,
+          },
+        ],
+      };
+    });
+    setDirty(true);
+  }
+
+  function removeRow(
+    kind: "attributes" | "stock_attributes" | "barcodes",
+    index: number
+  ) {
+    setDetail((current) => {
+      if (!current) return current;
+      if (kind === "attributes") {
+        return { ...current, attributes: current.attributes.filter((_, i) => i !== index) };
+      }
+      if (kind === "stock_attributes") {
+        return {
+          ...current,
+          stock_attributes: current.stock_attributes.filter((_, i) => i !== index),
+        };
+      }
+      return { ...current, barcodes: current.barcodes.filter((_, i) => i !== index) };
+    });
+    setDirty(true);
+  }
+
+  async function handleSave() {
+    if (!detail) return;
+    if (detail.general.prd_id <= 0) {
+      try {
+        await createProduct({ ...payloadFrom(detail), primary_code: detail.general.primary_code ?? "" });
+      } catch (err) {
+        setNotice(errorText(err, "Не удалось создать товар"));
+      }
+      return;
+    }
+    try {
+      await saveProduct(detail.general.prd_id, payloadFrom(detail));
+      setNotice("Карточка сохранена");
+      setDirty(false);
+    } catch (err) {
+      setNotice(errorText(err, "Не удалось сохранить карточку"));
+    }
+  }
+
+  async function handleDelete() {
+    if (!detail) return;
+    try {
+      await deleteProduct(detail.general.prd_id);
+      setNotice("Товар удалён");
+    } catch (err) {
+      setNotice(errorText(err, "Не удалось удалить товар"));
+    }
+  }
+
+  function handleReset() {
+    setReloadKey((key) => key + 1);
+    setNotice(null);
   }
 
   function renderGeneral() {
-    if (!general) return null;
+    if (!detail) return null;
+    const general = detail.general;
+    const depositorOptions = dictionaries?.depositors ?? [];
     return (
       <div className="pc-tab-body">
         <div className="pc-grid-3">
-          <Row label="Код" value={general.primary_code} width={200} />
-          <Row label="Альтернативный код" value={general.secondary_code} width={200} />
-          <label className="pc-field pc-field--grow">
-            <span className="ps-label">Шаблон товара</span>
-            <input className="ps-input" value={text(general.item_template)} readOnly tabIndex={-1} />
-          </label>
+          <Field
+            label="Код"
+            value={general.primary_code}
+            width={200}
+            onChange={(value) => updateGeneral("primary_code", value || null)}
+          />
+          <Field
+            label="Альтернативный код"
+            value={general.secondary_code}
+            width={200}
+            onChange={(value) => updateGeneral("secondary_code", value || null)}
+          />
+          <SelectField
+            label="Шаблон товара"
+            value={general.template_id}
+            options={dictionaries?.templates ?? []}
+            disabled
+            hint="Используется только при создании записи"
+            onChange={(value) => updateGeneral("template_id", value)}
+          />
         </div>
         <div className="pc-grid-2">
-          <Row label="Описание" value={general.description} width={280} />
+          <Field
+            label="Описание"
+            value={general.description}
+            width={280}
+            onChange={(value) => updateGeneral("description", value || null)}
+          />
           <div className="pc-inline">
-            <label className="ps-check pc-flag">
-              <input type="checkbox" checked={general.template_flag} readOnly disabled tabIndex={-1} />
-              <span>Товарный шаблон</span>
-            </label>
-            <input className="ps-input pc-wide" value={text(general.product_template)} readOnly tabIndex={-1} />
+            <Flag
+              label="Товарный шаблон"
+              checked={general.template_flag}
+              onChange={(checked) => updateGeneral("template_flag", checked)}
+            />
+            <input
+              className="ps-input pc-wide"
+              value={text(general.product_template)}
+              readOnly
+              tabIndex={-1}
+            />
           </div>
         </div>
         <div className="pc-grid-2">
-          <Row label="Краткое описание" value={general.short_description} width={280} />
+          <Field
+            label="Краткое описание"
+            value={general.short_description}
+            width={280}
+            onChange={(value) => updateGeneral("short_description", value || null)}
+          />
           <div />
         </div>
         <div className="pc-grid-3 pc-grid-3--top">
           <div className="pc-column">
-            <Row label="Тип товара" value={general.item_type} width={280} />
-            {/* Сверено с LVision по товару PRDTEST004 (prd_ID=5, те же данные):
-                «Только детальное представление» — не отдельная колонка, а состояние,
-                когда оба уровня (prd_UseWholeUnitLED и prd_UseExtInvLED) выключены
-                (руководство, гл. 1 и гл. 4). «Контроль по аналитическому представлению»
-                = prd_UseExtInvLED. «Не резервировать товар на контроль качества» в
-                LVision отмечен при prd_AllocateQCStockLED = 1 — значит значение
-                колонки в этой базе хранится в смысле «не резервировать». */}
-            <Flag
-              label="Только детальное представление"
-              checked={!general.use_whole_unit && !general.use_ext_inv}
+            <SelectField
+              label="Тип товара"
+              value={general.item_type_id}
+              options={dictionaries?.item_types ?? []}
+              width={280}
+              onChange={(value) => updateGeneral("item_type_id", value)}
             />
-            <Flag label="Контроль по аналитическому представлению" checked={general.use_ext_inv} />
-            <Flag label="Не резервировать товар на контроль качества" checked={general.allocate_qc_stock} />
-            <Flag label="Комплекты товаров (наборы)" checked={general.keep_kit_inv} />
-            <Flag label="Исключить из учтенного запаса" checked={general.no_account_stock} />
+            <Flag
+              label="Детальный уровень запаса"
+              checked={general.use_whole_unit}
+              onChange={(checked) => updateGeneral("use_whole_unit", checked)}
+            />
+            <Flag
+              label="Контроль по аналитическому представлению"
+              checked={general.use_ext_inv}
+              onChange={(checked) => updateGeneral("use_ext_inv", checked)}
+            />
+            <Flag
+              label="Не резервировать товар на контроль качества"
+              checked={general.allocate_qc_stock}
+              onChange={(checked) => updateGeneral("allocate_qc_stock", checked)}
+            />
+            <Flag
+              label="Комплекты товаров (наборы)"
+              checked={general.keep_kit_inv}
+              onChange={(checked) => updateGeneral("keep_kit_inv", checked)}
+            />
+            <Flag
+              label="Исключить из учтенного запаса"
+              checked={general.no_account_stock}
+              onChange={(checked) => updateGeneral("no_account_stock", checked)}
+            />
           </div>
           <div className="pc-column">
-            <span className="ps-label">&nbsp;</span>
-            <Flag label="Упаковочный материал" checked={general.packing_material} />
-            <Flag label="Неактивный" checked={general.inactive} />
-            <Flag label="Возвращаемый" checked={general.bond} />
-            <Flag label="Разрешить свободные атрибуты" checked={general.allow_free_stock_attr} />
-            <Flag label="Контроль номеров партий" checked={general.lot_controlled} />
-            <Flag label="Контроль вариантов" checked={general.variant_controlled} />
-            <Flag label="Автоматически генерировать код вариантов" checked={general.var_code_generate} />
-            <Row label="Счетчик вариантов" value={general.variant_seq} width={200} />
+            <Flag
+              label="Упаковочный материал"
+              checked={general.packing_material}
+              onChange={(checked) => updateGeneral("packing_material", checked)}
+            />
+            <Flag
+              label="Неактивный"
+              checked={general.inactive}
+              onChange={(checked) => updateGeneral("inactive", checked)}
+            />
+            <Flag
+              label="Возвращаемый"
+              checked={general.bond}
+              onChange={(checked) => updateGeneral("bond", checked)}
+            />
+            <Flag
+              label="Разрешить свободные атрибуты"
+              checked={general.allow_free_stock_attr}
+              onChange={(checked) => updateGeneral("allow_free_stock_attr", checked)}
+            />
+            <Flag
+              label="Контроль номеров партий"
+              checked={general.lot_controlled}
+              onChange={(checked) => updateGeneral("lot_controlled", checked)}
+            />
+            <Flag
+              label="Контроль вариантов"
+              checked={general.variant_controlled}
+              onChange={(checked) => updateGeneral("variant_controlled", checked)}
+            />
+            <Flag
+              label="Автоматически генерировать код вариантов"
+              checked={general.var_code_generate}
+              onChange={(checked) => updateGeneral("var_code_generate", checked)}
+            />
+            <Field label="Счетчик вариантов" value={general.variant_seq} width={200} readOnly onChange={() => undefined} />
           </div>
         </div>
         <div className="pc-section">
           <div className="pc-section__title">Владельцы товара</div>
+          <div className="pc-inline pc-inline--gap">
+            <button type="button" className="pc-button" onClick={addOwner}>
+              Добавить владельца
+            </button>
+          </div>
           <div className="pc-table-wrap">
             <table className="pc-table" aria-label="Владельцы товара">
               <thead>
                 <tr>
                   <th>Владельцы товара</th>
+                  <th className="pc-table__num">&nbsp;</th>
                 </tr>
               </thead>
               <tbody>
                 {detail.owners.length === 0 && (
                   <tr>
-                    <td className="pc-table__empty">Нет записей</td>
+                    <td className="pc-table__empty" colSpan={2}>
+                      Нет записей
+                    </td>
                   </tr>
                 )}
-                {detail.owners.map((owner) => (
+                {detail.owners.map((owner, index) => (
                   <tr key={owner.id}>
-                    <td>{owner.label}</td>
+                    <td>
+                      <select
+                        className="ps-input"
+                        value={owner.depositor_id}
+                        onChange={(event) => changeOwner(index, Number(event.target.value))}
+                      >
+                        <option value="">—</option>
+                        {depositorOptions.map((option) => (
+                          <option key={option.id} value={option.id}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className="pc-table__num">
+                      <button
+                        type="button"
+                        className="pc-button"
+                        onClick={() => removeOwner(index)}
+                        aria-label="Удалить владельца"
+                      >
+                        ×
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -196,10 +699,26 @@ export default function ProductCardScreen({
       <div className="pc-tab-body">
         <div className="pc-grid-2 pc-grid-2--wide">
           <div className="pc-column">
-            <Flag label="Сохранять задания отбора в единицах отгрузки (SU)" checked={extra.keep_pick_tasks_in_su} />
-            <Flag label="Размещать с учетом FIFO" checked={extra.put_by_fifo} />
-            <Flag label="Размещать в зону ячеек отбора" checked={extra.try_put_in_picking_sector} />
-            <Flag label="Игнорировать альтернативные единицы при слиянии запаса" checked={extra.merge_dif_alt_qty} />
+            <Flag
+              label="Сохранять задания отбора в единицах отгрузки (SU)"
+              checked={extra.keep_pick_tasks_in_su}
+              onChange={(checked) => updateExtra("keep_pick_tasks_in_su", checked)}
+            />
+            <Flag
+              label="Размещать с учетом FIFO"
+              checked={extra.put_by_fifo}
+              onChange={(checked) => updateExtra("put_by_fifo", checked)}
+            />
+            <Flag
+              label="Размещать в зону ячеек отбора"
+              checked={extra.try_put_in_picking_sector}
+              onChange={(checked) => updateExtra("try_put_in_picking_sector", checked)}
+            />
+            <Flag
+              label="Игнорировать альтернативные единицы при слиянии запаса"
+              checked={extra.merge_dif_alt_qty}
+              onChange={(checked) => updateExtra("merge_dif_alt_qty", checked)}
+            />
           </div>
         </div>
         <div className="pc-section">
@@ -210,7 +729,7 @@ export default function ProductCardScreen({
                 <tr>
                   <th>Складской комплекс</th>
                   <th>Отслеживание Сер. Номера</th>
-                  <th>Количество SN по верхнему типу упаковки</th>
+                  <th>SN по верхнему типу упаковки</th>
                   <th>Track SN by SSCC</th>
                   <th>Резервный запас</th>
                   <th>Процент блокирования</th>
@@ -229,19 +748,135 @@ export default function ProductCardScreen({
                     </td>
                   </tr>
                 )}
-                {detail.ls_rows.map((row) => (
+                {detail.ls_rows.map((row, index) => (
                   <tr key={row.id}>
-                    <td>{row.logistic_site}</td>
-                    <td className="pc-table__center">{row.track_serial ? "☑" : "☐"}</td>
-                    <td className="pc-table__center">{row.sn_top_pack ? "☑" : "☐"}</td>
-                    <td className="pc-table__center">{row.sn_per_sscc ? "☑" : "☐"}</td>
-                    <td className="pc-table__num">{text(row.safety_stock)}</td>
-                    <td className="pc-table__num">{text(row.retention_percent)}</td>
-                    <td className="pc-table__num">{text(row.ship_price)}</td>
-                    <td className="pc-table__num">{text(row.reorder_review_period)}</td>
-                    <td className="pc-table__num">{text(row.po_lead_time)}</td>
-                    <td>{text(row.replenishment_unit)}</td>
-                    <td className="pc-table__num">{text(row.replenishment_qty)}</td>
+                    <td>
+                      <select
+                        className="ps-input"
+                        value={row.logistic_site_id ?? ""}
+                        onChange={(event) =>
+                          updateLsRow(index, {
+                            logistic_site_id: event.target.value ? Number(event.target.value) : null,
+                          })
+                        }
+                      >
+                        <option value="">—</option>
+                        {(dictionaries?.logistic_sites ?? []).map((option) => (
+                          <option key={option.id} value={option.id}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className="pc-table__center">
+                      <input
+                        type="checkbox"
+                        checked={row.track_serial}
+                        onChange={(event) =>
+                          updateLsRow(index, { track_serial: event.target.checked })
+                        }
+                      />
+                    </td>
+                    <td className="pc-table__center">
+                      <input
+                        type="checkbox"
+                        checked={row.sn_top_pack}
+                        onChange={(event) =>
+                          updateLsRow(index, { sn_top_pack: event.target.checked })
+                        }
+                      />
+                    </td>
+                    <td className="pc-table__center">
+                      <input
+                        type="checkbox"
+                        checked={row.sn_per_sscc}
+                        onChange={(event) =>
+                          updateLsRow(index, { sn_per_sscc: event.target.checked })
+                        }
+                      />
+                    </td>
+                    <td>
+                      <input
+                        className="ps-input"
+                        type="number"
+                        value={text(row.safety_stock)}
+                        onChange={(event) =>
+                          updateLsRow(index, { safety_stock: toNumber(event.target.value) })
+                        }
+                      />
+                    </td>
+                    <td>
+                      <input
+                        className="ps-input"
+                        type="number"
+                        value={text(row.retention_percent)}
+                        onChange={(event) =>
+                          updateLsRow(index, { retention_percent: toNumber(event.target.value) })
+                        }
+                      />
+                    </td>
+                    <td>
+                      <input
+                        className="ps-input"
+                        type="number"
+                        value={text(row.ship_price)}
+                        onChange={(event) =>
+                          updateLsRow(index, { ship_price: toNumber(event.target.value) })
+                        }
+                      />
+                    </td>
+                    <td>
+                      <input
+                        className="ps-input"
+                        type="number"
+                        value={text(row.reorder_review_period)}
+                        onChange={(event) =>
+                          updateLsRow(index, {
+                            reorder_review_period: toNumber(event.target.value),
+                          })
+                        }
+                      />
+                    </td>
+                    <td>
+                      <input
+                        className="ps-input"
+                        type="number"
+                        value={text(row.po_lead_time)}
+                        onChange={(event) =>
+                          updateLsRow(index, { po_lead_time: toNumber(event.target.value) })
+                        }
+                      />
+                    </td>
+                    <td>
+                      <select
+                        className="ps-input"
+                        value={row.replenishment_unit_id ?? ""}
+                        onChange={(event) =>
+                          updateLsRow(index, {
+                            replenishment_unit_id: event.target.value
+                              ? Number(event.target.value)
+                              : null,
+                          })
+                        }
+                      >
+                        <option value="">—</option>
+                        {unitOptions.map((option) => (
+                          <option key={option.id} value={option.id}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <input
+                        className="ps-input"
+                        type="number"
+                        value={text(row.replenishment_qty)}
+                        onChange={(event) =>
+                          updateLsRow(index, { replenishment_qty: toNumber(event.target.value) })
+                        }
+                      />
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -258,7 +893,7 @@ export default function ProductCardScreen({
       <div className="pc-tab-body pc-tab-body--split">
         <div className="pc-tree">
           <div className="pc-tree__title">Иерархия типов упаковки</div>
-          <div className="pc-tree__item">{general?.primary_code ?? `#${productId}`}</div>
+          <div className="pc-tree__item">{detail.general.primary_code ?? `#${productId}`}</div>
         </div>
         <div className="pc-table-wrap pc-table-wrap--grow">
           <table className="pc-table" aria-label="Единицы измерения товара">
@@ -288,6 +923,10 @@ export default function ProductCardScreen({
               ))}
             </tbody>
           </table>
+          <p className="pc-hint">
+            Дерево и сводные таблицы — только просмотр (раздел 013). Форма «Единицы измерения -
+            Управление» в эту задачу не входит.
+          </p>
         </div>
       </div>
     );
@@ -295,52 +934,152 @@ export default function ProductCardScreen({
 
   function renderAttributes() {
     if (!detail) return null;
+    const attributeOptions = dictionaries?.product_attributes ?? [];
     return (
       <div className="pc-tab-body">
         <div className="pc-section">
           <div className="pc-section__title">Атрибуты</div>
+          <div className="pc-inline pc-inline--gap">
+            <button type="button" className="pc-button" onClick={() => addRow("attributes")}>
+              Добавить атрибут
+            </button>
+          </div>
           <div className="pc-table-wrap">
             <table className="pc-table" aria-label="Атрибуты товара">
               <thead>
                 <tr>
+                  <th>Название атрибута</th>
                   <th>Код</th>
-                  <th>Описание</th>
                   <th>Значение</th>
                   <th>Приоритеты</th>
-                  <th>Обязательный для хранения</th>
-                  <th>Не использовать для размещения</th>
+                  <th>Требуется для хранения</th>
+                  <th>Не использовать при размещении</th>
+                  <th>&nbsp;</th>
                 </tr>
               </thead>
               <tbody>
                 {detail.attributes.length === 0 && (
                   <tr>
-                    <td className="pc-table__empty" colSpan={6}>
+                    <td className="pc-table__empty" colSpan={7}>
                       Нет записей
                     </td>
                   </tr>
                 )}
-                {detail.attributes.map((row) => (
-                  <tr key={row.id}>
-                    <td>{text(row.code)}</td>
-                    <td>{text(row.label)}</td>
-                    <td>{row.value_label ? `${text(row.value)} - ${row.value_label}` : text(row.value)}</td>
-                    <td className="pc-table__num">{text(row.order)}</td>
-                    <td className="pc-table__center">{row.required_for_storage ? "☑" : "☐"}</td>
-                    <td className="pc-table__center">{row.not_for_putting ? "☑" : "☐"}</td>
-                  </tr>
-                ))}
+                {detail.attributes.map((row, index) => {
+                  const option = attributeOptions.find((item) => item.id === row.attribute_id);
+                  return (
+                    <tr key={row.id}>
+                      <td>
+                        <select
+                          className="ps-input"
+                          value={row.attribute_id ?? ""}
+                          onChange={(event) =>
+                            updateAttribute(index, {
+                              attribute_id: event.target.value
+                                ? Number(event.target.value)
+                                : null,
+                            })
+                          }
+                        >
+                          <option value="">—</option>
+                          {attributeOptions.map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.label}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td>{text(row.code)}</td>
+                      <td>
+                        {option && option.options.length > 0 ? (
+                          <select
+                            className="ps-input"
+                            value={text(row.value)}
+                            onChange={(event) =>
+                              updateAttribute(index, { value: event.target.value || null })
+                            }
+                          >
+                            <option value="">—</option>
+                            {option.options.map((item) => (
+                              <option key={item.value} value={item.value}>
+                                {item.label}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            className="ps-input"
+                            value={text(row.value)}
+                            onChange={(event) =>
+                              updateAttribute(index, { value: event.target.value || null })
+                            }
+                          />
+                        )}
+                      </td>
+                      <td>
+                        <input
+                          className="ps-input"
+                          type="number"
+                          value={text(row.order)}
+                          onChange={(event) =>
+                            updateAttribute(index, { order: toNumber(event.target.value) })
+                          }
+                        />
+                      </td>
+                      <td className="pc-table__center">
+                        <input
+                          type="checkbox"
+                          checked={row.required_for_storage}
+                          onChange={(event) =>
+                            updateAttribute(index, {
+                              required_for_storage: event.target.checked,
+                            })
+                          }
+                        />
+                      </td>
+                      <td className="pc-table__center">
+                        <input
+                          type="checkbox"
+                          checked={row.not_for_putting}
+                          onChange={(event) =>
+                            updateAttribute(index, { not_for_putting: event.target.checked })
+                          }
+                        />
+                      </td>
+                      <td className="pc-table__num">
+                        <button
+                          type="button"
+                          className="pc-button"
+                          onClick={() => removeRow("attributes", index)}
+                          aria-label="Удалить атрибут"
+                        >
+                          ×
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         </div>
         <div className="pc-section">
           <div className="pc-section__title">Атрибуты хранения</div>
+          <div className="pc-inline pc-inline--gap">
+            <button
+              type="button"
+              className="pc-button"
+              onClick={() => addRow("stock_attributes")}
+            >
+              Добавить атрибут хранения
+            </button>
+          </div>
           <div className="pc-table-wrap">
             <table className="pc-table" aria-label="Атрибуты хранения товара">
               <thead>
                 <tr>
+                  <th>Название атрибута</th>
                   <th>Код</th>
-                  <th>Описание</th>
                   <th>Допускается несколько значений</th>
                   <th>Уникальное для единицы</th>
                   <th>Использовать в вариантах</th>
@@ -348,27 +1087,116 @@ export default function ProductCardScreen({
                   <th>Использовать в учёте запаса</th>
                   <th>Использовать в расширенном учёте</th>
                   <th>Приоритеты</th>
+                  <th>&nbsp;</th>
                 </tr>
               </thead>
               <tbody>
                 {detail.stock_attributes.length === 0 && (
                   <tr>
-                    <td className="pc-table__empty" colSpan={9}>
+                    <td className="pc-table__empty" colSpan={10}>
                       Нет записей
                     </td>
                   </tr>
                 )}
-                {detail.stock_attributes.map((row) => (
+                {detail.stock_attributes.map((row, index) => (
                   <tr key={row.id}>
+                    <td>
+                      <select
+                        className="ps-input"
+                        value={row.attribute_id ?? ""}
+                        onChange={(event) =>
+                          updateStockAttribute(index, {
+                            attribute_id: event.target.value
+                              ? Number(event.target.value)
+                              : null,
+                          })
+                        }
+                      >
+                        <option value="">—</option>
+                        {(dictionaries?.stock_attributes ?? []).map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.label}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
                     <td>{text(row.code)}</td>
-                    <td>{text(row.label)}</td>
-                    <td className="pc-table__center">{row.multiple_values ? "☑" : "☐"}</td>
-                    <td className="pc-table__center">{row.unique_per_cu ? "☑" : "☐"}</td>
-                    <td className="pc-table__center">{row.use_in_variant ? "☑" : "☐"}</td>
-                    <td className="pc-table__center">{row.use_in_lot ? "☑" : "☐"}</td>
-                    <td className="pc-table__center">{row.use_in_inv ? "☑" : "☐"}</td>
-                    <td className="pc-table__center">{row.use_in_extra_inv ? "☑" : "☐"}</td>
-                    <td className="pc-table__num">{text(row.policy_priority)}</td>
+                    <td className="pc-table__center">
+                      <input
+                        type="checkbox"
+                        checked={row.multiple_values}
+                        onChange={(event) =>
+                          updateStockAttribute(index, { multiple_values: event.target.checked })
+                        }
+                      />
+                    </td>
+                    <td className="pc-table__center">
+                      <input
+                        type="checkbox"
+                        checked={row.unique_per_cu}
+                        onChange={(event) =>
+                          updateStockAttribute(index, { unique_per_cu: event.target.checked })
+                        }
+                      />
+                    </td>
+                    <td className="pc-table__center">
+                      <input
+                        type="checkbox"
+                        checked={row.use_in_variant}
+                        onChange={(event) =>
+                          updateStockAttribute(index, { use_in_variant: event.target.checked })
+                        }
+                      />
+                    </td>
+                    <td className="pc-table__center">
+                      <input
+                        type="checkbox"
+                        checked={row.use_in_lot}
+                        onChange={(event) =>
+                          updateStockAttribute(index, { use_in_lot: event.target.checked })
+                        }
+                      />
+                    </td>
+                    <td className="pc-table__center">
+                      <input
+                        type="checkbox"
+                        checked={row.use_in_inv}
+                        onChange={(event) =>
+                          updateStockAttribute(index, { use_in_inv: event.target.checked })
+                        }
+                      />
+                    </td>
+                    <td className="pc-table__center">
+                      <input
+                        type="checkbox"
+                        checked={row.use_in_extra_inv}
+                        onChange={(event) =>
+                          updateStockAttribute(index, { use_in_extra_inv: event.target.checked })
+                        }
+                      />
+                    </td>
+                    <td>
+                      <input
+                        className="ps-input"
+                        type="number"
+                        value={text(row.policy_priority)}
+                        onChange={(event) =>
+                          updateStockAttribute(index, {
+                            policy_priority: toNumber(event.target.value),
+                          })
+                        }
+                      />
+                    </td>
+                    <td className="pc-table__num">
+                      <button
+                        type="button"
+                        className="pc-button"
+                        onClick={() => removeRow("stock_attributes", index)}
+                        aria-label="Удалить атрибут хранения"
+                      >
+                        ×
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -385,6 +1213,11 @@ export default function ProductCardScreen({
       <div className="pc-tab-body">
         <div className="pc-section">
           <div className="pc-section__title">Штрихкоды</div>
+          <div className="pc-inline pc-inline--gap">
+            <button type="button" className="pc-button" onClick={() => addRow("barcodes")}>
+              Добавить штрихкод
+            </button>
+          </div>
           <div className="pc-table-wrap">
             <table className="pc-table" aria-label="Штрихкоды товара">
               <thead>
@@ -395,24 +1228,104 @@ export default function ProductCardScreen({
                   <th>Коэффициент</th>
                   <th>Примечание</th>
                   <th>Использовать в контейнере</th>
+                  <th>&nbsp;</th>
                 </tr>
               </thead>
               <tbody>
                 {detail.barcodes.length === 0 && (
                   <tr>
-                    <td className="pc-table__empty" colSpan={6}>
+                    <td className="pc-table__empty" colSpan={7}>
                       Нет записей
                     </td>
                   </tr>
                 )}
-                {detail.barcodes.map((row) => (
+                {detail.barcodes.map((row, index) => (
                   <tr key={row.id}>
-                    <td>{text(row.barcode)}</td>
-                    <td>{text(row.barcode_type)}</td>
-                    <td>{text(row.unit)}</td>
-                    <td className="pc-table__num">{text(row.multiplier)}</td>
-                    <td>{text(row.memo)}</td>
-                    <td className="pc-table__center">{row.use_in_cont_label ? "☑" : "☐"}</td>
+                    <td>
+                      <input
+                        className="ps-input"
+                        value={text(row.barcode)}
+                        onChange={(event) =>
+                          updateBarcode(index, { barcode: event.target.value || null })
+                        }
+                      />
+                    </td>
+                    <td>
+                      <select
+                        className="ps-input"
+                        value={row.barcode_type_id ?? ""}
+                        onChange={(event) =>
+                          updateBarcode(index, {
+                            barcode_type_id: event.target.value
+                              ? Number(event.target.value)
+                              : null,
+                          })
+                        }
+                      >
+                        <option value="">—</option>
+                        {(dictionaries?.barcode_types ?? []).map((option) => (
+                          <option key={option.id} value={option.id}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <select
+                        className="ps-input"
+                        value={row.unit_id ?? ""}
+                        onChange={(event) =>
+                          updateBarcode(index, {
+                            unit_id: event.target.value ? Number(event.target.value) : null,
+                          })
+                        }
+                      >
+                        <option value="">—</option>
+                        {unitOptions.map((option) => (
+                          <option key={option.id} value={option.id}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <input
+                        className="ps-input"
+                        type="number"
+                        value={text(row.multiplier)}
+                        onChange={(event) =>
+                          updateBarcode(index, { multiplier: toNumber(event.target.value) })
+                        }
+                      />
+                    </td>
+                    <td>
+                      <input
+                        className="ps-input"
+                        value={text(row.memo)}
+                        onChange={(event) =>
+                          updateBarcode(index, { memo: event.target.value || null })
+                        }
+                      />
+                    </td>
+                    <td className="pc-table__center">
+                      <input
+                        type="checkbox"
+                        checked={row.use_in_cont_label}
+                        onChange={(event) =>
+                          updateBarcode(index, { use_in_cont_label: event.target.checked })
+                        }
+                      />
+                    </td>
+                    <td className="pc-table__num">
+                      <button
+                        type="button"
+                        className="pc-button"
+                        onClick={() => removeRow("barcodes", index)}
+                        aria-label="Удалить штрихкод"
+                      >
+                        ×
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -448,6 +1361,9 @@ export default function ProductCardScreen({
               </tbody>
             </table>
           </div>
+          <p className="pc-hint">
+            Карточки поставщиков товара в руководстве (глава 1) нет: таблица только для чтения.
+          </p>
         </div>
       </div>
     );
@@ -458,20 +1374,36 @@ export default function ProductCardScreen({
     return (
       <div className="pc-tab-body">
         <div className="pc-inline pc-inline--gap">
-          <button type="button" className="pc-button" onClick={() => explainReadOnly("Сброс")}>
-            Сброс
-          </button>
-          <button type="button" className="pc-button" disabled>
-            Утверждение
-          </button>
-          <Flag label="Использовать локальные установки" checked={detail.validation.use_local} />
+          <Flag
+            label="Использовать локальные установки"
+            checked={detail.validation.use_local}
+            onChange={(checked) => {
+              setDetail((current) =>
+                current
+                  ? { ...current, validation: { ...current.validation, use_local: checked } }
+                  : current
+              );
+              setDirty(true);
+            }}
+          />
         </div>
         <textarea
           className="pc-textarea"
           aria-label="Скрипт проверки товара"
           value={text(detail.validation.script)}
-          readOnly
+          onChange={(event) => {
+            setDetail((current) =>
+              current
+                ? { ...current, validation: { ...current.validation, script: event.target.value } }
+                : current
+            );
+            setDirty(true);
+          }}
         />
+        <p className="pc-hint">
+          Поля скрипта в руководстве (016) не описаны: связь со столбцами prd_Validation и
+          prd_UseLocalValidationLED — INFERRED.
+        </p>
       </div>
     );
   }
@@ -545,6 +1477,9 @@ export default function ProductCardScreen({
               </tbody>
             </table>
           </div>
+          <p className="pc-hint">
+            Поля вкладки в руководстве (017) не описаны: таблицы только для чтения, TODO.
+          </p>
         </div>
       </div>
     );
@@ -554,9 +1489,49 @@ export default function ProductCardScreen({
     if (!detail) return null;
     return (
       <div className="pc-tab-body">
-        <Row label="Формула" value={detail.formula.lot_formula} />
-        <Row label="Счетчик" value={detail.formula.lot_seq} />
-        <Row label="Справочное значение счетчика" value={detail.formula.lot_last_seq_ref_val} />
+        <div className="pc-grid-3">
+          <Field
+            label="Формула"
+            value={detail.formula.lot_formula}
+            onChange={(value) => {
+              setDetail((current) =>
+                current
+                  ? { ...current, formula: { ...current.formula, lot_formula: value || null } }
+                  : current
+              );
+              setDirty(true);
+            }}
+          />
+          <NumberField
+            label="Счетчик"
+            value={detail.formula.lot_seq}
+            onChange={(value) => {
+              setDetail((current) =>
+                current ? { ...current, formula: { ...current.formula, lot_seq: value } } : current
+              );
+              setDirty(true);
+            }}
+          />
+          <Field
+            label="Справочное значение счетчика"
+            value={detail.formula.lot_last_seq_ref_val}
+            onChange={(value) => {
+              setDetail((current) =>
+                current
+                  ? {
+                      ...current,
+                      formula: { ...current.formula, lot_last_seq_ref_val: value || null },
+                    }
+                  : current
+              );
+              setDirty(true);
+            }}
+          />
+        </div>
+        <p className="pc-hint">
+          Поля вкладки в руководстве (018) не описаны: связь со столбцами prd_LotFormula,
+          prd_LotSeq, prd_LotLastSeqRefVal — INFERRED.
+        </p>
       </div>
     );
   }
@@ -564,6 +1539,7 @@ export default function ProductCardScreen({
   function renderTab() {
     if (loading && !detail) return <div className="pc-message">Загрузка…</div>;
     if (error) return <div className="pc-message pc-message--error">{error}</div>;
+    if (!detail) return null;
     switch (activeTab) {
       case "general":
         return renderGeneral();
@@ -587,19 +1563,23 @@ export default function ProductCardScreen({
   return (
     <section className="product-card" aria-label="Товар - Управление">
       <div className="ps-toolbar" role="toolbar" aria-label="Команды экрана Товар - Управление">
-        <button type="button" className="ps-tool" onClick={() => explainReadOnly("Внести изменения")}>
+        <button type="button" className="ps-tool" onClick={handleSave}>
           <NewIcon />
-          <span>Внести изменения</span>
+          <span>Сохранить</span>
         </button>
-        <button type="button" className="ps-tool" onClick={() => explainReadOnly("Сброс")}>
+        <button type="button" className="ps-tool" onClick={handleReset}>
           <ResetIcon />
           <span>Сброс</span>
         </button>
-        <button type="button" className="ps-tool" onClick={() => explainReadOnly("Печать")}>
+        <button type="button" className="ps-tool" onClick={() => window.print()}>
           <PrintIcon />
           <span>Печать</span>
         </button>
-        <button type="button" className="ps-tool" onClick={() => explainReadOnly("Помощь")}>
+        <button
+          type="button"
+          className="ps-tool"
+          onClick={() => setNotice("Справка по карточке товара: docs/modules/01-product.md")}
+        >
           <HelpIcon />
           <span>Помощь</span>
         </button>
@@ -607,7 +1587,7 @@ export default function ProductCardScreen({
           <ExitIcon />
           <span>Выход</span>
         </button>
-        <button type="button" className="ps-tool ps-tool--icon" onClick={() => explainReadOnly("Удалить")}>
+        <button type="button" className="ps-tool ps-tool--icon" onClick={handleDelete}>
           <DeleteIcon />
           <span className="visually-hidden">Удалить</span>
           <span className="ps-caret" aria-hidden="true" />
@@ -625,6 +1605,12 @@ export default function ProductCardScreen({
           >
             ×
           </button>
+        </div>
+      )}
+
+      {dirty && (
+        <div className="ps-notice ps-notice--info" role="status">
+          <span className="ps-notice__text">Есть несохранённые изменения.</span>
         </div>
       )}
 

@@ -384,6 +384,20 @@ def list_dictionaries(conn) -> dict:
             }
         )
 
+    barcode_types = []
+    for type_id, code, message in cur.execute(
+        "SELECT bt.btp_ID, bt.btp_Code, m.msg_Greek "
+        "FROM dbo.LV_BarcodeType bt "
+        "OUTER APPLY ("
+        "SELECT TOP 1 msg.msg_Greek FROM dbo.LV_Messages msg "
+        "WHERE msg.msg_code = bt.btp_MessageCode AND msg.msg_languageID = 4 "
+        "ORDER BY msg.msg_ID"
+        ") m "
+        "ORDER BY bt.btp_ID"
+    ).fetchall():
+        label = (message or "").strip() or (code or "").strip() or f"#{type_id}"
+        barcode_types.append({"id": type_id, "label": label})
+
     return {
         "depositors": depositors,
         "logistic_sites": logistic_sites,
@@ -392,6 +406,7 @@ def list_dictionaries(conn) -> dict:
         "item_types": item_types,
         "product_attributes": product_attributes,
         "stock_attributes": stock_attributes,
+        "barcode_types": barcode_types,
     }
 
 
@@ -697,7 +712,7 @@ def get_product_detail(conn, prd_id: int) -> dict | None:
     }
 
     owners = [
-        {"id": r[0], "label": format_label(r[1], r[2]) or f"#{r[0]}"}
+        {"id": r[0], "depositor_id": r[0], "label": format_label(r[1], r[2]) or f"#{r[0]}"}
         for r in cur.execute(
             "SELECT d.dep_ID, d.dep_Code, c.cmp_ShortName "
             "FROM dbo.LV_ProductDepositor pdp "
@@ -723,12 +738,14 @@ def get_product_detail(conn, prd_id: int) -> dict | None:
             "po_lead_time": r[11],
             "replenishment_qty": r[12],
             "replenishment_unit": (r[14] or r[13]),
+            "replenishment_unit_id": r[15],
         }
         for r in cur.execute(
             "SELECT pls.pls_ID, pls.pls_LogisticSiteID, lo.los_Code, lo.los_Description, "
             "pls.pls_SNLED, pls.pls_TopQtySNLED, pls.pls_SNPerSSCCLED, pls.pls_SafetyStock, "
             "pls.pls_RetentionPercentage, pls.pls_SUValue, pls.pls_ReorderReviewPeriod, "
-            "pls.pls_POLeadTime, pls.pls_MinReplQty, u.unt_Code, ul.untl_Description "
+            "pls.pls_POLeadTime, pls.pls_MinReplQty, u.unt_Code, ul.untl_Description, "
+            "pls.pls_ReplItemUnitID "
             "FROM dbo.LV_ProductLS pls "
             "LEFT JOIN dbo.COM_LogisticSite lo ON lo.los_ID = pls.pls_LogisticSiteID "
             "LEFT JOIN dbo.LV_ItemUnit rui ON rui.itu_ID = pls.pls_ReplItemUnitID "
@@ -765,6 +782,7 @@ def get_product_detail(conn, prd_id: int) -> dict | None:
     attributes = [
         {
             "id": r[0],
+            "attribute_id": r[8],
             "code": r[1],
             "label": _text(r[2]) or _text(r[1]),
             "value": r[3],
@@ -775,7 +793,8 @@ def get_product_detail(conn, prd_id: int) -> dict | None:
         }
         for r in cur.execute(
             "SELECT pav.pav_ID, pa.pat_Code, al.atl_Label, pav.pav_Value, alv.all_Value, "
-            "pav.pav_Order, pav.pav_RequiredForStorageLed, pav.pav_NotForPuttingLED "
+            "pav.pav_Order, pav.pav_RequiredForStorageLed, pav.pav_NotForPuttingLED, "
+            "pav.pav_attributeID "
             "FROM dbo.LV_ProductAttributesValues pav "
             "LEFT JOIN dbo.LV_ProductAttributes pa ON pa.pat_ID = pav.pav_attributeID "
             "OUTER APPLY (SELECT TOP 1 a.atl_Label FROM dbo.LV_AttributeLabel a "
@@ -794,6 +813,7 @@ def get_product_detail(conn, prd_id: int) -> dict | None:
     stock_attributes = [
         {
             "id": r[0],
+            "attribute_id": r[11],
             "code": r[1],
             "label": _text(r[2]) or _text(r[1]),
             "multiple_values": _flag(r[3]),
@@ -809,7 +829,7 @@ def get_product_detail(conn, prd_id: int) -> dict | None:
             "SELECT psa.psa_ID, sa.sat_Code, al.atl_Label, psa.psa_MultipleValuesLED, "
             "psa.psa_UniquePerCULED, psa.psa_UseInVariantLED, psa.psa_UseInLotLED, "
             "psa.psa_UseInInvLED, psa.psa_UseInInvExtLED, psa.psa_OrderPreferenceLED, "
-            "psa.psa_PolicyPriority "
+            "psa.psa_PolicyPriority, psa.psa_AttributeID "
             "FROM dbo.LV_ProductStockAttributes psa "
             "LEFT JOIN dbo.LV_StockAttributes sa ON sa.sat_ID = psa.psa_AttributeID "
             "OUTER APPLY (SELECT TOP 1 a.atl_Label FROM dbo.LV_AttributeLabel a "
@@ -829,11 +849,13 @@ def get_product_detail(conn, prd_id: int) -> dict | None:
             "multiplier": r[6],
             "memo": r[7],
             "use_in_cont_label": _flag(r[8]),
+            "barcode_type_id": r[9],
+            "unit_id": r[10],
         }
         for r in cur.execute(
             "SELECT pbc.pbc_ID, pbc.pbc_String, u.unt_Code, ul.untl_Description, "
             "bt.btp_Code, m.msg_Greek, pbc.pbc_Multiplier, pbc.pbc_Memo, "
-            "pbc.pbc_UseInContLabelLED "
+            "pbc.pbc_UseInContLabelLED, pbc.pbc_BarcodeTypeID, pbc.pbc_ItemUnitID "
             "FROM dbo.LV_ProductBarcode pbc "
             "LEFT JOIN dbo.LV_ItemUnit iu ON iu.itu_ID = pbc.pbc_ItemUnitID "
             "LEFT JOIN dbo.LV_Unit u ON u.unt_ID = iu.itu_UnitID "

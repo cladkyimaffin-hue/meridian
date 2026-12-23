@@ -15,6 +15,7 @@ import {
   PrintIcon,
   ResetIcon,
   SearchIcon,
+  WindowViewIcon,
 } from "./ProductIcons";
 
 // Окно подбора записи из справочника по образцу серверного клиента:
@@ -59,6 +60,8 @@ export default function LookupDialog({
   onClose,
   extraFilter,
   inTab = false,
+  parentTitle = "Товар - Поиск",
+  onParent,
 }: {
   title: string;
   fields: LookupField[];
@@ -69,6 +72,10 @@ export default function LookupDialog({
   extraFilter?: ReactNode;
   /** Окно открыто вкладкой рабочей области, а не поверх таблицы. */
   inTab?: boolean;
+  /** Заголовок окна, из которого открыли подбор: он же первая вкладка. */
+  parentTitle?: string;
+  /** Переход в окно, из которого открыли подбор. */
+  onParent?: () => void;
 }) {
   const [values, setValues] = useState<Record<string, string>>(() =>
     Object.fromEntries(fields.map((field) => [field.key, ""])),
@@ -81,6 +88,8 @@ export default function LookupDialog({
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // Разделы окна подбора: «Общие сведения» с полями записи и «Атрибуты».
+  const [view, setView] = useState<"general" | "attributes">("general");
 
   useEffect(() => {
     let cancelled = false;
@@ -166,12 +175,47 @@ export default function LookupDialog({
           }
         }}
       >
-        <header className="lk-title">
-          <span className="lk-title__text">{title}</span>
-          <button type="button" className="lk-title__close" aria-label="Закрыть окно" onClick={onClose}>
-            ×
-          </button>
-        </header>
+        {inTab ? (
+          <div className="lk-tabs">
+            {onParent ? (
+              <button
+                type="button"
+                className="lk-tabs__parent"
+                title={`Перейти в окно «${parentTitle}»`}
+                onClick={onParent}
+              >
+                <WindowViewIcon />
+                <span>{parentTitle}</span>
+              </button>
+            ) : (
+              <span className="lk-tabs__parent">
+                <WindowViewIcon />
+                <span>{parentTitle}</span>
+              </span>
+            )}
+            <div className="lk-tabs__active">
+              <span className="lk-tabs__logo" aria-hidden="true" />
+              <span className="lk-tabs__label" title={title}>
+                {title}
+              </span>
+              <button
+                type="button"
+                className="lk-tabs__close"
+                aria-label="Закрыть окно"
+                onClick={onClose}
+              >
+                ×
+              </button>
+            </div>
+          </div>
+        ) : (
+          <header className="lk-title">
+            <span className="lk-title__text">{title}</span>
+            <button type="button" className="lk-title__close" aria-label="Закрыть окно" onClick={onClose}>
+              ×
+            </button>
+          </header>
+        )}
 
         <div className="lk-toolbar" role="toolbar" aria-label={`Команды окна ${title}`}>
           <button type="button" className="ps-tool" title="Выполнить поиск" onClick={apply}>
@@ -250,6 +294,48 @@ export default function LookupDialog({
             </label>
           ))}
           {extraFilter}
+        </div>
+
+        <div className="lk-views" role="tablist" aria-label="Разделы окна">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === "general"}
+            className={`ps-filter-tab${view === "general" ? " ps-filter-tab--active" : ""}`}
+            onClick={() => setView("general")}
+          >
+            Общие сведения
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === "attributes"}
+            className={`ps-filter-tab${view === "attributes" ? " ps-filter-tab--active" : ""}`}
+            onClick={() => setView("attributes")}
+          >
+            Атрибуты
+          </button>
+        </div>
+
+        <div className="lk-detail">
+          {view === "general" ? (
+            <div className="lk-detail__panel">
+              {columns.slice(0, 6).map((column) => {
+                const raw = selected ? selected[column.key] : null;
+                const text = raw === null || raw === undefined ? "" : String(raw);
+                return (
+                  <label key={column.key} className="lk-detail__field">
+                    <span className="ps-label">{column.label}</span>
+                    <input className="ps-input" value={text} readOnly tabIndex={-1} />
+                  </label>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="lk-detail__panel lk-detail__panel--empty">
+              Атрибуты записи в wms-web не ведутся.
+            </div>
+          )}
         </div>
 
         {notice && (

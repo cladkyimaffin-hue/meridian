@@ -2273,8 +2273,137 @@ body.ps-resizing {
   width: 100%;
   max-height: none;
   min-height: 0;
-  border: 0;
+  border: 1px solid #7fa3d2;
   box-shadow: none;
+}
+
+/* Вкладки окна подбора: неактивная вкладка вызвавшего окна и вкладка
+   открытого окна подбора, как в серверном клиенте. */
+.lk-tabs {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  height: 33px;
+  padding: 4px 6px 0 8px;
+  background: linear-gradient(180deg, #dfeafa 0%, #b9d4f1 100%);
+  border-bottom: 1px solid #7fa3d2;
+}
+
+.lk-tabs__parent {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 23px;
+  margin: 0 -8px 1px 0;
+  padding: 0 16px 0 10px;
+  border: 1px solid #9cb3cd;
+  border-bottom: 0;
+  border-radius: 8px 0 0 0;
+  background: linear-gradient(180deg, #e7edf4 0%, #cfd8e2 100%);
+  color: #4b5a6a;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.lk-tabs__parent:hover {
+  background: linear-gradient(180deg, #f1f5fa 0%, #dbe3ec 100%);
+}
+
+.lk-tabs__active {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 29px;
+  padding: 0 2px 0 12px;
+  border: 1px solid #7fa3d2;
+  border-bottom: 0;
+  border-radius: 9px 9px 0 0;
+  background: linear-gradient(180deg, #ffffff 0%, #eaf3fd 100%);
+  color: #12325c;
+  font-size: 12px;
+}
+
+.lk-tabs__logo {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  background: linear-gradient(180deg, #f7a72c 0%, #e0730d 100%);
+  box-shadow: inset 0 0 0 1px #b95c07;
+}
+
+.lk-tabs__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lk-tabs__close {
+  appearance: none;
+  flex: none;
+  width: 18px;
+  height: 16px;
+  margin: 0 2px 0 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #37506f;
+  font-size: 13px;
+  line-height: 14px;
+  cursor: pointer;
+}
+
+.lk-tabs__close:hover {
+  background: #c0392b;
+  color: #fff;
+}
+
+/* Разделы окна подбора: «Общие сведения», «Атрибуты». */
+.lk-views {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 23px;
+  padding: 0 8px;
+  background: #dbe7f6;
+  border-bottom: 1px solid #b0c4dc;
+}
+
+.lk-detail {
+  flex: none;
+  padding: 8px 8px 0;
+}
+
+.lk-detail__panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 8px 18px;
+  max-height: 190px;
+  overflow: auto;
+  padding: 12px 14px;
+  border: 1px solid #c1cfdd;
+  background: #f4f5f7;
+}
+
+.lk-detail__field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 300px;
+  min-width: 0;
+}
+
+.lk-detail__panel--empty {
+  align-items: center;
+  min-height: 70px;
+  color: #5c6b7b;
 }
 
 .lk-overlay {

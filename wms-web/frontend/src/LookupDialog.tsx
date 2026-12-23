@@ -1,4 +1,10 @@
-import { useEffect, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from "react";
 import {
   DeleteIcon,
   EditIcon,
@@ -344,6 +350,242 @@ export default function LookupDialog({
           </button>
         </div>
       </section>
+    </div>
+  );
+}
+
+// Поле-связка: список записей раскрывается прямо под полем, а не отдельным
+// окном. Щелчок по строке выбирает запись. Полное окно подбора открывается
+// ссылкой в нижней строке списка.
+const COMBO_LIMIT = 50;
+
+// Открытый список закрывает список другого поля: раскрыт только один.
+const COMBO_OPEN_EVENT = "wms-combo-open";
+
+export function LookupCombo({
+  id,
+  value,
+  load,
+  display,
+  onPick,
+  onClear,
+  editable = false,
+  onChange,
+  onOpenWindow,
+  windowTitle,
+}: {
+  id: string;
+  value: string;
+  load: (query: string, limit: number) => Promise<LookupPage>;
+  display: (row: LookupRecord) => string;
+  onPick: (row: LookupRecord) => void;
+  onClear?: () => void;
+  editable?: boolean;
+  onChange?: (text: string) => void;
+  onOpenWindow?: () => void;
+  windowTitle?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [items, setItems] = useState<LookupRecord[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const loadRef = useRef(load);
+  loadRef.current = load;
+
+  // Список загружается с задержкой: пока набирают, лишние запросы не идут.
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setLoading(true);
+      setError(null);
+      loadRef
+        .current(query.trim(), COMBO_LIMIT)
+        .then((page) => {
+          if (cancelled) return;
+          setItems(page.items);
+          setTotal(page.total);
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          setItems([]);
+          setTotal(0);
+          setError(err instanceof Error ? err.message : "Не удалось загрузить список");
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+    }, 150);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, query]);
+
+  useEffect(() => {
+    function handleOther(event: Event) {
+      if ((event as CustomEvent<string>).detail !== id) setOpen(false);
+    }
+    window.addEventListener(COMBO_OPEN_EVENT, handleOther);
+    return () => window.removeEventListener(COMBO_OPEN_EVENT, handleOther);
+  }, [id]);
+
+  useEffect(() => {
+    if (!open) return;
+    function handleOutside(event: MouseEvent) {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) setOpen(false);
+    }
+    function handleKey(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpen(false);
+    }
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleKey);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (open) {
+      searchRef.current?.focus();
+      return;
+    }
+    setQuery("");
+    setActiveIndex(-1);
+  }, [open]);
+
+  function show(next: boolean) {
+    setOpen(next);
+    if (next) window.dispatchEvent(new CustomEvent(COMBO_OPEN_EVENT, { detail: id }));
+  }
+
+  function choose(row: LookupRecord) {
+    onPick(row);
+    setOpen(false);
+  }
+
+  function handleSearchKey(event: ReactKeyboardEvent<HTMLInputElement>) {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setActiveIndex((index) => Math.min(items.length - 1, index + 1));
+      return;
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setActiveIndex((index) => Math.max(0, index - 1));
+      return;
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      const row = items[activeIndex] ?? items[0];
+      if (row) choose(row);
+    }
+  }
+
+  const hint = total > items.length ? `Показано ${items.length} из ${total}` : `Всего: ${total}`;
+
+  return (
+    <div className="ps-lookup ps-combo" ref={rootRef}>
+      <div className="ps-lookup__wrap">
+        <input
+          id={id}
+          className="ps-input ps-lookup__input"
+          value={value}
+          readOnly={!editable}
+          autoComplete="off"
+          title="Нажмите, чтобы раскрыть список записей"
+          onClick={() => show(true)}
+          onChange={(event) => {
+            if (!editable) return;
+            onChange?.(event.target.value);
+            setQuery(event.target.value);
+            show(true);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === "ArrowDown") {
+              event.preventDefault();
+              show(true);
+            }
+          }}
+        />
+        <span
+          className="ps-lookup__arrow ps-lookup__arrow--active"
+          aria-hidden="true"
+          onClick={() => show(!open)}
+        >
+          <span className="ps-caret" />
+        </span>
+      </div>
+      {onClear && (
+        <button
+          type="button"
+          className="ps-lookup__btn ps-lookup__btn--clear"
+          title="Очистить поле"
+          aria-label="Очистить поле"
+          disabled={!value}
+          onClick={onClear}
+        >
+          ×
+        </button>
+      )}
+      {open && (
+        <div className="ps-combo__panel">
+          <input
+            ref={searchRef}
+            className="ps-input ps-combo__search"
+            value={query}
+            placeholder="Поиск по списку…"
+            autoComplete="off"
+            aria-label="Поиск по списку"
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setActiveIndex(-1);
+            }}
+            onKeyDown={handleSearchKey}
+          />
+          <div className="ps-combo__list" role="listbox" aria-label="Записи справочника">
+            {error && <div className="ps-combo__message ps-combo__message--error">{error}</div>}
+            {!error && items.length === 0 && (
+              <div className="ps-combo__message">{loading ? "Загрузка…" : "Ничего не найдено"}</div>
+            )}
+            {items.map((row, index) => (
+              <button
+                type="button"
+                role="option"
+                aria-selected={index === activeIndex}
+                key={row.id}
+                className={`ps-combo__row${index === activeIndex ? " ps-combo__row--active" : ""}`}
+                title={display(row)}
+                onClick={() => choose(row)}
+                onMouseEnter={() => setActiveIndex(index)}
+              >
+                {display(row)}
+              </button>
+            ))}
+          </div>
+          <div className="ps-combo__foot">
+            <span>{loading ? "Загрузка…" : hint}</span>
+            {onOpenWindow && (
+              <button
+                type="button"
+                className="ps-combo__window"
+                onClick={() => {
+                  setOpen(false);
+                  onOpenWindow();
+                }}
+              >
+                {windowTitle ?? "Открыть окно подбора"}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

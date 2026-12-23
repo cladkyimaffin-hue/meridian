@@ -18,9 +18,13 @@ import {
   type ProductSortKey,
   type SortDirection,
 } from "./api";
-import LookupDialog, { type LookupColumn, type LookupRecord } from "./LookupDialog";
+import LookupDialog, {
+  LookupCombo,
+  type LookupColumn,
+  type LookupPage,
+  type LookupRecord,
+} from "./LookupDialog";
 import {
-  BinocularsIcon,
   DeleteIcon,
   EditIcon,
   ExitIcon,
@@ -670,49 +674,29 @@ export default function ProductsScreen({
     }
   }
 
-  // Поле-связка: нажатие на поле или стрелку открывает окно подбора.
+  // Поле-связка: щелчок по полю или стрелке раскрывает список записей прямо
+  // под полем. Полное окно подбора открывается из нижней строки списка.
   function renderLinkField(
     id: string,
     value: string,
-    onOpen: () => void,
+    load: (query: string, limit: number) => Promise<LookupPage>,
+    display: (row: LookupRecord) => string,
+    onPick: (row: LookupRecord) => void,
     onClear: () => void,
+    windowTitle: string,
+    openWindow: () => void,
   ) {
     return (
-      <div className="ps-lookup">
-        <div className="ps-lookup__wrap">
-          <input
-            id={id}
-            className="ps-input ps-lookup__input"
-            value={value}
-            readOnly
-            title={value ? `${value} (нажмите, чтобы выбрать другую запись)` : "Нажмите, чтобы выбрать запись из справочника"}
-            onClick={onOpen}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" || event.key === "ArrowDown") {
-                event.preventDefault();
-                onOpen();
-              }
-            }}
-          />
-          <span
-            className="ps-lookup__arrow ps-lookup__arrow--active"
-            aria-hidden="true"
-            onClick={onOpen}
-          >
-            <span className="ps-caret" />
-          </span>
-        </div>
-        <button
-          type="button"
-          className="ps-lookup__btn ps-lookup__btn--clear"
-          title="Очистить поле"
-          aria-label="Очистить поле"
-          disabled={!value}
-          onClick={onClear}
-        >
-          ×
-        </button>
-      </div>
+      <LookupCombo
+        id={id}
+        value={value}
+        load={load}
+        display={display}
+        onPick={onPick}
+        onClear={onClear}
+        windowTitle={windowTitle}
+        onOpenWindow={openWindow}
+      />
     );
   }
 
@@ -810,11 +794,18 @@ export default function ProductsScreen({
             {renderLinkField(
               "ps-depositor",
               depositor?.label ?? "",
-              () => openLookup("depositor"),
+              (query, limit) => loadDepositors(query ? { code: query } : {}, limit, 0),
+              (row) => optionLabel(row, "code", "name"),
+              (row) => {
+                setDepositor({ id: row.id, label: optionLabel(row, "code", "name") });
+                setDirty(true);
+              },
               () => {
                 setDepositor(null);
                 setDirty(true);
               },
+              "Окно «Владельцы товара - Поиск»",
+              () => openLookup("depositor"),
             )}
           </div>
           <div className="ps-field ps-field--216">
@@ -824,11 +815,18 @@ export default function ProductsScreen({
             {renderLinkField(
               "ps-supplier",
               supplier?.label ?? "",
-              () => openLookup("supplier"),
+              (query, limit) => loadSuppliers(query ? { q: query } : {}, limit, 0),
+              (row) => optionLabel(row, "code", "name"),
+              (row) => {
+                setSupplier({ id: row.id, label: optionLabel(row, "code", "name") });
+                setDirty(true);
+              },
               () => {
                 setSupplier(null);
                 setDirty(true);
               },
+              "Окно «Поставщики - Поиск»",
+              () => openLookup("supplier"),
             )}
           </div>
         </div>
@@ -850,29 +848,17 @@ export default function ProductsScreen({
             <label className="ps-label ps-label--link" htmlFor="ps-code">
               Товар
             </label>
-            <div className="ps-lookup">
-              <div className="ps-lookup__wrap">
-                <input
-                  id="ps-code"
-                  className="ps-input ps-lookup__input"
-                  value={form.code}
-                  maxLength={100}
-                  onChange={(event) => setField("code", event.target.value)}
-                />
-                <span className="ps-lookup__arrow" aria-hidden="true">
-                  <span className="ps-caret" />
-                </span>
-              </div>
-              <button
-                type="button"
-                className="ps-lookup__btn"
-                title="Подбор товара из справочника"
-                aria-label="Подбор товара из справочника"
-                onClick={() => openLookup("product")}
-              >
-                <BinocularsIcon />
-              </button>
-            </div>
+            <LookupCombo
+              id="ps-code"
+              value={form.code}
+              editable
+              onChange={(text) => setField("code", text)}
+              load={(query, limit) => loadProductRows(query ? { code: query } : {}, limit, 0)}
+              display={(row) => optionLabel(row, "code", "description")}
+              onPick={(row) => setField("code", row.code ? String(row.code) : "")}
+              windowTitle="Окно «Товар - Поиск»"
+              onOpenWindow={() => openLookup("product")}
+            />
           </div>
         </div>
 
@@ -923,11 +909,18 @@ export default function ProductsScreen({
             {renderLinkField(
               "ps-unit",
               unit?.label ?? "",
-              () => openLookup("unit"),
+              (query, limit) => loadUnits(query ? { q: query } : {}, limit, 0),
+              (row) => optionLabel(row, "code", "description"),
+              (row) => {
+                setUnit({ id: row.id, label: optionLabel(row, "code", "description") });
+                setDirty(true);
+              },
               () => {
                 setUnit(null);
                 setDirty(true);
               },
+              "Окно «Единица - Поиск»",
+              () => openLookup("unit"),
             )}
           </div>
           <div className="ps-field ps-field--216">

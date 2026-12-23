@@ -163,17 +163,28 @@ export default function App() {
 
   // Окно подбора (например, «Поставщики - Поиск») открывается вкладкой
   // рядом с вкладкой, из которой его вызвали, а не поверх таблицы.
-  function handleOpenLookup(title: string, content: (close: () => void) => ReactNode) {
-    if (!activeTabId) return;
-    const parent = tabs.find((t) => t.id === activeTabId);
+  // Окно подбора привязано к вкладке экрана, из которого его открыли
+  // (ownerId), а не к активной вкладке: иначе щелчок по полю при открытом
+  // окне подбора создавал вторую вкладку с тем же заголовком.
+  // Повторный вызов переходит на уже открытую вкладку. Проверка идёт внутри
+  // setTabs, иначе два вызова за один щелчок (заголовок поля и само поле)
+  // добавляют две вкладки с одним id.
+  function handleOpenLookup(
+    ownerId: string,
+    title: string,
+    content: (close: () => void) => ReactNode,
+  ) {
+    const parent = tabs.find((t) => t.id === ownerId);
     if (!parent) return;
     const id = `${parent.id}:lookup:${title}`;
-    if (!tabs.some((t) => t.id === id)) {
-      setTabs((current) => [
-        ...current,
-        { id, title, menuItem: parent.menuItem, parentId: parent.id, content },
-      ]);
-    }
+    setTabs((current) =>
+      current.some((t) => t.id === id)
+        ? current
+        : [
+            ...current,
+            { id, title, menuItem: parent.menuItem, parentId: parent.id, content },
+          ],
+    );
     setActiveTabId(id);
   }
 
@@ -183,9 +194,11 @@ export default function App() {
       (part): part is string => Boolean(part && part.trim())
     );
     const title = `Товар - Управление : ${parts.join(" - ") || `#${product.prd_id}`}`;
-    if (!tabs.some((t) => t.id === id)) {
-      setTabs([...tabs, { id, title, menuItem: "Товар", productId: product.prd_id }]);
-    }
+    setTabs((current) =>
+      current.some((t) => t.id === id)
+        ? current
+        : [...current, { id, title, menuItem: "Товар", productId: product.prd_id }],
+    );
     setActiveTabId(id);
   }
 
@@ -204,7 +217,7 @@ export default function App() {
           active={tab.id === activeTabId}
           onClose={() => handleCloseTab(tab.id)}
           onOpenProduct={handleOpenProduct}
-          onOpenLookup={handleOpenLookup}
+          onOpenLookup={(title, content) => handleOpenLookup(tab.id, title, content)}
         />
       );
     }

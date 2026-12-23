@@ -968,7 +968,8 @@ select {
 .ps-filter-panel {
   flex: none;
   height: 165px;
-  overflow: hidden;
+  /* Списки полей-справочников выходят за область условий, поэтому обрезать нельзя. */
+  overflow: visible;
   padding: 6px 12px 7px;
   background: #f5f5f5;
 }
@@ -2419,11 +2420,13 @@ body.ps-resizing {
   position: absolute;
   top: calc(100% + 2px);
   left: 0;
-  z-index: 80;
+  /* Список лежит поверх таблицы результатов. */
+  z-index: 200;
   display: flex;
   flex-direction: column;
   width: 380px;
   min-width: 100%;
+  max-width: calc(100vw - 16px);
   max-height: 280px;
   border: 1px solid #7f9db9;
   background: #fff;
@@ -2431,6 +2434,9 @@ body.ps-resizing {
 }
 
 .ps-combo__search {
+  /* Ширина по ширине панели: width: 100% с отступами выходил за рамку. */
+  align-self: stretch;
+  width: auto;
   margin: 4px;
 }
 

@@ -15,7 +15,7 @@ import logging
 from collections.abc import Iterator
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from pydantic import BaseModel, ValidationError
 
 from app.core.db import connect, connect_write
@@ -34,6 +34,9 @@ from app.repositories.products_repo import (
     list_depositors,
     list_dictionaries,
     list_products,
+    list_supplier_attribute_codes,
+    list_supplier_attribute_options,
+    list_supplier_attributes,
     list_suppliers,
     list_units,
     save_product as save_product_row,
@@ -47,6 +50,9 @@ from app.schemas.products import (
     ProductListResponse,
     ProductSaveRequest,
     StockAttributeFilter,
+    SupplierAttributeCodeOut,
+    SupplierAttributeOptionOut,
+    SupplierAttributeOut,
     SupplierListResponse,
     UnitListResponse,
 )
@@ -209,14 +215,64 @@ def get_product_dictionaries(conn=Depends(get_product_conn)) -> ProductDictionar
 def get_product_suppliers(
     q: str | None = Query(None, max_length=100),
     depositor_id: int | None = Query(None, ge=1),
+    code: str | None = Query(None, max_length=50),
+    description: str | None = Query(None, max_length=100),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     conn=Depends(get_product_conn),
 ) -> SupplierListResponse:
     query = _clean(q)
-    total = count_suppliers(conn, query, depositor_id)
-    items = list_suppliers(conn, limit=limit, q=query, depositor_id=depositor_id, offset=offset)
+    code_query = _clean(code)
+    description_query = _clean(description)
+    total = count_suppliers(conn, query, depositor_id, code_query, description_query)
+    items = list_suppliers(
+        conn,
+        limit=limit,
+        q=query,
+        depositor_id=depositor_id,
+        offset=offset,
+        code=code_query,
+        description=description_query,
+    )
     return SupplierListResponse(items=items, limit=limit, offset=offset, total=total)
+
+
+@router.get(
+    "/products/suppliers/{supplier_id}/attributes",
+    response_model=list[SupplierAttributeOut],
+)
+def get_product_supplier_attributes(
+    supplier_id: int = Path(ge=1),
+    conn=Depends(get_product_conn),
+) -> list[SupplierAttributeOut]:
+    """Вкладка «Атрибуты» окна «Поставщики - Поиск» (только чтение):
+    строки значений атрибутов выбранного поставщика."""
+    return list_supplier_attributes(conn, supplier_id)
+
+
+@router.get(
+    "/products/supplier-attribute-options",
+    response_model=list[SupplierAttributeOptionOut],
+)
+def get_product_supplier_attribute_options(
+    conn=Depends(get_product_conn),
+) -> list[SupplierAttributeOptionOut]:
+    """Словарь атрибутов поставщика для списка «Название атрибута»
+    вкладки «Атрибуты» окна «Поставщики - Поиск»."""
+    return list_supplier_attribute_options(conn)
+
+
+@router.get(
+    "/products/supplier-attribute-codes",
+    response_model=list[SupplierAttributeCodeOut],
+)
+def get_product_supplier_attribute_codes(
+    attribute_id: int = Query(ge=1),
+    conn=Depends(get_product_conn),
+) -> list[SupplierAttributeCodeOut]:
+    """Список «Код» выбранного атрибута поставщика для колонки «Код»
+    вкладки «Атрибуты» окна «Поставщики - Поиск» (только чтение)."""
+    return list_supplier_attribute_codes(conn, attribute_id)
 
 
 @router.get("/products/depositors", response_model=DepositorListResponse)
@@ -239,6 +295,9 @@ def get_product_depositors(
 def get_product_units(
     q: str | None = Query(None, max_length=100),
     code: str | None = Query(None, max_length=50),
+    description: str | None = Query(None, max_length=100),
+    type_id: int | None = Query(None, ge=1),
+    dimension_id: int | None = Query(None, ge=1),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     conn=Depends(get_product_conn),
@@ -246,8 +305,18 @@ def get_product_units(
     """Справочник единиц измерения (окно «Единица - Поиск»)."""
     query = _clean(q)
     code_query = _clean(code)
-    total = count_units(conn, query, code_query)
-    items = list_units(conn, limit=limit, offset=offset, q=query, code=code_query)
+    description_query = _clean(description)
+    total = count_units(conn, query, code_query, description_query, type_id, dimension_id)
+    items = list_units(
+        conn,
+        limit=limit,
+        offset=offset,
+        q=query,
+        code=code_query,
+        description=description_query,
+        type_id=type_id,
+        dimension_id=dimension_id,
+    )
     return UnitListResponse(items=items, limit=limit, offset=offset, total=total)
 
 

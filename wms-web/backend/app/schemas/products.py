@@ -63,6 +63,8 @@ class ProductDictionaries(BaseModel):
     product_attributes: list[ProductAttributeDictionary]
     stock_attributes: list[DictionaryOption]
     barcode_types: list[DictionaryOption]
+    unit_types: list[DictionaryOption]
+    dimensions: list[DictionaryOption]
 
 
 class SupplierOut(BaseModel):
@@ -79,6 +81,34 @@ class SupplierListResponse(BaseModel):
     limit: int
     offset: int
     total: int
+
+
+class SupplierAttributeOut(BaseModel):
+    """Строка значений на вкладке «Атрибуты» окна «Поставщики - Поиск»
+    (LV_SupplierAttributesValues)."""
+
+    id: int
+    attribute_id: int
+    code: str | None
+    name: str | None
+    value: str | None = None
+
+
+class SupplierAttributeOptionOut(BaseModel):
+    """Элемент списка «Название атрибута» (словарь LV_SupplierAttributes)."""
+
+    id: int
+    code: str | None
+    name: str | None
+
+
+class SupplierAttributeCodeOut(BaseModel):
+    """Элемент списка «Код» атрибута поставщика
+    (LV_SupplierAttributeList + LV_AttributeListValue, язык 4)."""
+
+    id: int
+    code: str | None
+    value: str | None
 
 
 class DepositorOut(BaseModel):

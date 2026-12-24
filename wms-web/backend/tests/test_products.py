@@ -14,6 +14,7 @@ from app.repositories.products_repo import (
     get_product_detail,
     list_depositors,
     list_products,
+    list_supplier_attribute_codes,
     list_suppliers,
     list_units,
     order_by_clause,
@@ -342,6 +343,24 @@ def test_list_depositors_reads_company_address():
     ]
 
 
+def test_list_supplier_attribute_codes_joins_values():
+    conn = _FakeConn()
+    conn.cur.rows = [(7, "INN", "ИНН"), (8, "SITE", None)]
+    items = list_supplier_attribute_codes(conn, attribute_id=3)
+    sql = conn.cur.last_sql
+    assert "FROM dbo.LV_SupplierAttributeList sul" in sql
+    assert (
+        "LEFT JOIN dbo.LV_AttributeListValue alv "
+        "ON alv.all_SplAttrListID = sul.sul_ID AND alv.all_LanguageID = 4" in sql
+    )
+    assert "WHERE sul.sul_AttributeID = ?" in sql
+    assert conn.cur.last_params == (3,)
+    assert items == [
+        {"id": 7, "code": "INN", "value": "ИНН"},
+        {"id": 8, "code": "SITE", "value": None},
+    ]
+
+
 def test_list_units_reads_type_and_dimension():
     conn = _FakeConn()
     conn.cur.rows = [(5, "PCS", "Штука", "шт", 1, "Количество", 2, "Объём", 1.0, 0)]
@@ -369,6 +388,56 @@ def test_count_depositors_and_units_use_same_conditions():
     assert count_units(conn, code="PCS") == 3
     assert "u.unt_Code LIKE ?" in conn.cur.last_sql
     assert conn.cur.last_params == ("PCS%",)
+
+
+def test_list_units_filters_by_description_type_and_dimension():
+    conn = _FakeConn()
+    conn.cur.rows = [(5, "PCS", "Штука", "шт", 1, "Количество", 2, "Объём", 1.0, 0)]
+    list_units(conn, limit=10, code="PC", description="шт", type_id=1, dimension_id=2)
+    sql = conn.cur.last_sql
+    assert "u.unt_Code LIKE ?" in sql
+    assert "ul.untl_Description LIKE ?" in sql
+    assert "u.unt_TypeID = ?" in sql
+    assert "u.unt_DimensionID = ?" in sql
+    assert conn.cur.last_params == ("PC%", "%шт%", 1, 2, 0, 10)
+
+
+def test_list_dictionaries_includes_unit_types_and_dimensions():
+    from app.repositories.products_repo import list_dictionaries
+
+    class _DictCursor:
+        def __init__(self):
+            self.calls = []
+            self.rows = []
+
+        def execute(self, sql, *params):
+            self.calls.append(sql)
+            if "LV_UnitType" in sql or "LV_Dimension" in sql:
+                self.rows = [(1, 1, "Основная единица"), (2, 2, "Дистанция")]
+            else:
+                self.rows = []
+            return self
+
+        def fetchall(self):
+            return self.rows
+
+        def fetchone(self):
+            return self.rows[0] if self.rows else None
+
+    class _DictConn:
+        def __init__(self, cursor):
+            self.cur = cursor
+
+        def cursor(self):
+            return self.cur
+
+    cur = _DictCursor()
+    result = list_dictionaries(_DictConn(cur))
+    assert [entry["id"] for entry in result["unit_types"]] == [1, 2]
+    assert [entry["label"] for entry in result["unit_types"]] == ["Основная единица", "Дистанция"]
+    assert [entry["id"] for entry in result["dimensions"]] == [1, 2]
+    assert any("LV_UnitType ut" in sql for sql in cur.calls)
+    assert any("LV_Dimension dm" in sql for sql in cur.calls)
 
 
 class _DetailCursor:

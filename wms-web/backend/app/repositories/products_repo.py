@@ -399,6 +399,34 @@ def list_dictionaries(conn) -> dict:
         label = (message or "").strip() or (code or "").strip() or f"#{type_id}"
         barcode_types.append({"id": type_id, "label": label})
 
+    unit_types = []
+    for type_id, code, message in cur.execute(
+        "SELECT ut.utp_ID, ut.utp_Code, m.msg_Greek "
+        "FROM dbo.LV_UnitType ut "
+        "OUTER APPLY ("
+        "SELECT TOP 1 msg.msg_Greek FROM dbo.LV_Messages msg "
+        "WHERE msg.msg_code = ut.utp_MessageCode AND msg.msg_languageID = 4 "
+        "ORDER BY msg.msg_ID"
+        ") m "
+        "ORDER BY ut.utp_ID"
+    ).fetchall():
+        label = _text(message) or (str(code).strip() if code is not None else "") or f"#{type_id}"
+        unit_types.append({"id": type_id, "label": label})
+
+    dimensions = []
+    for dim_id, code, message in cur.execute(
+        "SELECT dm.dim_ID, dm.dim_Code, m.msg_Greek "
+        "FROM dbo.LV_Dimension dm "
+        "OUTER APPLY ("
+        "SELECT TOP 1 msg.msg_Greek FROM dbo.LV_Messages msg "
+        "WHERE msg.msg_code = dm.dim_MessageCode AND msg.msg_languageID = 4 "
+        "ORDER BY msg.msg_ID"
+        ") m "
+        "ORDER BY dm.dim_ID"
+    ).fetchall():
+        label = _text(message) or (str(code).strip() if code is not None else "") or f"#{dim_id}"
+        dimensions.append({"id": dim_id, "label": label})
+
     return {
         "depositors": depositors,
         "logistic_sites": logistic_sites,
@@ -408,6 +436,8 @@ def list_dictionaries(conn) -> dict:
         "product_attributes": product_attributes,
         "stock_attributes": stock_attributes,
         "barcode_types": barcode_types,
+        "unit_types": unit_types,
+        "dimensions": dimensions,
     }
 
 
@@ -433,7 +463,12 @@ _SUPPLIER_DEPOSITOR = (
 )
 
 
-def _supplier_where(q: str | None, depositor_id: int | None = None) -> tuple[str, list]:
+def _supplier_where(
+    q: str | None = None,
+    depositor_id: int | None = None,
+    code: str | None = None,
+    description: str | None = None,
+) -> tuple[str, list]:
     conditions: list[str] = []
     params: list = []
     if q:
@@ -443,13 +478,26 @@ def _supplier_where(q: str | None, depositor_id: int | None = None) -> tuple[str
     if depositor_id is not None:
         conditions.append(_SUPPLIER_DEPOSITOR)
         params.extend([depositor_id, depositor_id])
+    if code:
+        conditions.append("s.spl_Code LIKE ?")
+        params.append(f"{code}%")
+    if description:
+        like = f"%{description}%"
+        conditions.append("(c.cmp_ShortName LIKE ? OR c.cmp_FullName LIKE ?)")
+        params.extend([like, like])
     if not conditions:
         return "", []
     return "WHERE " + " AND ".join(conditions) + " ", params
 
 
-def count_suppliers(conn, q: str | None = None, depositor_id: int | None = None) -> int:
-    where, params = _supplier_where(q, depositor_id)
+def count_suppliers(
+    conn,
+    q: str | None = None,
+    depositor_id: int | None = None,
+    code: str | None = None,
+    description: str | None = None,
+) -> int:
+    where, params = _supplier_where(q, depositor_id, code, description)
     row = conn.cursor().execute(
         "SELECT COUNT_BIG(*) " + _SUPPLIER_FROM + where, *params
     ).fetchone()
@@ -462,8 +510,10 @@ def list_suppliers(
     q: str | None = None,
     depositor_id: int | None = None,
     offset: int = 0,
+    code: str | None = None,
+    description: str | None = None,
 ) -> list[dict]:
-    where, params = _supplier_where(q, depositor_id)
+    where, params = _supplier_where(q, depositor_id, code, description)
     sql = (
         "SELECT s.spl_ID, s.spl_Code, "
         + _SUPPLIER_NAME
@@ -482,6 +532,69 @@ def list_suppliers(
             "area": _text(r[4]),
             "city": _text(r[5]),
         }
+        for r in rows
+    ]
+
+
+def list_supplier_attributes(conn, supplier_id: int) -> list[dict]:
+    """Вкладка «Атрибуты» окна «Поставщики - Поиск»: строки значений атрибутов
+    выбранного поставщика (LV_SupplierAttributesValues) с кодом и русским
+    названием атрибута (LV_AttributeLabel, язык 4, связь atl_SplAttrID)."""
+    rows = conn.cursor().execute(
+        "SELECT suv.suv_ID, suv.suv_AttributeID, sua.sua_Code, al.atl_Label, "
+        "suv.suv_value "
+        "FROM dbo.LV_SupplierAttributesValues suv "
+        "JOIN dbo.LV_SupplierAttributes sua ON sua.sua_ID = suv.suv_AttributeID "
+        "OUTER APPLY (SELECT TOP 1 a.atl_Label FROM dbo.LV_AttributeLabel a "
+        "WHERE a.atl_SplAttrID = sua.sua_ID AND a.atl_LanguageID = 4 "
+        "ORDER BY a.atl_ID) al "
+        "WHERE suv.suv_SupplierID = ? "
+        "ORDER BY suv.suv_ID",
+        supplier_id,
+    ).fetchall()
+    return [
+        {
+            "id": r[0],
+            "attribute_id": r[1],
+            "code": r[2],
+            "name": _text(r[3]) or _text(r[2]),
+            "value": _text(r[4]),
+        }
+        for r in rows
+    ]
+
+
+def list_supplier_attribute_options(conn) -> list[dict]:
+    """Словарь атрибутов поставщика для списка «Название атрибута»
+    (код - название, как в серверном клиенте)."""
+    rows = conn.cursor().execute(
+        "SELECT sua.sua_ID, sua.sua_Code, al.atl_Label "
+        "FROM dbo.LV_SupplierAttributes sua "
+        "OUTER APPLY (SELECT TOP 1 a.atl_Label FROM dbo.LV_AttributeLabel a "
+        "WHERE a.atl_SplAttrID = sua.sua_ID AND a.atl_LanguageID = 4 "
+        "ORDER BY a.atl_ID) al "
+        "ORDER BY sua.sua_DisplayPriority, sua.sua_ID"
+    ).fetchall()
+    return [
+        {"id": r[0], "code": r[1], "name": _text(r[2]) or _text(r[1])}
+        for r in rows
+    ]
+
+
+def list_supplier_attribute_codes(conn, attribute_id: int) -> list[dict]:
+    """Список «Код» выбранного атрибута поставщика: LV_SupplierAttributeList
+    с русскими значениями LV_AttributeListValue (язык 4)."""
+    rows = conn.cursor().execute(
+        "SELECT sul.sul_ID, sul.sul_Code, alv.all_Value "
+        "FROM dbo.LV_SupplierAttributeList sul "
+        "LEFT JOIN dbo.LV_AttributeListValue alv "
+        "ON alv.all_SplAttrListID = sul.sul_ID AND alv.all_LanguageID = 4 "
+        "WHERE sul.sul_AttributeID = ? "
+        "ORDER BY sul.sul_ID",
+        attribute_id,
+    ).fetchall()
+    return [
+        {"id": r[0], "code": r[1], "value": _text(r[2])}
         for r in rows
     ]
 
@@ -565,7 +678,13 @@ _UNIT_FROM = (
 )
 
 
-def _unit_where(q: str | None = None, code: str | None = None) -> tuple[str, list]:
+def _unit_where(
+    q: str | None = None,
+    code: str | None = None,
+    description: str | None = None,
+    type_id: int | None = None,
+    dimension_id: int | None = None,
+) -> tuple[str, list]:
     conditions: list[str] = []
     params: list = []
     if q:
@@ -575,13 +694,29 @@ def _unit_where(q: str | None = None, code: str | None = None) -> tuple[str, lis
     if code:
         conditions.append("u.unt_Code LIKE ?")
         params.append(f"{code}%")
+    if description:
+        conditions.append("ul.untl_Description LIKE ?")
+        params.append(f"%{description}%")
+    if type_id:
+        conditions.append("u.unt_TypeID = ?")
+        params.append(type_id)
+    if dimension_id:
+        conditions.append("u.unt_DimensionID = ?")
+        params.append(dimension_id)
     if not conditions:
         return "", []
     return "WHERE " + " AND ".join(conditions) + " ", params
 
 
-def count_units(conn, q: str | None = None, code: str | None = None) -> int:
-    where, params = _unit_where(q, code)
+def count_units(
+    conn,
+    q: str | None = None,
+    code: str | None = None,
+    description: str | None = None,
+    type_id: int | None = None,
+    dimension_id: int | None = None,
+) -> int:
+    where, params = _unit_where(q, code, description, type_id, dimension_id)
     row = conn.cursor().execute(
         "SELECT COUNT_BIG(*) " + _UNIT_FROM + where, *params
     ).fetchone()
@@ -594,8 +729,11 @@ def list_units(
     offset: int = 0,
     q: str | None = None,
     code: str | None = None,
+    description: str | None = None,
+    type_id: int | None = None,
+    dimension_id: int | None = None,
 ) -> list[dict]:
-    where, params = _unit_where(q, code)
+    where, params = _unit_where(q, code, description, type_id, dimension_id)
     sql = (
         "SELECT u.unt_ID, u.unt_Code, ul.untl_Description, ul.untl_ShortDescription, "
         "ut.utp_Code, m.msg_Greek, dm.dim_Code, m2.msg_Greek, "

@@ -15,7 +15,6 @@ import {
   PrintIcon,
   ResetIcon,
   SearchIcon,
-  WindowViewIcon,
 } from "./ProductIcons";
 
 // Окно подбора записи из справочника по образцу серверного клиента:
@@ -37,11 +36,41 @@ export interface LookupField {
   width?: number;
   /** Если заданы значения — поле выводится списком, а не строкой ввода. */
   options?: Array<{ value: string; label: string }>;
+  /** Подпись синей ссылкой, как у поля-связки в серверном клиенте. */
+  labelLink?: boolean;
+  /** Номер ряда условий (раздел «Общие сведения» в окне подбора): поля
+   * одного ряда стоят в одной строке, следующий ряд — ниже. */
+  row?: number;
 }
 
 export interface LookupRecord {
   id: number;
   [key: string]: string | number | null | undefined;
+}
+
+/** Элемент списка выбора атрибута в колонке «Код» вкладки «Атрибуты»
+ * (режим "tabs"). */
+export interface LookupAttributeOption {
+  value: string;
+  label: string;
+  code: string | null;
+}
+
+/** Карандаш в колонке-маркере строки атрибута, которую сейчас правят. */
+function PencilMark() {
+  return (
+    <svg
+      className="ps-icon lk-attr__pencil"
+      width="11"
+      height="11"
+      viewBox="0 0 12 12"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M2 9.5L2.5 7.5 8 2 10 4 4.5 9.5Z" fill="#F4C542" stroke="#8B6508" strokeWidth="0.9" strokeLinejoin="round" />
+      <path d="M7.2 2.8L9.2 4.8" stroke="#8B6508" strokeWidth="0.9" />
+    </svg>
+  );
 }
 
 export interface LookupPage {
@@ -53,29 +82,45 @@ const PAGE_SIZE = 50;
 
 export default function LookupDialog({
   title,
-  fields,
+  fields = [],
   columns,
   load,
+  loadAttributes,
+  loadAttributeOptions,
+  loadAttributeCodes,
   onChoose,
   onClose,
   extraFilter,
   inTab = false,
-  parentTitle = "Товар - Поиск",
-  onParent,
+  sections = "card",
 }: {
   title: string;
-  fields: LookupField[];
+  fields?: LookupField[];
   columns: LookupColumn[];
   load: (params: Record<string, string>, limit: number, offset: number) => Promise<LookupPage>;
+  /** Вкладка «Атрибуты» (режим "tabs"): атрибуты выбранной записи. */
+  loadAttributes?: (id: number) => Promise<LookupRecord[]>;
+  /** Вкладка «Атрибуты» (режим "tabs"): словарь атрибутов для списка
+   * «Название атрибута»; нужен и без выбранной строки. */
+  loadAttributeOptions?: () => Promise<LookupAttributeOption[]>;
+  /** Вкладка «Атрибуты» (режим "tabs"): коды выбранного атрибута для списка
+   * «Код» (LV_SupplierAttributeList; в тестовой базе пуст — как в серверном
+   * клиенте). */
+  loadAttributeCodes?: (attributeId: string) => Promise<LookupAttributeOption[]>;
   onChoose: (row: LookupRecord) => void;
   onClose: () => void;
   extraFilter?: ReactNode;
   /** Окно открыто вкладкой рабочей области, а не поверх таблицы. */
   inTab?: boolean;
-  /** Заголовок окна, из которого открыли подбор: он же первая вкладка. */
-  parentTitle?: string;
-  /** Переход в окно, из которого открыли подбор. */
-  onParent?: () => void;
+  /** Разделы окна: "card" — вкладки «Общие сведения»/«Атрибуты» и карточка
+   * выбранной записи; "filters" — только условия поиска под заголовком
+   * «Общие сведения» (окно «Единица - Поиск» в серверном клиенте); "none" —
+   * без полей условий и разделов, сразу панель команд и таблица (окно
+   * «Владельцы товара - Поиск» в серверном клиенте); "tabs" — условия поиска
+   * внутри вкладки «Общие сведения», во вкладке «Атрибуты» таблица атрибутов
+   * выбранной записи, таблица — ниже в обеих вкладках (окно «Поставщики -
+   * Поиск» в серверном клиенте). */
+  sections?: "card" | "filters" | "none" | "tabs";
 }) {
   const [values, setValues] = useState<Record<string, string>>(() =>
     Object.fromEntries(fields.map((field) => [field.key, ""])),
@@ -90,6 +135,18 @@ export default function LookupDialog({
   const [notice, setNotice] = useState<string | null>(null);
   // Разделы окна подбора: «Общие сведения» с полями записи и «Атрибуты».
   const [view, setView] = useState<"general" | "attributes">("general");
+  const [attributesLoading, setAttributesLoading] = useState(false);
+  const [attrOptions, setAttrOptions] = useState<LookupAttributeOption[]>([]);
+  // Коды «Код» по выбранному атрибуту: ключ — attributeId.
+  const [attrCodes, setAttrCodes] = useState<Record<string, LookupAttributeOption[]>>({});
+  // Строка, которую сейчас правят (в колонке-маркере — карандаш).
+  const [activeAttrRow, setActiveAttrRow] = useState<string | null>(null);
+  // Строки вкладки «Атрибуты»: значения выбранной записи и добавленные
+  // строки; правки только локальные — окно подбора не сохраняет изменения.
+  const [attrRows, setAttrRows] = useState<
+    Array<{ key: string; attributeId: string; code: string; value: string }>
+  >([]);
+  const attrKeyRef = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -124,10 +181,186 @@ export default function LookupDialog({
     return () => document.removeEventListener("keydown", handleKey);
   }, [onClose, inTab]);
 
+  // Вкладка «Атрибуты» (режим "tabs"): словарь атрибутов для списка
+  // в колонке «Код» — загружается один раз при открытии вкладки,
+  // не зависит от выбранной строки.
+  useEffect(() => {
+    if (view !== "attributes" || !loadAttributeOptions) return;
+    let cancelled = false;
+    loadAttributeOptions()
+      .then((options) => {
+        if (!cancelled) setAttrOptions(options);
+      })
+      .catch(() => {
+        if (!cancelled) setAttrOptions([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [view, loadAttributeOptions]);
+
+  // Вкладка «Атрибуты» (режим "tabs"): значения атрибутов выбранной строки;
+  // без выбранной строки строк нет — добавление по строке «*».
+  useEffect(() => {
+    if (view !== "attributes" || !loadAttributes || selectedId === null) {
+      setAttrRows([]);
+      setActiveAttrRow(null);
+      return;
+    }
+    let cancelled = false;
+    setAttributesLoading(true);
+    loadAttributes(selectedId)
+      .then((rows) => {
+        if (cancelled) return;
+        const mapped = rows.map((attr) => ({
+          key: `attr-${attr.id}`,
+          attributeId:
+            attr.attribute_id === null || attr.attribute_id === undefined
+              ? ""
+              : String(attr.attribute_id),
+          // «Код» — категория атрибута из LV_SupplierAttributeList, её в
+          // записях значений нет (в тестовой базе список пуст).
+          code: "",
+          value: attr.value === null || attr.value === undefined ? "" : String(attr.value),
+        }));
+        setAttrRows(mapped);
+        setActiveAttrRow(mapped[0]?.key ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAttrRows([]);
+          setActiveAttrRow(null);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setAttributesLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [view, selectedId, loadAttributes]);
+
+  // Вкладка «Атрибуты» (режим "tabs"): коды «Код» для атрибутов строк,
+  // которых ещё нет в кэше (в тестовой базе списки пустые — как в оригинале).
+  useEffect(() => {
+    if (view !== "attributes" || !loadAttributeCodes) return;
+    const missing = new Set<string>();
+    for (const row of attrRows) {
+      if (row.attributeId !== "" && !(row.attributeId in attrCodes)) {
+        missing.add(row.attributeId);
+      }
+    }
+    if (missing.size === 0) return;
+    let cancelled = false;
+    Promise.all(
+      [...missing].map((id) =>
+        loadAttributeCodes(id)
+          .then((codes) => [id, codes] as const)
+          .catch(() => [id, [] as LookupAttributeOption[]] as const),
+      ),
+    ).then((pairs) => {
+      if (cancelled) return;
+      setAttrCodes((prev) => {
+        const next = { ...prev };
+        for (const [id, codes] of pairs) next[id] = codes;
+        return next;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [view, attrRows, attrCodes, loadAttributeCodes]);
+
+  function updateAttrRow(key: string, patch: Partial<{ attributeId: string; code: string; value: string }>) {
+    setAttrRows((rows) => rows.map((row) => (row.key === key ? { ...row, ...patch } : row)));
+  }
+
+  // Строка «*» внизу таблицы добавляет новую строку атрибута (как в
+  // серверном клиенте); добавленные строки живут только до смены выбора.
+  function addAttrRow() {
+    attrKeyRef.current += 1;
+    const key = `attr-new-${attrKeyRef.current}`;
+    setAttrRows((rows) => [
+      ...rows,
+      { key, attributeId: "", code: "", value: "" },
+    ]);
+    setActiveAttrRow(key);
+  }
+
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const page = Math.floor(offset / PAGE_SIZE) + 1;
   const selected = items.find((row) => row.id === selectedId) ?? null;
   const totalWidth = columns.reduce((sum, column) => sum + column.width, 0);
+
+  const renderField = (field: LookupField) => (
+    <label key={field.key} className="lk-field" style={{ width: field.width ?? 216 }}>
+      <span className={`ps-label${field.labelLink ? " ps-label--link" : ""}`}>{field.label}</span>
+      {field.options ? (
+        <select
+          className="ps-input ps-select"
+          value={values[field.key] ?? ""}
+          onChange={(event) =>
+            setValues((current) => ({ ...current, [field.key]: event.target.value }))
+          }
+        >
+          <option value=""></option>
+          {field.options.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <input
+          className="ps-input"
+          value={values[field.key] ?? ""}
+          maxLength={100}
+          onChange={(event) =>
+            setValues((current) => ({ ...current, [field.key]: event.target.value }))
+          }
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              apply();
+            }
+          }}
+        />
+      )}
+    </label>
+  );
+
+  // В разделе «Общие сведения» поля с одинаковым row стоят в одной строке,
+  // следующий ряд переносится ниже (в серверном клиенте два ряда: Код +
+  // Описание, Тип + Размеры).
+  const fieldRows: ReactNode[] = [];
+  let currentRow: LookupField[] = [];
+  let lastRow = fields[0]?.row;
+  for (const field of fields) {
+    if (field.row !== undefined && currentRow.length > 0 && field.row !== lastRow) {
+      fieldRows.push(
+        <div className="lk-filters__row" key={fieldRows.length}>
+          {currentRow.map(renderField)}
+        </div>,
+      );
+      currentRow = [];
+    }
+    currentRow.push(field);
+    if (field.row !== undefined) lastRow = field.row;
+  }
+  if (currentRow.length > 0) {
+    fieldRows.push(
+      <div className="lk-filters__row" key={fieldRows.length}>
+        {currentRow.map(renderField)}
+      </div>,
+    );
+  }
+
+  const filterFields = (
+    <div className="lk-filters">
+      {fieldRows}
+      {extraFilter}
+    </div>
+  );
 
   function apply() {
     const next: Record<string, string> = {};
@@ -175,40 +408,7 @@ export default function LookupDialog({
           }
         }}
       >
-        {inTab ? (
-          <div className="lk-tabs">
-            {onParent ? (
-              <button
-                type="button"
-                className="lk-tabs__parent"
-                title={`Перейти в окно «${parentTitle}»`}
-                onClick={onParent}
-              >
-                <WindowViewIcon />
-                <span>{parentTitle}</span>
-              </button>
-            ) : (
-              <span className="lk-tabs__parent">
-                <WindowViewIcon />
-                <span>{parentTitle}</span>
-              </span>
-            )}
-            <div className="lk-tabs__active">
-              <span className="lk-tabs__logo" aria-hidden="true" />
-              <span className="lk-tabs__label" title={title}>
-                {title}
-              </span>
-              <button
-                type="button"
-                className="lk-tabs__close"
-                aria-label="Закрыть окно"
-                onClick={onClose}
-              >
-                ×
-              </button>
-            </div>
-          </div>
-        ) : (
+        {!inTab && (
           <header className="lk-title">
             <span className="lk-title__text">{title}</span>
             <button type="button" className="lk-title__close" aria-label="Закрыть окно" onClick={onClose}>
@@ -222,10 +422,12 @@ export default function LookupDialog({
             <SearchIcon />
             <span>Поиск</span>
           </button>
-          <button type="button" className="ps-tool" title="Очистить условия" onClick={reset}>
-            <ResetIcon />
-            <span>Сброс</span>
-          </button>
+          {fields.length > 0 && (
+            <button type="button" className="ps-tool" title="Очистить условия" onClick={reset}>
+              <ResetIcon />
+              <span>Сброс</span>
+            </button>
+          )}
           <button type="button" className="ps-tool" onClick={() => stub("Новый")}>
             <NewIcon />
             <span>Новый</span>
@@ -256,87 +458,219 @@ export default function LookupDialog({
           </button>
         </div>
 
-        <div className="lk-filters">
-          {fields.map((field) => (
-            <label key={field.key} className="lk-field" style={{ width: field.width ?? 216 }}>
-              <span className="ps-label">{field.label}</span>
-              {field.options ? (
-                <select
-                  className="ps-input ps-select"
-                  value={values[field.key] ?? ""}
-                  onChange={(event) =>
-                    setValues((current) => ({ ...current, [field.key]: event.target.value }))
-                  }
-                >
-                  <option value=""></option>
-                  {field.options.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
+        {sections === "none" ? null : sections === "filters" ? (
+          <div className="lk-page">
+            <div className="lk-views" role="tablist" aria-label="Разделы окна">
+              <span className="ps-filter-tab ps-filter-tab--active" role="tab" aria-selected="true">
+                Общие сведения
+              </span>
+            </div>
+            {filterFields}
+          </div>
+        ) : sections === "tabs" ? (
+          <div className="lk-page">
+            <div className="lk-views" role="tablist" aria-label="Разделы окна">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={view === "general"}
+                className={`ps-filter-tab${view === "general" ? " ps-filter-tab--active" : ""}`}
+                onClick={() => setView("general")}
+              >
+                Общие сведения
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={view === "attributes"}
+                className={`ps-filter-tab${view === "attributes" ? " ps-filter-tab--active" : ""}`}
+                onClick={() => setView("attributes")}
+              >
+                Атрибуты
+              </button>
+            </div>
+            {view === "general" ? (
+              filterFields
+            ) : (
+              <div className="lk-attr">
+                <table className="ps-grid lk-grid lk-attr__grid" style={{ width: "max(100%, 800px)" }}>
+                  <colgroup>
+                    <col style={{ width: 26 }} />
+                    <col style={{ width: 300 }} />
+                    <col style={{ width: 140 }} />
+                    <col style={{ width: 330 }} />
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th scope="col" />
+                      <th scope="col">Название атрибута</th>
+                      <th scope="col">Код</th>
+                      <th scope="col">Значение</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {attributesLoading && (
+                      <tr className="ps-grid__message-row">
+                        <td className="ps-grid__message" colSpan={4}>
+                          Загрузка…
+                        </td>
+                      </tr>
+                    )}
+                    {!attributesLoading &&
+                      attrRows.map((row) => {
+                        const valueRequired = row.attributeId !== "" && row.value.trim() === "";
+                        const codes = row.attributeId !== "" ? attrCodes[row.attributeId] ?? [] : [];
+                        return (
+                          <tr key={row.key} className="ps-grid__row">
+                            <td className="lk-attr__mark">
+                              {activeAttrRow === row.key && <PencilMark />}
+                            </td>
+                            <td>
+                              {/* Как в руководстве (глава «Товар - Поиск», вкладка
+                                  «Атрибуты»): нужный атрибут выбирается из списка
+                                  в колонке «Название атрибута». */}
+                              <select
+                                className="ps-input ps-select lk-attr__select"
+                                value={row.attributeId}
+                                aria-label="Название атрибута"
+                                title="Выбрать атрибут строки"
+                                onFocus={() => setActiveAttrRow(row.key)}
+                                onChange={(event) => {
+                                  updateAttrRow(row.key, {
+                                    attributeId: event.target.value,
+                                    code: "",
+                                  });
+                                }}
+                              >
+                                <option value="" />
+                                {attrOptions.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                            <td>
+                              {/* «Код» — категория (код) выбранного атрибута из
+                                  LV_SupplierAttributeList; в тестовой базе пусто,
+                                  как в серверном клиенте. */}
+                              <select
+                                className="ps-input ps-select lk-attr__select"
+                                value={row.code}
+                                aria-label="Код"
+                                title="Выбрать код атрибута"
+                                disabled={row.attributeId === ""}
+                                onFocus={() => setActiveAttrRow(row.key)}
+                                onChange={(event) =>
+                                  updateAttrRow(row.key, { code: event.target.value })
+                                }
+                              >
+                                <option value="" />
+                                {codes.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                            <td>
+                              <div className="lk-attr__value">
+                                {valueRequired && (
+                                  <span
+                                    className="lk-attr__req"
+                                    role="img"
+                                    aria-label="Обязательное значение"
+                                    title="Обязательное значение"
+                                  >
+                                    !
+                                  </span>
+                                )}
+                                <input
+                                  className="ps-input lk-attr__input"
+                                  value={row.value}
+                                  aria-label="Значение"
+                                  onFocus={() => setActiveAttrRow(row.key)}
+                                  onChange={(event) =>
+                                    updateAttrRow(row.key, { value: event.target.value })
+                                  }
+                                />
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    {!attributesLoading && (
+                      <tr
+                        className="ps-grid__row lk-attr__add"
+                        role="button"
+                        tabIndex={0}
+                        title="Добавить строку атрибута"
+                        aria-label="Добавить строку атрибута"
+                        onClick={addAttrRow}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault();
+                            addAttrRow();
+                          }
+                        }}
+                      >
+                        <td className="lk-attr__mark">*</td>
+                        <td />
+                        <td />
+                        <td />
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        ) : (
+          <>
+            {filterFields}
+            <div className="lk-views" role="tablist" aria-label="Разделы окна">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={view === "general"}
+                className={`ps-filter-tab${view === "general" ? " ps-filter-tab--active" : ""}`}
+                onClick={() => setView("general")}
+              >
+                Общие сведения
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={view === "attributes"}
+                className={`ps-filter-tab${view === "attributes" ? " ps-filter-tab--active" : ""}`}
+                onClick={() => setView("attributes")}
+              >
+                Атрибуты
+              </button>
+            </div>
+
+            <div className="lk-detail">
+              {view === "general" ? (
+                <div className="lk-detail__panel">
+                  {columns.slice(0, 6).map((column) => {
+                    const raw = selected ? selected[column.key] : null;
+                    const text = raw === null || raw === undefined ? "" : String(raw);
+                    return (
+                      <label key={column.key} className="lk-detail__field">
+                        <span className="ps-label">{column.label}</span>
+                        <input className="ps-input" value={text} readOnly tabIndex={-1} />
+                      </label>
+                    );
+                  })}
+                </div>
               ) : (
-                <input
-                  className="ps-input"
-                  value={values[field.key] ?? ""}
-                  maxLength={100}
-                  onChange={(event) =>
-                    setValues((current) => ({ ...current, [field.key]: event.target.value }))
-                  }
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      apply();
-                    }
-                  }}
-                />
+                <div className="lk-detail__panel lk-detail__panel--empty">
+                  Атрибуты записи в wms-web не ведутся.
+                </div>
               )}
-            </label>
-          ))}
-          {extraFilter}
-        </div>
-
-        <div className="lk-views" role="tablist" aria-label="Разделы окна">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={view === "general"}
-            className={`ps-filter-tab${view === "general" ? " ps-filter-tab--active" : ""}`}
-            onClick={() => setView("general")}
-          >
-            Общие сведения
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={view === "attributes"}
-            className={`ps-filter-tab${view === "attributes" ? " ps-filter-tab--active" : ""}`}
-            onClick={() => setView("attributes")}
-          >
-            Атрибуты
-          </button>
-        </div>
-
-        <div className="lk-detail">
-          {view === "general" ? (
-            <div className="lk-detail__panel">
-              {columns.slice(0, 6).map((column) => {
-                const raw = selected ? selected[column.key] : null;
-                const text = raw === null || raw === undefined ? "" : String(raw);
-                return (
-                  <label key={column.key} className="lk-detail__field">
-                    <span className="ps-label">{column.label}</span>
-                    <input className="ps-input" value={text} readOnly tabIndex={-1} />
-                  </label>
-                );
-              })}
             </div>
-          ) : (
-            <div className="lk-detail__panel lk-detail__panel--empty">
-              Атрибуты записи в wms-web не ведутся.
-            </div>
-          )}
-        </div>
+          </>
+        )}
 
         {notice && (
           <div className="lk-notice" role="status">

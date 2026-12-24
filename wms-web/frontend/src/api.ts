@@ -100,6 +100,8 @@ export interface ProductDictionaries {
   product_attributes: ProductAttributeDictionary[];
   stock_attributes: DictionaryOption[];
   barcode_types: DictionaryOption[];
+  unit_types: DictionaryOption[];
+  dimensions: DictionaryOption[];
 }
 
 export interface SupplierOut {
@@ -116,6 +118,26 @@ export interface SupplierListResponse {
   limit: number;
   offset: number;
   total: number;
+}
+
+export interface SupplierAttribute {
+  id: number;
+  attribute_id: number;
+  code: string | null;
+  name: string | null;
+  value?: string | null;
+}
+
+export interface SupplierAttributeOption {
+  id: number;
+  code: string | null;
+  name: string | null;
+}
+
+export interface SupplierAttributeCode {
+  id: number;
+  code: string | null;
+  value: string | null;
 }
 
 export interface DepositorOut {
@@ -541,16 +563,50 @@ export async function deleteProduct(prd_id: number): Promise<void> {
   if (!response.ok) throw new Error(await parseErrorDetail(response));
 }
 
+export interface SupplierFilters {
+  q?: string;
+  code?: string;
+  description?: string;
+  depositor_id?: string;
+}
+
 export async function fetchSuppliers(
-  q: string,
+  filters: SupplierFilters = {},
   limit = 50,
   offset = 0,
-  depositorId?: number,
 ): Promise<SupplierListResponse> {
   const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
-  if (q.trim()) params.set("q", q.trim());
-  if (depositorId) params.set("depositor_id", String(depositorId));
+  for (const [key, value] of Object.entries(filters)) {
+    if (value && value.trim()) params.set(key, value.trim());
+  }
   const response = await fetch(`/api/products/suppliers?${params.toString()}`, {
+    credentials: "include",
+  });
+  if (!response.ok) throw new Error(await parseErrorDetail(response));
+  return response.json();
+}
+
+export async function fetchSupplierAttributes(id: number): Promise<SupplierAttribute[]> {
+  const response = await fetch(`/api/products/suppliers/${id}/attributes`, {
+    credentials: "include",
+  });
+  if (!response.ok) throw new Error(await parseErrorDetail(response));
+  return response.json();
+}
+
+export async function fetchSupplierAttributeOptions(): Promise<SupplierAttributeOption[]> {
+  const response = await fetch("/api/products/supplier-attribute-options", {
+    credentials: "include",
+  });
+  if (!response.ok) throw new Error(await parseErrorDetail(response));
+  return response.json();
+}
+
+export async function fetchSupplierAttributeCodes(
+  attributeId: number,
+): Promise<SupplierAttributeCode[]> {
+  const params = new URLSearchParams({ attribute_id: String(attributeId) });
+  const response = await fetch(`/api/products/supplier-attribute-codes?${params.toString()}`, {
     credentials: "include",
   });
   if (!response.ok) throw new Error(await parseErrorDetail(response));
@@ -571,9 +627,25 @@ export async function fetchDepositors(
   return response.json();
 }
 
-export async function fetchUnits(q: string, limit = 50, offset = 0): Promise<UnitListResponse> {
+export interface UnitFilters {
+  q?: string;
+  code?: string;
+  description?: string;
+  type_id?: number;
+  dimension_id?: number;
+}
+
+export async function fetchUnits(
+  filters: UnitFilters,
+  limit = 50,
+  offset = 0,
+): Promise<UnitListResponse> {
   const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
-  if (q.trim()) params.set("q", q.trim());
+  if (filters.q?.trim()) params.set("q", filters.q.trim());
+  if (filters.code?.trim()) params.set("code", filters.code.trim());
+  if (filters.description?.trim()) params.set("description", filters.description.trim());
+  if (filters.type_id) params.set("type_id", String(filters.type_id));
+  if (filters.dimension_id) params.set("dimension_id", String(filters.dimension_id));
   const response = await fetch(`/api/products/units?${params.toString()}`, {
     credentials: "include",
   });

@@ -188,14 +188,15 @@ select {
   min-height: 0;
 }
 
+/* Полоса вкладок рабочей области — как в серверном клиенте: неактивная
+   вкладка серая, активная белая с оранжевой иконкой, без крестиков у вкладок. */
 .workspace__tabs {
   flex: none;
   display: flex;
   align-items: flex-end;
-  gap: 2px;
-  min-height: 25px;
-  padding: 3px 4px 0;
-  background: linear-gradient(180deg, #c5dcf6 0%, #a9c9ec 100%);
+  height: 33px;
+  padding: 4px 6px 0 8px;
+  background: linear-gradient(180deg, #dfeafa 0%, #b9d4f1 100%);
   border-bottom: 1px solid #7fa3d2;
   overflow-x: auto;
   overflow-y: hidden;
@@ -205,31 +206,37 @@ select {
   flex: none;
   display: flex;
   align-items: center;
-  height: 22px;
+  height: 23px;
   max-width: 280px;
-  border: 1px solid #86a8d4;
+  margin: 0 -8px 1px 0;
+  border: 1px solid #9cb3cd;
   border-bottom: none;
-  border-radius: 3px 3px 0 0;
-  background: linear-gradient(180deg, #e3eefb 0%, #c3daf3 100%);
+  border-radius: 8px 0 0 0;
+  background: linear-gradient(180deg, #e7edf4 0%, #cfd8e2 100%);
+  color: #4b5a6a;
 }
 
 .workspace-tab--active {
-  background: #f0f0f0;
-  border-color: #5f88bd;
-  box-shadow: 0 -1px 3px rgba(30, 60, 100, 0.15);
+  position: relative;
+  z-index: 1;
+  height: 29px;
+  border-color: #7fa3d2;
+  border-radius: 9px 9px 0 0;
+  background: linear-gradient(180deg, #ffffff 0%, #eaf3fd 100%);
+  color: #12325c;
 }
 
 .workspace-tab__label {
   appearance: none;
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
   height: 100%;
-  padding: 0 2px 0 6px;
+  padding: 0 12px;
   border: 0;
   background: transparent;
-  color: #111;
+  color: inherit;
   font-size: 12px;
   white-space: nowrap;
   cursor: pointer;
@@ -237,36 +244,21 @@ select {
 
 .workspace-tab__icon {
   flex: none;
-  width: 10px;
-  height: 10px;
-  border: 1px solid #4b6f9f;
-  background: linear-gradient(180deg, #fff 0%, #c9dcf3 100%);
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  background: linear-gradient(180deg, #dfe5ec 0%, #b9c3cf 100%);
+  box-shadow: inset 0 0 0 1px #8fa0b4;
+}
+
+.workspace-tab--active .workspace-tab__icon {
+  background: linear-gradient(180deg, #f7a72c 0%, #e0730d 100%);
+  box-shadow: inset 0 0 0 1px #b95c07;
 }
 
 .workspace-tab__title {
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.workspace-tab__close {
-  appearance: none;
-  flex: none;
-  width: 16px;
-  height: 16px;
-  margin: 0 3px 0 2px;
-  padding: 0;
-  border: 0;
-  border-radius: 2px;
-  background: transparent;
-  color: #44546a;
-  font-size: 13px;
-  line-height: 14px;
-  cursor: pointer;
-}
-
-.workspace-tab__close:hover {
-  background: #c0392b;
-  color: #fff;
 }
 
 .workspace__tabs-spacer {
@@ -280,7 +272,7 @@ select {
   align-self: center;
   width: 18px;
   height: 18px;
-  margin-left: 4px;
+  margin: 0 2px 6px 4px;
   padding: 0;
   border: 1px solid transparent;
   background: transparent;
@@ -2277,92 +2269,6 @@ body.ps-resizing {
   box-shadow: none;
 }
 
-/* Вкладки окна подбора: неактивная вкладка вызвавшего окна и вкладка
-   открытого окна подбора, как в серверном клиенте. */
-.lk-tabs {
-  flex: none;
-  display: flex;
-  align-items: flex-end;
-  height: 33px;
-  padding: 4px 6px 0 8px;
-  background: linear-gradient(180deg, #dfeafa 0%, #b9d4f1 100%);
-  border-bottom: 1px solid #7fa3d2;
-}
-
-.lk-tabs__parent {
-  appearance: none;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  height: 23px;
-  margin: 0 -8px 1px 0;
-  padding: 0 16px 0 10px;
-  border: 1px solid #9cb3cd;
-  border-bottom: 0;
-  border-radius: 8px 0 0 0;
-  background: linear-gradient(180deg, #e7edf4 0%, #cfd8e2 100%);
-  color: #4b5a6a;
-  font-size: 12px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.lk-tabs__parent:hover {
-  background: linear-gradient(180deg, #f1f5fa 0%, #dbe3ec 100%);
-}
-
-.lk-tabs__active {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  height: 29px;
-  padding: 0 2px 0 12px;
-  border: 1px solid #7fa3d2;
-  border-bottom: 0;
-  border-radius: 9px 9px 0 0;
-  background: linear-gradient(180deg, #ffffff 0%, #eaf3fd 100%);
-  color: #12325c;
-  font-size: 12px;
-}
-
-.lk-tabs__logo {
-  flex: none;
-  width: 14px;
-  height: 14px;
-  border-radius: 3px;
-  background: linear-gradient(180deg, #f7a72c 0%, #e0730d 100%);
-  box-shadow: inset 0 0 0 1px #b95c07;
-}
-
-.lk-tabs__label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.lk-tabs__close {
-  appearance: none;
-  flex: none;
-  width: 18px;
-  height: 16px;
-  margin: 0 2px 0 4px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: #37506f;
-  font-size: 13px;
-  line-height: 14px;
-  cursor: pointer;
-}
-
-.lk-tabs__close:hover {
-  background: #c0392b;
-  color: #fff;
-}
-
 /* Разделы окна подбора: «Общие сведения», «Атрибуты». */
 .lk-views {
   flex: none;
@@ -2373,6 +2279,11 @@ body.ps-resizing {
   padding: 0 8px;
   background: #dbe7f6;
   border-bottom: 1px solid #b0c4dc;
+}
+
+/* Статичная вкладка единственного раздела (окно «Единица - Поиск»). */
+.lk-views .ps-filter-tab {
+  cursor: default;
 }
 
 .lk-detail {
@@ -2467,9 +2378,106 @@ body.ps-resizing {
 
 .lk-filters {
   display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+}
+
+/* Ряд условий в разделе «Общие сведения»: поля одного ряда в одну строку. */
+.lk-filters__row {
+  display: flex;
   flex-wrap: wrap;
   gap: 4px 12px;
-  padding: 6px 8px;
+}
+
+/* Таблица «Атрибуты» на вкладке «Атрибуты» окна «Поставщики - Поиск». */
+.lk-attr {
+  flex: none;
+  margin: 0 8px 24px;
+  max-height: 200px;
+  overflow: auto;
+  border: 1px solid #7f93ab;
+  background: #fff;
+}
+
+.lk-attr__grid td {
+  padding: 2px 4px;
+}
+
+.lk-attr__select,
+.lk-attr__input {
+  width: 100%;
+}
+
+/* Выпадающий список в фокусе — светло-голубая заливка (как в серверном
+   клиенте); недоступный список («Код» без выбранного атрибута) — как есть,
+   без серой заливки. */
+.lk-attr__select:focus {
+  background: #cce4f7;
+}
+
+.lk-attr__select:disabled {
+  background: #fff;
+  color: #2f4b6e;
+  cursor: default;
+}
+
+/* Колонка-маркер строк атрибутов: карандаш у правящейся строки, «*» у
+   строки добавления. */
+.lk-attr__mark {
+  width: 26px;
+  padding: 2px 0;
+  text-align: center;
+  color: #2f4b6e;
+  font-weight: 700;
+  cursor: default;
+}
+
+.lk-attr__pencil {
+  display: inline-block;
+  vertical-align: middle;
+}
+
+/* «Значение»: слева индикатор обязательного значения, рядом поле ввода. */
+.lk-attr__value {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+
+.lk-attr__value .lk-attr__input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Красный кружок с «!»: атрибут выбран, а значение не заполнено. */
+.lk-attr__req {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #ff0000;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+}
+
+/* Строка «*» внизу таблицы атрибутов: щелчок добавляет новую строку. */
+.lk-attr__add {
+  cursor: pointer;
+  user-select: none;
+}
+
+.lk-attr__add:hover {
+  background: #eaf2fb;
+}
+
+.lk-attr__add td:first-child {
+  color: #2f4b6e;
+  font-weight: 700;
 }
 
 .lk-field {

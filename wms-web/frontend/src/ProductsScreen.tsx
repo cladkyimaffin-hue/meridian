@@ -10,6 +10,9 @@ import {
   fetchDictionaries,
   fetchDepositors,
   fetchProducts,
+  fetchSupplierAttributeCodes,
+  fetchSupplierAttributeOptions,
+  fetchSupplierAttributes,
   fetchSuppliers,
   fetchUnits,
   type Product,
@@ -189,11 +192,7 @@ function optionLabel(row: LookupRecord, ...keys: string[]): string {
 }
 
 // Окна подбора: поля условий и колонки таблиц — по виду серверного клиента.
-const DEPOSITOR_FIELDS = [
-  { key: "code", label: "Код", width: 120 },
-  { key: "name", label: "Краткое наименование", width: 240 },
-];
-
+// У владельцев полей условий нет (в оригинале панель команд и сразу таблица).
 const DEPOSITOR_COLUMNS: LookupColumn[] = [
   { key: "code", label: "Код", width: 120 },
   { key: "name", label: "Краткое наименование", width: 240 },
@@ -211,10 +210,6 @@ const SUPPLIER_COLUMNS: LookupColumn[] = [
   { key: "city", label: "Город", width: 160 },
 ];
 
-const UNIT_FIELDS = [
-  { key: "q", label: "Код / описание", width: 216 },
-];
-
 const UNIT_COLUMNS: LookupColumn[] = [
   { key: "code", label: "Код", width: 100 },
   { key: "description", label: "Описание", width: 240 },
@@ -225,7 +220,7 @@ const UNIT_COLUMNS: LookupColumn[] = [
   { key: "conv_exponent", label: "Степень 10", width: 90 },
   { key: "type_code", label: "utp_Code", width: 90 },
   { key: "dimension_code", label: "dim_Code", width: 90 },
-  { key: "id", label: "unit_ID", width: 90 },
+  { key: "id", label: "unt_ID", width: 90 },
 ];
 
 const PRODUCT_LOOKUP_FIELDS = [
@@ -258,8 +253,16 @@ async function loadDepositors(params: Record<string, string>, limit: number, off
 }
 
 async function loadSuppliers(params: Record<string, string>, limit: number, offset: number) {
-  const owner = params.depositor_id ? Number(params.depositor_id) : undefined;
-  const page = await fetchSuppliers(params.q ?? "", limit, offset, owner);
+  const page = await fetchSuppliers(
+    {
+      q: params.q,
+      code: params.code,
+      description: params.description,
+      depositor_id: params.depositor_id,
+    },
+    limit,
+    offset,
+  );
   return {
     items: page.items.map((row) => ({
       id: row.id,
@@ -274,7 +277,17 @@ async function loadSuppliers(params: Record<string, string>, limit: number, offs
 }
 
 async function loadUnits(params: Record<string, string>, limit: number, offset: number) {
-  const page = await fetchUnits(params.q ?? "", limit, offset);
+  const page = await fetchUnits(
+    {
+      q: params.q,
+      code: params.code,
+      description: params.description,
+      type_id: params.type_id ? Number(params.type_id) : undefined,
+      dimension_id: params.dimension_id ? Number(params.dimension_id) : undefined,
+    },
+    limit,
+    offset,
+  );
   return {
     items: page.items.map((row) => ({
       id: row.id,
@@ -1342,7 +1355,7 @@ export default function ProductsScreen({
         <LookupDialog
           inTab
           title="Владельцы товара - Поиск"
-          fields={DEPOSITOR_FIELDS}
+          sections="none"
           columns={DEPOSITOR_COLUMNS}
           load={loadDepositors}
           onChoose={(row) => {
@@ -1360,20 +1373,50 @@ export default function ProductsScreen({
         <LookupDialog
           inTab
           title="Поставщики - Поиск"
+          sections="tabs"
           fields={[
-            { key: "q", label: "Код / наименование", width: 216 },
+            { key: "code", label: "Код", width: 216, row: 1 },
             {
               key: "depositor_id",
               label: "Владелец товара",
               width: 216,
+              row: 1,
+              labelLink: true,
               options: (dictionaries?.depositors ?? []).map((option) => ({
                 value: String(option.id),
                 label: option.label,
               })),
             },
+            { key: "description", label: "Описание", width: 452, row: 2 },
           ]}
           columns={SUPPLIER_COLUMNS}
           load={loadSuppliers}
+          loadAttributes={async (id) => {
+            const rows = await fetchSupplierAttributes(id);
+            return rows.map((row) => ({
+              id: row.id,
+              attribute_id: row.attribute_id,
+              code: row.code,
+              name: row.name,
+              value: row.value ?? null,
+            }));
+          }}
+          loadAttributeOptions={async () => {
+            const options = await fetchSupplierAttributeOptions();
+            return options.map((option) => ({
+              value: String(option.id),
+              label: `${option.code ?? ""} - ${option.name ?? ""}`,
+              code: option.code,
+            }));
+          }}
+          loadAttributeCodes={async (attributeId) => {
+            const codes = await fetchSupplierAttributeCodes(Number(attributeId));
+            return codes.map((item) => ({
+              value: String(item.id),
+              label: item.value ?? item.code ?? "",
+              code: item.code,
+            }));
+          }}
           onChoose={(row) => {
             setSupplier({ id: row.id, label: optionLabel(row, "code", "name") });
             setDirty(true);
@@ -1389,7 +1432,31 @@ export default function ProductsScreen({
         <LookupDialog
           inTab
           title="Единица - Поиск"
-          fields={UNIT_FIELDS}
+          sections="filters"
+          fields={[
+            { key: "code", label: "Код", width: 216, row: 1 },
+            { key: "description", label: "Описание", width: 300, row: 1 },
+            {
+              key: "type_id",
+              label: "Тип",
+              width: 216,
+              row: 2,
+              options: (dictionaries?.unit_types ?? []).map((option) => ({
+                value: String(option.id),
+                label: option.label,
+              })),
+            },
+            {
+              key: "dimension_id",
+              label: "Размеры",
+              width: 216,
+              row: 2,
+              options: (dictionaries?.dimensions ?? []).map((option) => ({
+                value: String(option.id),
+                label: option.label,
+              })),
+            },
+          ]}
           columns={UNIT_COLUMNS}
           load={loadUnits}
           onChoose={(row) => {

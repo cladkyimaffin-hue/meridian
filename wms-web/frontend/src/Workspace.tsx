@@ -50,15 +50,6 @@ export default function Workspace({
                 <span className="workspace-tab__icon" aria-hidden="true" />
                 <span className="workspace-tab__title">{tab.title}</span>
               </button>
-              <button
-                type="button"
-                className="workspace-tab__close"
-                title={`Закрыть «${tab.title}»`}
-                aria-label={`Закрыть «${tab.title}»`}
-                onClick={() => onClose(tab.id)}
-              >
-                ×
-              </button>
             </div>
           );
         })}

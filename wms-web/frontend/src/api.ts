@@ -321,6 +321,7 @@ export interface ProductDetail {
 // Строки таблиц карточки при сохранении; id <= 0 — новая строка.
 export interface ProductSaveLSRow {
   id: number;
+  logistic_site_id: number | null;
   track_serial: boolean;
   sn_top_pack: boolean;
   sn_per_sscc: boolean;
@@ -373,6 +374,7 @@ export interface ProductSavePayload {
   short_description: string | null;
   item_type_id: number | null;
   template_id: number | null;
+  template_flag: boolean;
   inactive: boolean;
   lot_controlled: boolean;
   variant_controlled: boolean;
@@ -390,6 +392,7 @@ export interface ProductSavePayload {
   try_put_in_picking_sector: boolean;
   merge_dif_alt_qty: boolean;
   lot_formula: string | null;
+  lot_last_seq_ref_val: string | null;
   validation: string | null;
   use_local_validation: boolean;
   owners: number[];

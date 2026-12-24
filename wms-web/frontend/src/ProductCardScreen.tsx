@@ -57,6 +57,19 @@ function toNumber(value: string): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+// Целые колонки БД (int): дробный ввод отбрасывается, чтобы не получать 422.
+function toInteger(value: string): number | null {
+  const parsed = toNumber(value);
+  return parsed === null ? null : Math.trunc(parsed);
+}
+
+// pls_RetentionPercentage — numeric(6,3): границы типа, иначе ошибка БД.
+function toRetention(value: string): number | null {
+  const parsed = toNumber(value);
+  if (parsed === null) return null;
+  return Math.min(999.999, Math.max(-999.999, parsed));
+}
+
 // Поля карточки: статусы взяты из docs/…/AGENT-EDITABLE-vs-DISPLAY.md, глава 1.
 // edit / edit (FK) / edit (flag) / edit (таблица) — активные элементы ввода.
 // create-only, computed, readonly — только показ или disabled.
@@ -88,35 +101,6 @@ function Field({
         readOnly={readOnly}
         disabled={disabled}
         onChange={(event) => onChange(event.target.value)}
-      />
-    </label>
-  );
-}
-
-function NumberField({
-  label,
-  value,
-  onChange,
-  width,
-  disabled,
-  hint,
-}: {
-  label: string;
-  value: number | null | undefined;
-  onChange: (value: number | null) => void;
-  width?: number;
-  disabled?: boolean;
-  hint?: string;
-}) {
-  return (
-    <label className="pc-field" style={width ? { width } : undefined} title={hint}>
-      <span className="ps-label">{label}</span>
-      <input
-        className="ps-input"
-        type="number"
-        value={text(value)}
-        disabled={disabled}
-        onChange={(event) => onChange(toNumber(event.target.value))}
       />
     </label>
   );
@@ -196,6 +180,7 @@ function payloadFrom(detail: ProductDetail): ProductSavePayload {
     short_description: g.short_description,
     item_type_id: g.item_type_id,
     template_id: g.template_id,
+    template_flag: g.template_flag,
     inactive: g.inactive,
     lot_controlled: g.lot_controlled,
     variant_controlled: g.variant_controlled,
@@ -213,11 +198,14 @@ function payloadFrom(detail: ProductDetail): ProductSavePayload {
     try_put_in_picking_sector: detail.extra.try_put_in_picking_sector,
     merge_dif_alt_qty: detail.extra.merge_dif_alt_qty,
     lot_formula: detail.formula.lot_formula,
+    lot_last_seq_ref_val: detail.formula.lot_last_seq_ref_val,
     validation: detail.validation.script,
     use_local_validation: detail.validation.use_local,
-    owners: detail.owners.map((owner) => owner.depositor_id),
+    // «—» у владельца даёт 0 — такой владелец не отправляется (FK на LV_Depositor).
+    owners: detail.owners.map((owner) => owner.depositor_id).filter((id) => id > 0),
     ls_rows: detail.ls_rows.map((row) => ({
       id: row.id,
+      logistic_site_id: row.logistic_site_id,
       track_serial: row.track_serial,
       sn_top_pack: row.sn_top_pack,
       sn_per_sscc: row.sn_per_sscc,
@@ -852,9 +840,12 @@ export default function ProductCardScreen({
                       <input
                         className="ps-input"
                         type="number"
+                        step={0.001}
+                        min={-999.999}
+                        max={999.999}
                         value={text(row.retention_percent)}
                         onChange={(event) =>
-                          updateLsRow(index, { retention_percent: toNumber(event.target.value) })
+                          updateLsRow(index, { retention_percent: toRetention(event.target.value) })
                         }
                       />
                     </td>
@@ -872,10 +863,11 @@ export default function ProductCardScreen({
                       <input
                         className="ps-input"
                         type="number"
+                        step={1}
                         value={text(row.reorder_review_period)}
                         onChange={(event) =>
                           updateLsRow(index, {
-                            reorder_review_period: toNumber(event.target.value),
+                            reorder_review_period: toInteger(event.target.value),
                           })
                         }
                       />
@@ -884,9 +876,10 @@ export default function ProductCardScreen({
                       <input
                         className="ps-input"
                         type="number"
+                        step={1}
                         value={text(row.po_lead_time)}
                         onChange={(event) =>
-                          updateLsRow(index, { po_lead_time: toNumber(event.target.value) })
+                          updateLsRow(index, { po_lead_time: toInteger(event.target.value) })
                         }
                       />
                     </td>
@@ -1069,6 +1062,7 @@ export default function ProductCardScreen({
                         <input
                           className="ps-input"
                           type="number"
+                          step={1}
                           value={text(row.order)}
                           disabled={
                             row.attribute_id === null ||
@@ -1076,7 +1070,7 @@ export default function ProductCardScreen({
                           }
                           title="Приоритет задаётся, когда у атрибута больше одного значения"
                           onChange={(event) =>
-                            updateAttribute(index, { order: toNumber(event.target.value) })
+                            updateAttribute(index, { order: toInteger(event.target.value) })
                           }
                         />
                       </td>
@@ -1140,6 +1134,7 @@ export default function ProductCardScreen({
                   <th>Использовать в партиях</th>
                   <th>Использовать в учёте запаса</th>
                   <th>Использовать в расширенном учёте</th>
+                  <th>Только предпочтение в расходных заказах</th>
                   <th>Приоритеты</th>
                   <th>&nbsp;</th>
                 </tr>
@@ -1147,7 +1142,7 @@ export default function ProductCardScreen({
               <tbody>
                 {detail.stock_attributes.length === 0 && (
                   <tr>
-                    <td className="pc-table__empty" colSpan={10}>
+                    <td className="pc-table__empty" colSpan={11}>
                       Нет записей
                     </td>
                   </tr>
@@ -1215,8 +1210,12 @@ export default function ProductCardScreen({
                       <input
                         type="checkbox"
                         checked={row.use_in_inv}
+                        title="Взаимоисключает «Использовать в расширенном учёте» (014)"
                         onChange={(event) =>
-                          updateStockAttribute(index, { use_in_inv: event.target.checked })
+                          updateStockAttribute(index, {
+                            use_in_inv: event.target.checked,
+                            ...(event.target.checked ? { use_in_extra_inv: false } : {}),
+                          })
                         }
                       />
                     </td>
@@ -1224,8 +1223,21 @@ export default function ProductCardScreen({
                       <input
                         type="checkbox"
                         checked={row.use_in_extra_inv}
+                        title="Взаимоисключает «Использовать в учёте запаса» (014)"
                         onChange={(event) =>
-                          updateStockAttribute(index, { use_in_extra_inv: event.target.checked })
+                          updateStockAttribute(index, {
+                            use_in_extra_inv: event.target.checked,
+                            ...(event.target.checked ? { use_in_inv: false } : {}),
+                          })
+                        }
+                      />
+                    </td>
+                    <td className="pc-table__center">
+                      <input
+                        type="checkbox"
+                        checked={row.order_preference}
+                        onChange={(event) =>
+                          updateStockAttribute(index, { order_preference: event.target.checked })
                         }
                       />
                     </td>
@@ -1233,10 +1245,11 @@ export default function ProductCardScreen({
                       <input
                         className="ps-input"
                         type="number"
+                        step={1}
                         value={text(row.policy_priority)}
                         onChange={(event) =>
                           updateStockAttribute(index, {
-                            policy_priority: toNumber(event.target.value),
+                            policy_priority: toInteger(event.target.value),
                           })
                         }
                       />
@@ -1346,9 +1359,10 @@ export default function ProductCardScreen({
                       <input
                         className="ps-input"
                         type="number"
+                        step={1}
                         value={text(row.multiplier)}
                         onChange={(event) =>
-                          updateBarcode(index, { multiplier: toNumber(event.target.value) })
+                          updateBarcode(index, { multiplier: toInteger(event.target.value) })
                         }
                       />
                     </td>
@@ -1556,15 +1570,12 @@ export default function ProductCardScreen({
               setDirty(true);
             }}
           />
-          <NumberField
+          <Field
             label="Счетчик"
             value={detail.formula.lot_seq}
-            onChange={(value) => {
-              setDetail((current) =>
-                current ? { ...current, formula: { ...current.formula, lot_seq: value } } : current
-              );
-              setDirty(true);
-            }}
+            readOnly
+            hint="Системный счётчик последнего значения (018), только просмотр"
+            onChange={() => undefined}
           />
           <Field
             label="Справочное значение счетчика"

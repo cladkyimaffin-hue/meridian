@@ -635,6 +635,68 @@ def test_attribute_order_only_for_several_values():
     assert attribute_order({}, None, 3) is None
 
 
+def test_save_product_writes_template_flag_ref_val_and_site():
+    """E1–E3: prd_TemplateLED, prd_LotLastSeqRefVal, pls_LogisticSiteID пишутся."""
+    from app.repositories.products_repo import save_product
+    from app.schemas.products import ProductSaveLSRow, ProductSaveRequest
+
+    conn = _SaveConn((0,))
+    payload = ProductSaveRequest(
+        primary_code="PRDTEST004",
+        template_flag=True,
+        lot_last_seq_ref_val="100",
+        ls_rows=[ProductSaveLSRow(id=7, logistic_site_id=2, retention_percent=12.5)],
+    )
+    assert save_product(conn, 5, payload) is True
+    product_sql, product_params = next(
+        (sql, params)
+        for sql, params in conn.cur.statements
+        if sql.startswith("UPDATE dbo.LV_Product SET")
+    )
+    assert "prd_TemplateLED = ?" in product_sql
+    assert "prd_LotLastSeqRefVal = ?" in product_sql
+    assert 1 in product_params and "100" in product_params
+    ls_sql, ls_params = next(
+        (sql, params)
+        for sql, params in conn.cur.statements
+        if sql.startswith("UPDATE dbo.LV_ProductLS SET")
+    )
+    assert "pls_LogisticSiteID = ?" in ls_sql
+    assert ls_params[0] == 2
+
+
+def test_save_product_rejects_inv_and_extra_inv_together():
+    """E6: «в учёте запаса» и «в расширенном учёте» одновременно — отказ (014)."""
+    from app.repositories.products_repo import ProductSaveConflict, save_product
+    from app.schemas.products import ProductSaveRequest, ProductSaveStockAttributeRow
+
+    conn = _SaveConn((0,))
+    payload = ProductSaveRequest(
+        stock_attributes=[
+            ProductSaveStockAttributeRow(
+                attribute_id=1, use_in_inv=True, use_in_extra_inv=True
+            )
+        ]
+    )
+    with pytest.raises(ProductSaveConflict):
+        save_product(conn, 5, payload)
+    assert conn.rolled_back is True
+    assert conn.committed is False
+
+
+def test_save_request_rejects_zero_owner_and_overflow_retention():
+    """E5/E7: владелец 0 и процент вне numeric(6,3) отклоняются схемой."""
+    from pydantic import ValidationError
+
+    from app.schemas.products import ProductSaveLSRow, ProductSaveRequest
+
+    with pytest.raises(ValidationError):
+        ProductSaveRequest(owners=[0])
+    with pytest.raises(ValidationError):
+        ProductSaveLSRow(id=1, retention_percent=1000)
+    assert ProductSaveLSRow(id=1, retention_percent=999.999).retention_percent == 999.999
+
+
 def test_product_write_rejects_bad_id():
     from app.api.v1.products import delete_product, save_product
     from app.schemas.products import ProductSaveRequest

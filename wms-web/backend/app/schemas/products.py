@@ -1,6 +1,8 @@
 """Pydantic-схемы экрана «Товар - Поиск»: список товаров, фильтры, справочники."""
 from __future__ import annotations
 
+from typing import Annotated
+
 from pydantic import BaseModel, Field
 
 
@@ -299,11 +301,12 @@ class ProductSaveLSRow(BaseModel):
     """Строка вкладки «Дополнительно» (складской комплекс) при сохранении."""
 
     id: int = Field(ge=1)
+    logistic_site_id: int | None = Field(default=None, ge=1)
     track_serial: bool = False
     sn_top_pack: bool = False
     sn_per_sscc: bool = False
     safety_stock: float | None = None
-    retention_percent: float | None = None
+    retention_percent: float | None = Field(default=None, ge=-999.999, le=999.999)
     ship_price: float | None = None
     reorder_review_period: int | None = None
     po_lead_time: int | None = None
@@ -362,6 +365,7 @@ class ProductSaveRequest(BaseModel):
     short_description: str | None = Field(default=None, max_length=50)
     item_type_id: int | None = Field(default=None, ge=1)
     template_id: int | None = Field(default=None, ge=1)
+    template_flag: bool = False
     inactive: bool = False
     lot_controlled: bool = False
     variant_controlled: bool = False
@@ -379,9 +383,10 @@ class ProductSaveRequest(BaseModel):
     try_put_in_picking_sector: bool = False
     merge_dif_alt_qty: bool = False
     lot_formula: str | None = Field(default=None, max_length=128)
+    lot_last_seq_ref_val: str | None = Field(default=None, max_length=64)
     validation: str | None = Field(default=None, max_length=4000)
     use_local_validation: bool = False
-    owners: list[int] = Field(default_factory=list)
+    owners: list[Annotated[int, Field(ge=1)]] = Field(default_factory=list)
     ls_rows: list[ProductSaveLSRow] = Field(default_factory=list)
     attributes: list[ProductSaveAttributeRow] = Field(default_factory=list)
     stock_attributes: list[ProductSaveStockAttributeRow] = Field(default_factory=list)

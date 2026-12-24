@@ -1151,23 +1151,32 @@ def save_product(conn, prd_id: int, data) -> bool:
             ).fetchone()
             if duplicate is not None:
                 raise ProductSaveConflict("Код товара уже занят: " + data.primary_code)
+        for item in data.stock_attributes:
+            if item.use_in_inv and item.use_in_extra_inv:
+                raise ProductSaveConflict(
+                    "Атрибут хранения не может одновременно использоваться "
+                    "в учёте запаса и в расширенном учёте"
+                )
 
         cur.execute(
             "UPDATE dbo.LV_Product SET prd_PrimaryCode = ?, prd_SecondaryCode = ?, "
-            "prd_ItemTypeID = ?, prd_TemplateID = ?, prd_InactiveLED = ?, "
+            "prd_ItemTypeID = ?, prd_TemplateID = ?, prd_TemplateLED = ?, "
+            "prd_InactiveLED = ?, "
             "prd_LotControlledLED = ?, prd_VariantControlledLED = ?, "
             "prd_VarCodeGenerateLED = ?, prd_AllowFreeStockAttrLED = ?, "
             "prd_NoAccountStockLED = ?, prd_PackingMaterialLED = ?, "
             "prd_KeepKitInvLED = ?, prd_AllocateQCStockLED = ?, prd_UseExtInvLED = ?, "
             "prd_UseWholeUnitLED = ?, prd_BondLED = ?, prd_KeepPickTasksInSULED = ?, "
             "prd_PutByFIFOLED = ?, prd_TryPutInPickingSectorLED = ?, "
-            "prd_MergeDifAltQtyLED = ?, prd_LotFormula = ?, prd_Validation = ?, "
+            "prd_MergeDifAltQtyLED = ?, prd_LotFormula = ?, prd_LotLastSeqRefVal = ?, "
+            "prd_Validation = ?, "
             "prd_UseLocalValidationLED = ?, prd_LastUpdateTime = GETDATE() "
             "WHERE prd_ID = ?",
             data.primary_code,
             data.secondary_code,
             data.item_type_id,
             data.template_id,
+            _bit(data.template_flag),
             _bit(data.inactive),
             _bit(data.lot_controlled),
             _bit(data.variant_controlled),
@@ -1185,6 +1194,7 @@ def save_product(conn, prd_id: int, data) -> bool:
             _bit(data.try_put_in_picking_sector),
             _bit(data.merge_dif_alt_qty),
             data.lot_formula,
+            data.lot_last_seq_ref_val,
             data.validation,
             _bit(data.use_local_validation),
             prd_id,
@@ -1235,15 +1245,17 @@ def save_product(conn, prd_id: int, data) -> bool:
                     domain_id,
                 )
 
-        # Складские комплексы: строки задаёт сервер, меняются только поля.
+        # Складские комплексы: строки задаёт сервер, меняются поля, включая комплекс.
         for ls in data.ls_rows:
             cur.execute(
-                "UPDATE dbo.LV_ProductLS SET pls_SafetyStock = ?, pls_SNLED = ?, "
+                "UPDATE dbo.LV_ProductLS SET pls_LogisticSiteID = ?, "
+                "pls_SafetyStock = ?, pls_SNLED = ?, "
                 "pls_TopQtySNLED = ?, pls_SNPerSSCCLED = ?, "
                 "pls_RetentionPercentage = ?, pls_SUValue = ?, "
                 "pls_ReorderReviewPeriod = ?, pls_POLeadTime = ?, "
                 "pls_MinReplQty = ?, pls_ReplItemUnitID = ? "
                 "WHERE pls_ID = ? AND pls_ProductID = ?",
+                ls.logistic_site_id,
                 ls.safety_stock,
                 _bit(ls.track_serial),
                 _bit(ls.sn_top_pack),

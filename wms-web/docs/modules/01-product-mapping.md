@@ -1,6 +1,6 @@
 # 01. Товар — полное соответствие фронтенд ↔ backend ↔ БД
 
-Дата: 2026-12-23. Источники: руководство LV wms 2025, глава 1 (`010`–`018`), `AGENT-EDITABLE-vs-DISPLAY.md` §1, схема `docs/db/generated/` (выгрузка 2026-12-21), код `ProductCardScreen.tsx`, `api.ts`, `app/api/v1/products.py`, `app/schemas/products.py`, `app/repositories/products_repo.py`. Данные проверены запросами только на чтение к `LV_MERIDIAN` 2026-12-23.
+Дата: 2026-12-23, ред. 2026-12-24 (исправлены расхождения E1–E7, §11). Источники: руководство LV wms 2025, глава 1 (`010`–`018`), `AGENT-EDITABLE-vs-DISPLAY.md` §1, схема `docs/db/generated/` (выгрузка 2026-12-21), код `ProductCardScreen.tsx`, `api.ts`, `app/api/v1/products.py`, `app/schemas/products.py`, `app/repositories/products_repo.py`. Данные проверены запросами только на чтение к `LV_MERIDIAN` 2026-12-23.
 
 Цепочка каждого элемента: **элемент UI → состояние фронтенда → поле API → таблица.колонка БД**. Чтение карточки — `GET /api/products/{id}` (`get_product_detail`, products_repo.py:781). Запись — `PUT /api/products/{id}` (`save_product`, products_repo.py:1129), одна транзакция учётной записью `MSSQL_WRITE_USER` (решение 2026-12-23). Фронтенд собирает тело в `payloadFrom` (ProductCardScreen.tsx:190).
 
@@ -15,7 +15,7 @@
 | Шаблон товара (select, disabled) | `template_id` | `template_id` | `LV_Product.prd_TemplateID` → `LV_ProductTemplate.ptn_ID` | UPDATE (пишется, хотя UI disabled) | create-only по 011; FK есть |
 | Описание (input) | `description` | `description` | `LV_ProductLang.prdl_Description` nvarchar(256), язык 4 | UPDATE, при отсутствии строки INSERT | В оригинале — дочерняя форма по языкам; у нас только язык 4 |
 | Краткое описание (input) | `short_description` | `short_description` | `LV_ProductLang.prdl_ShortDescription` nvarchar(50), язык 4 | то же | |
-| Товарный шаблон (checkbox) | `template_flag` | GET есть / **PUT нет** | `LV_Product.prd_TemplateLED` | **не пишется — ошибка E1** | semantics INFERRED |
+| Товарный шаблон (checkbox) | `template_flag` | `template_flag` | `LV_Product.prd_TemplateLED` | UPDATE (с 2026-12-24, E1) | semantics INFERRED |
 | Товарный шаблон (input, readonly) | `product_template` | только GET | `LV_ProductTemplate.ptn_Description` по `ptn_ProductID = prd_ID` (OUTER APPLY TOP 1) | — | имя шаблона, привязанного к товару |
 | Тип товара (select) | `item_type_id` | `item_type_id` | `LV_Product.prd_ItemTypeID` → `SYS_ItemType.itt_ID` | UPDATE | подписи: `LV_Messages.msg_Greek` по `itt_MessageCode`, язык 4; в БД 4 типа (в руководстве 3) |
 | Детальный уровень запаса (checkbox) | `use_whole_unit` | `use_whole_unit` | `LV_Product.prd_UseWholeUnitLED` | UPDATE | в 011 «Только детальное представление» |
@@ -31,7 +31,7 @@
 | Контроль вариантов (checkbox) | `variant_controlled` | `variant_controlled` | `LV_Product.prd_VariantControlledLED` | UPDATE | |
 | Автоматически генерировать код вариантов (checkbox) | `var_code_generate` | `var_code_generate` | `LV_Product.prd_VarCodeGenerateLED` | UPDATE | |
 | Счетчик вариантов (input, readonly) | `variant_seq` | только GET | `LV_Product.prd_VariantSeq` | — | 011: «Возможен только просмотр» — верно |
-| Таблица «Владельцы товара» (select + добавить/удалить) | `owners[].depositor_id` | `owners: list[int]` | `LV_ProductDepositor.pdp_ProductID`, `pdp_DepositorID` → `LV_Depositor.dep_ID`, `pdp_DomainID` | DELETE убранных + INSERT новых (поля не меняются) | id строки в GET = `dep_ID`; выбор «—» даёт 0 → ошибка E5 |
+| Таблица «Владельцы товара» (select + добавить/удалить) | `owners[].depositor_id` | `owners: list[int]` (каждый ≥ 1) | `LV_ProductDepositor.pdp_ProductID`, `pdp_DepositorID` → `LV_Depositor.dep_ID`, `pdp_DomainID` | DELETE убранных + INSERT новых (поля не меняются) | id строки в GET = `dep_ID`; выбор «—» не отправляется (E5 исправлен 2026-12-24) |
 
 Служебное при записи: `prd_LastUpdateTime = GETDATE()`; `pdp_DomainID` берётся из `LV_Product.prd_DomainID`.
 
@@ -50,12 +50,12 @@
 
 | Колонка UI | Состояние (ls_rows[].*) | Поле API PUT | БД | Примечание |
 |---|---|---|---|---|
-| Складской комплекс (select) | `logistic_site_id` | **нет в PUT — ошибка E2** | `pls_LogisticSiteID` → `COM_LogisticSite.los_ID` | в БД 1 комплекс (los_ID=2) |
+| Складской комплекс (select) | `logistic_site_id` | `logistic_site_id` | `pls_LogisticSiteID` → `COM_LogisticSite.los_ID` | UPDATE (с 2026-12-24, E2); в БД 1 комплекс (los_ID=2) |
 | Отслеживание Сер. Номера (checkbox) | `track_serial` | `track_serial` | `pls_SNLED` | |
 | SN по верхнему типу упаковки (checkbox) | `sn_top_pack` | `sn_top_pack` | `pls_TopQtySNLED` | в 012 «Количество Серийных номеров по верхнему типу упаковки» |
 | Track SN by SSCC (checkbox) | `sn_per_sscc` | `sn_per_sscc` | `pls_SNPerSSCCLED` | |
 | Резервный запас (number) | `safety_stock` | `safety_stock` | `pls_SafetyStock` numeric(18,6) | |
-| Процент блокирования (number) | `retention_percent` | `retention_percent` | `pls_RetentionPercentage` numeric(6,3) | >999.999 → ошибка БД (E7) |
+| Процент блокирования (number) | `retention_percent` | `retention_percent` | `pls_RetentionPercentage` numeric(6,3) | границы ±999.999 в схеме и UI (E7 исправлен 2026-12-24) |
 | Цена единицы отгрузки (number) | `ship_price` | `ship_price` | `pls_SUValue` numeric(18,3) | |
 | Период пересмотра повторных заказов (number) | `reorder_review_period` | `reorder_review_period` | `pls_ReorderReviewPeriod` int (дни) | не `pls_CountPeriod` |
 | Ожидаемое время поступления прихода (number) | `po_lead_time` | `po_lead_time` | `pls_POLeadTime` int | |
@@ -101,10 +101,10 @@
 | Уникальное для единицы (checkbox) | `unique_per_cu` | `unique_per_cu` | `psa_UniquePerCULED` | |
 | Использовать в вариантах (checkbox) | `use_in_variant` | `use_in_variant` | `psa_UseInVariantLED` | |
 | Использовать в партиях (checkbox) | `use_in_lot` | `use_in_lot` | `psa_UseInLotLED` | |
-| Использовать в учёте запаса (checkbox) | `use_in_inv` | `use_in_inv` | `psa_UseInInvLED` | в 014 «Использовать в общем представлении»; взаимоисключение с расширенным учётом не проверяется (E6) |
+| Использовать в учёте запаса (checkbox) | `use_in_inv` | `use_in_inv` | `psa_UseInInvLED` | в 014 «Использовать в общем представлении»; взаимоисключение с расширенным учётом проверяется в UI и на сервере, 409 (E6 исправлен 2026-12-24) |
 | Использовать в расширенном учёте (checkbox) | `use_in_extra_inv` | `use_in_extra_inv` | `psa_UseInInvExtLED` | в 014 «Использовать в аналитическом представлении» |
 | Приоритеты (number) | `policy_priority` | `policy_priority` | `psa_PolicyPriority` | приоритет политики отбора (014) |
-| — (элемента нет) | `order_preference` | `order_preference` | `psa_OrderPreferenceLED` | «Только предпочтение в расходных заказах» (014); пишется, но UI нет — E4 |
+| Только предпочтение в расходных заказах (checkbox) | `order_preference` | `order_preference` | `psa_OrderPreferenceLED` | «Только предпочтение в расходных заказах» (014); checkbox добавлен 2026-12-24 (E4) |
 
 Не реализовано в UI (есть в 014 и в схеме): «Игнорировать рассчитанное значение» (`psa_AutoValueOverrideID`), «Политика отбора» (`psa_OutboundPolicyID` → `SYS_OutboundPolicy.obp_ID`, FK подтверждён), «Первичный/Вторичный атрибут» (кандидаты `psa_DriverLED`/`psa_SeriesLED` — INFERRED, не назначать без живой формы).
 
@@ -117,7 +117,7 @@
 | Штрихкод (input) | `barcode` | `barcode` | `pbc_String` varchar(40) |
 | Тип штрихкода (select) | `barcode_type_id` | `barcode_type_id` | `pbc_BarcodeTypeID` → `LV_BarcodeType.btp_ID` (FK нет, связь логическая; подписи через `LV_Messages`, язык 4) |
 | Тип упаковки товара (select) | `unit_id` | `unit_id` | `pbc_ItemUnitID` → `LV_ItemUnit.itu_ID` (список — единицы этого товара) |
-| Коэффициент (number) | `multiplier` | `multiplier` | `pbc_Multiplier` int (дробное → 422, E7) |
+| Коэффициент (number) | `multiplier` | `multiplier` | `pbc_Multiplier` int (дробный ввод отбрасывается в UI, E7 исправлен 2026-12-24) |
 | Примечание (input) | `memo` | `memo` | `pbc_Memo` nvarchar(256) |
 | Использовать в контейнере (checkbox) | `use_in_cont_label` | `use_in_cont_label` | `pbc_UseInContLabelLED` |
 
@@ -144,8 +144,8 @@
 | Элемент UI | Состояние | Поле API PUT | БД | Примечание |
 |---|---|---|---|---|
 | Формула (input) | `formula.lot_formula` | `lot_formula` | `prd_LotFormula` varchar(128) | формула значений атрибутов партии (018) |
-| Счетчик (number) | `formula.lot_seq` | **нет в PUT** | `prd_LotSeq` int | 018: хранит последнее значение счётчика (системное) → должен быть readonly — E3 |
-| Справочное значение счетчика (input) | `formula.lot_last_seq_ref_val` | **нет в PUT — ошибка E3** | `prd_LotLastSeqRefVal` varchar(64) | 018: значение, при котором счётчик сбрасывается; настройка → добавить в сохранение |
+| Счетчик (input, readonly) | `formula.lot_seq` | только GET | `prd_LotSeq` int | 018: хранит последнее значение счётчика (системное); readonly с 2026-12-24 (E3) |
+| Справочное значение счетчика (input) | `formula.lot_last_seq_ref_val` | `lot_last_seq_ref_val` (UPDATE с 2026-12-24, E3) | `prd_LotLastSeqRefVal` varchar(64) | 018: значение, при котором счётчик сбрасывается |
 
 В тестовой БД ни у одного товара формула/счётчик не заполнены.
 
@@ -187,18 +187,21 @@
 
 Колонки результатов: `prd_ID`, `prd_PrimaryCode`, `prd_SecondaryCode`, `prdl_Description`, `prdl_ShortDescription`, `prd_InactiveLED`, `prd_TemplateLED`, шаблон (`ptn_Description` по `ptn_ProductID` и по `prd_TemplateID`). Сортировка — белый список `_SORT_COLUMNS` (products_repo.py:218).
 
-## 11. Найденные несоответствия (ошибки кода, 2026-12-23)
+## 11. Несоответствия аудита 2026-12-23 и исправления 2026-12-24
 
-Данные в БД чистые (§12); ошибки — в цепочке сохранения UI → API → БД.
+Данные в БД чистые (§12); ошибки были в цепочке сохранения UI → API → БД.
+**E1–E7 исправлены 2026-12-24** по запросу администратора («исправляй все E7»):
 
-* **E1. «Товарный шаблон» (checkbox) редактируется, но не сохраняется.** `template_flag` есть в GET и в UI (ProductCardScreen.tsx:583), но отсутствует в `payloadFrom`, `ProductSaveRequest` и UPDATE. Правка теряется после «Сохранить». Решение: добавить в сохранение (`prd_TemplateLED`) либо сделать checkbox readonly до сверки с живой формой (semantics INFERRED).
-* **E2. «Складской комплекс» в строке «Дополнительно» редактируется, но не сохраняется.** Select меняет `logistic_site_id` (ProductCardScreen.tsx:797), но поле не входит в `payloadFrom`/`ProductSaveLSRow`/UPDATE (`pls_LogisticSiteID` не пишется). В тестовой БД 1 комплекс — практически незаметно. Решение: добавить в сохранение либо disabled (строки задаёт сервер — комментарий products_repo.py:1238).
-* **E3. Вкладка «Формула»: «Счетчик» и «Справочное значение счетчика» редактируются, но не сохраняются.** `lot_seq`/`lot_last_seq_ref_val` не входят в payload/схему/UPDATE. По 018 счётчик — системное последнее значение → сделать readonly (как «Счетчик вариантов»); справочное значение — настройка → добавить в `ProductSaveRequest` и UPDATE (`prd_LotLastSeqRefVal`).
-* **E4. «Только предпочтение в расходных заказах» (`psa_OrderPreferenceLED`) сохраняется, но элемента UI нет.** `order_preference` проходит через payload и SQL, но чекбокс в таблице «Атрибуты хранения» не отрисован. Значение не теряется, но не редактируется. Решение: добавить checkbox.
-* **E5. Владелец «—» → INSERT с `pdp_DepositorID = 0` → FK-ошибка → 500.** `changeOwner(index, Number(""))` даёт 0 (ProductCardScreen.tsx:401,708); backend не фильтрует 0. FK `LV_ProductDepositor → LV_Depositor` подтверждён. Решение: не отправлять 0 (фильтр в payloadFrom или удаление строки при выборе «—»).
-* **E6. Взаимоисключение «Использовать в учёте запаса» / «в расширенном учёте» не проверяется.** 014 запрещает оба одновременно; UI и backend пропускают. В данных нарушений нет (0 строк). Решение: запрет в UI (и/или проверка на сервере).
-* **E7. Числовые границы не проверяются на UI.** `pls_RetentionPercentage` numeric(6,3): >999.999 → ошибка БД → 500; `pbc_Multiplier` int: дробное → 422. Решение: ограничения ввода (max/step) и/или проверки в схеме.
-* **E8. Мелочи.** «Удалить» и создание товара — заглушки 501 (задокументировано); при добавлении владельца, когда все уже использованы, добавляется дубликат (backend дедуплицирует, но React-ключи строк дублируются); `prd_TemplateID` пишется при UPDATE, хотя по 011 create-only.
+* **E1 (исправлен).** «Товарный шаблон»: `template_flag` добавлен в `payloadFrom`, `ProductSavePayload`, `ProductSaveRequest` и UPDATE (`prd_TemplateLED`). Semantics по-прежнему INFERRED (§13).
+* **E2 (исправлен).** «Складской комплекс» строки: `logistic_site_id` добавлен в payload, `ProductSaveLSRow` и UPDATE (`pls_LogisticSiteID`). Строки по-прежнему задаёт сервер (не добавляются/не удаляются).
+* **E3 (исправлен).** «Счетчик» (`prd_LotSeq`) сделан readonly (системный счётчик, 018); «Справочное значение счетчика» (`lot_last_seq_ref_val`, max 64) добавлено в payload, схему и UPDATE (`prd_LotLastSeqRefVal`).
+* **E4 (исправлен).** В таблицу «Атрибуты хранения» добавлена колонка-чекбокс «Только предпочтение в расходных заказах» (`psa_OrderPreferenceLED`).
+* **E5 (исправлен).** Владелец «—» (id 0) не отправляется: фильтр в `payloadFrom` + схема `owners: list[int ≥ 1]` (422 вместо 500 от FK).
+* **E6 (исправлен).** Взаимоисключение «в учёте запаса» / «в расширенном учёте» (014): в UI включение одного снимает другой; сервер отклоняет оба одновременно — `ProductSaveConflict` → 409 с русским сообщением.
+* **E7 (исправлен).** Границы числовых колонок: `retention_percent` ±999.999 (numeric(6,3)) — в схеме (422) и в UI (обрезка, step 0.001); целые колонки (`pbc_Multiplier`, `pav_Order`, `psa_PolicyPriority`, `pls_ReorderReviewPeriod`, `pls_POLeadTime`) — дробный ввод отбрасывается в UI, step 1.
+* **E8 (осталось, мелочи).** «Удалить» и создание товара — заглушки 501 (задокументировано); при добавлении владельца, когда все уже использованы, добавляется дубликат (backend дедуплицирует, но React-ключи строк дублируются); `prd_TemplateID` пишется при UPDATE, хотя по 011 create-only.
+
+Проверено 2026-12-24: `pytest` — 76 passed (3 новых теста: запись `prd_TemplateLED`/`prd_LotLastSeqRefVal`/`pls_LogisticSiteID`, отказ 409 при обоих флагах учёта, отказ схемы при владельце 0 и проценте 1000); браузер (Playwright, 22/22): каждое исправление сохранением с перечитыванием из БД и возвратом исходных значений товара prd_ID=1; API: owners=[0] → 422, retention 1000 → 422, оба флага учёта → 409.
 
 ## 12. Проверка данных (только чтение, 2026-12-23)
 

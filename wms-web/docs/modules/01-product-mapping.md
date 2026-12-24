@@ -1,0 +1,231 @@
+# 01. Товар — полное соответствие фронтенд ↔ backend ↔ БД
+
+Дата: 2026-12-23. Источники: руководство LV wms 2025, глава 1 (`010`–`018`), `AGENT-EDITABLE-vs-DISPLAY.md` §1, схема `docs/db/generated/` (выгрузка 2026-12-21), код `ProductCardScreen.tsx`, `api.ts`, `app/api/v1/products.py`, `app/schemas/products.py`, `app/repositories/products_repo.py`. Данные проверены запросами только на чтение к `LV_MERIDIAN` 2026-12-23.
+
+Цепочка каждого элемента: **элемент UI → состояние фронтенда → поле API → таблица.колонка БД**. Чтение карточки — `GET /api/products/{id}` (`get_product_detail`, products_repo.py:781). Запись — `PUT /api/products/{id}` (`save_product`, products_repo.py:1129), одна транзакция учётной записью `MSSQL_WRITE_USER` (решение 2026-12-23). Фронтенд собирает тело в `payloadFrom` (ProductCardScreen.tsx:190).
+
+Статусы: `VERIFIED` — колонка есть в columns.csv, поведение сверено с руководством; `INFERRED` — соответствие по имени/косвенным признакам. Все перечисленные ниже колонки **существуют в схеме** (сверено по columns.csv 2026-12-23), если не сказано иное.
+
+## 1. Вкладка «Общие сведения» (руководство 011)
+
+| Элемент UI | Состояние (general.*) | Поле API GET / PUT | БД | Запись PUT | Примечание |
+|---|---|---|---|---|---|
+| Код (input) | `primary_code` | `primary_code` | `LV_Product.prd_PrimaryCode` varchar(40) | UPDATE | Проверка повтора кода → 409 |
+| Альтернативный код (input) | `secondary_code` | `secondary_code` | `LV_Product.prd_SecondaryCode` varchar(50) | UPDATE | |
+| Шаблон товара (select, disabled) | `template_id` | `template_id` | `LV_Product.prd_TemplateID` → `LV_ProductTemplate.ptn_ID` | UPDATE (пишется, хотя UI disabled) | create-only по 011; FK есть |
+| Описание (input) | `description` | `description` | `LV_ProductLang.prdl_Description` nvarchar(256), язык 4 | UPDATE, при отсутствии строки INSERT | В оригинале — дочерняя форма по языкам; у нас только язык 4 |
+| Краткое описание (input) | `short_description` | `short_description` | `LV_ProductLang.prdl_ShortDescription` nvarchar(50), язык 4 | то же | |
+| Товарный шаблон (checkbox) | `template_flag` | GET есть / **PUT нет** | `LV_Product.prd_TemplateLED` | **не пишется — ошибка E1** | semantics INFERRED |
+| Товарный шаблон (input, readonly) | `product_template` | только GET | `LV_ProductTemplate.ptn_Description` по `ptn_ProductID = prd_ID` (OUTER APPLY TOP 1) | — | имя шаблона, привязанного к товару |
+| Тип товара (select) | `item_type_id` | `item_type_id` | `LV_Product.prd_ItemTypeID` → `SYS_ItemType.itt_ID` | UPDATE | подписи: `LV_Messages.msg_Greek` по `itt_MessageCode`, язык 4; в БД 4 типа (в руководстве 3) |
+| Детальный уровень запаса (checkbox) | `use_whole_unit` | `use_whole_unit` | `LV_Product.prd_UseWholeUnitLED` | UPDATE | в 011 «Только детальное представление» |
+| Контроль по аналитическому представлению (checkbox) | `use_ext_inv` | `use_ext_inv` | `LV_Product.prd_UseExtInvLED` | UPDATE | |
+| Не резервировать товар на контроль качества (checkbox) | `allocate_qc_stock` | `allocate_qc_stock` | `LV_Product.prd_AllocateQCStockLED` | UPDATE | полярность INFERRED (1 = не резервировать?) |
+| Комплекты товаров (наборы) (checkbox) | `keep_kit_inv` | `keep_kit_inv` | `LV_Product.prd_KeepKitInvLED` | UPDATE | INFERRED |
+| Исключить из учтенного запаса (checkbox) | `no_account_stock` | `no_account_stock` | `LV_Product.prd_NoAccountStockLED` | UPDATE | |
+| Упаковочный материал (checkbox) | `packing_material` | `packing_material` | `LV_Product.prd_PackingMaterialLED` | UPDATE | |
+| Неактивный (checkbox) | `inactive` | `inactive` | `LV_Product.prd_InactiveLED` | UPDATE | |
+| Возвращаемый (checkbox) | `bond` | `bond` | `LV_Product.prd_BondLED` | UPDATE | INFERRED |
+| Разрешить свободные атрибуты (checkbox) | `allow_free_stock_attr` | `allow_free_stock_attr` | `LV_Product.prd_AllowFreeStockAttrLED` | UPDATE | |
+| Контроль номеров партий (checkbox) | `lot_controlled` | `lot_controlled` | `LV_Product.prd_LotControlledLED` | UPDATE | |
+| Контроль вариантов (checkbox) | `variant_controlled` | `variant_controlled` | `LV_Product.prd_VariantControlledLED` | UPDATE | |
+| Автоматически генерировать код вариантов (checkbox) | `var_code_generate` | `var_code_generate` | `LV_Product.prd_VarCodeGenerateLED` | UPDATE | |
+| Счетчик вариантов (input, readonly) | `variant_seq` | только GET | `LV_Product.prd_VariantSeq` | — | 011: «Возможен только просмотр» — верно |
+| Таблица «Владельцы товара» (select + добавить/удалить) | `owners[].depositor_id` | `owners: list[int]` | `LV_ProductDepositor.pdp_ProductID`, `pdp_DepositorID` → `LV_Depositor.dep_ID`, `pdp_DomainID` | DELETE убранных + INSERT новых (поля не меняются) | id строки в GET = `dep_ID`; выбор «—» даёт 0 → ошибка E5 |
+
+Служебное при записи: `prd_LastUpdateTime = GETDATE()`; `pdp_DomainID` берётся из `LV_Product.prd_DomainID`.
+
+## 2. Вкладка «Дополнительно» (руководство 012)
+
+Флаги «Общие настройки товара» (состояние `extra.*`, UPDATE `LV_Product`):
+
+| Элемент UI | Поле API | БД |
+|---|---|---|
+| Сохранять задания отбора в единицах отгрузки (SU) | `keep_pick_tasks_in_su` | `prd_KeepPickTasksInSULED` |
+| Размещать с учетом FIFO | `put_by_fifo` | `prd_PutByFIFOLED` |
+| Размещать в зону ячеек отбора | `try_put_in_picking_sector` | `prd_TryPutInPickingSectorLED` |
+| Игнорировать альтернативные единицы при слиянии запаса | `merge_dif_alt_qty` | `prd_MergeDifAltQtyLED` |
+
+Таблица «Складские комплексы» — строки `LV_ProductLS` (`ls_rows[]`, UPDATE по `pls_ID` + `pls_ProductID`; строки не добавляются и не удаляются):
+
+| Колонка UI | Состояние (ls_rows[].*) | Поле API PUT | БД | Примечание |
+|---|---|---|---|---|
+| Складской комплекс (select) | `logistic_site_id` | **нет в PUT — ошибка E2** | `pls_LogisticSiteID` → `COM_LogisticSite.los_ID` | в БД 1 комплекс (los_ID=2) |
+| Отслеживание Сер. Номера (checkbox) | `track_serial` | `track_serial` | `pls_SNLED` | |
+| SN по верхнему типу упаковки (checkbox) | `sn_top_pack` | `sn_top_pack` | `pls_TopQtySNLED` | в 012 «Количество Серийных номеров по верхнему типу упаковки» |
+| Track SN by SSCC (checkbox) | `sn_per_sscc` | `sn_per_sscc` | `pls_SNPerSSCCLED` | |
+| Резервный запас (number) | `safety_stock` | `safety_stock` | `pls_SafetyStock` numeric(18,6) | |
+| Процент блокирования (number) | `retention_percent` | `retention_percent` | `pls_RetentionPercentage` numeric(6,3) | >999.999 → ошибка БД (E7) |
+| Цена единицы отгрузки (number) | `ship_price` | `ship_price` | `pls_SUValue` numeric(18,3) | |
+| Период пересмотра повторных заказов (number) | `reorder_review_period` | `reorder_review_period` | `pls_ReorderReviewPeriod` int (дни) | не `pls_CountPeriod` |
+| Ожидаемое время поступления прихода (number) | `po_lead_time` | `po_lead_time` | `pls_POLeadTime` int | |
+| Единица пополнения (select) | `replenishment_unit_id` | `replenishment_unit_id` | `pls_ReplItemUnitID` → `LV_ItemUnit.itu_ID` | список — единицы этого товара (`detail.units`) |
+| Мин. количество пополнения (number) | `replenishment_qty` | `replenishment_qty` | `pls_MinReplQty` numeric(18,6) | |
+
+Не реализовано в UI (есть в оригинале 012): «Подразделение» (колонки в `LV_ProductLS` нет), «Приоритет типов ячеек», «Значения атрибутов для блокирования ТЗ» (таблицы не найдены), «Единица по умолчанию» (`pls_DefaultLUID` → `COM_LogisticUnit.lou_ID`, FK подтверждён).
+
+## 3. Вкладка «Единицы измерения» (руководство 013) — только просмотр
+
+| Колонка UI | Состояние (units[].*) | БД |
+|---|---|---|
+| Код | `code` | `LV_Unit.unt_Code` через `LV_ItemUnit.itu_UnitID` |
+| Описание | `label` | `LV_UnitLang.untl_Description` (язык 4), запасной `untl_ShortDescription`, `unt_Code` |
+| Способ использования единицы | `use_level` | `LV_ItemUnitUseLevel.iuu_Message_Code` → `LV_Messages.msg_Greek` (язык 4) через `itu_UseLevelID`; в БД 4 уровня: OnStockPackType / OnStockComputed / OnStock / OnCU |
+| Минимальная единица | `is_minimum` | `LV_ItemUnit.itu_ConsumerUnitLED` (CU = клиентская/минимальная единица; подтверждено данными: у каждого товара ровно одна такая единица) |
+| Дерево «Иерархия типов упаковки» | только код товара | заглушка: `LV_ItemPackTypeHierarchy` не читается |
+
+Форма «Единицы измерения – Управление» (020/021) в модуль не входит. Сводная таблица пересчёта к минимальной единице (`unt_Conversion`) не реализована.
+
+## 4. Вкладка «Атрибуты» (руководство 014)
+
+Таблица «Атрибуты» — `LV_ProductAttributesValues` (`attributes[]`; UPDATE по `pav_ID`, INSERT новых с `pav_DomainID` из товара, DELETE убранных; строка с `attribute_id = null` пропускается и удаляется):
+
+| Колонка UI | Состояние | Поле API PUT | БД | Примечание |
+|---|---|---|---|---|
+| Название атрибута (select) | `attribute_id` | `attribute_id` | `pav_attributeID` → `LV_ProductAttributes.pat_ID` | подписи: `LV_AttributeLabel.atl_Label` по `atl_PrdAttrID`, язык 4 |
+| Код (текст) | `code` | только GET | `LV_ProductAttributes.pat_Code` | read-only, верно |
+| Значение (select/input) | `value` | `value` | `pav_Value` varchar(256) | для списочных атрибутов хранится `LV_ProductAttributeList.pal_Code`; подпись значения — `LV_AttributeListValue.all_Value` (язык 4) по `all_PrdAttrListID`; свободный ввод — если у атрибута нет списка |
+| Приоритеты (number) | `order` | `order` | `pav_Order` | disabled при <2 значениях атрибута; сервер пишет NULL при <2 (`attribute_order`, products_repo.py:1120) — соответствует 014 |
+| Требуется для хранения (checkbox) | `required_for_storage` | `required_for_storage` | `pav_RequiredForStorageLed` | в 014 «Совместить со значением ячейки» |
+| Не использовать при размещении (checkbox) | `not_for_putting` | `not_for_putting` | `pav_NotForPuttingLED` | |
+
+Не показывается и не редактируется: `pav_LogisticSiteID` (в данных 1 строка с ним: pav_ID=117074, товар 2, атрибут 18, комплекс 2; INSERT пишет NULL), `pav_DomainID`.
+
+Таблица «Атрибуты хранения» — `LV_ProductStockAttributes` (`stock_attributes[]`; UPDATE/INSERT/DELETE по тому же образцу):
+
+| Колонка UI | Состояние | Поле API PUT | БД | Примечание |
+|---|---|---|---|---|
+| Название атрибута (select) | `attribute_id` | `attribute_id` | `psa_AttributeID` → `LV_StockAttributes.sat_ID` | подписи: `atl_Label` по `atl_StkAttrID`, язык 4 |
+| Код (текст) | `code` | только GET | `LV_StockAttributes.sat_Code` | |
+| Допускается несколько значений (checkbox) | `multiple_values` | `multiple_values` | `psa_MultipleValuesLED` | |
+| Уникальное для единицы (checkbox) | `unique_per_cu` | `unique_per_cu` | `psa_UniquePerCULED` | |
+| Использовать в вариантах (checkbox) | `use_in_variant` | `use_in_variant` | `psa_UseInVariantLED` | |
+| Использовать в партиях (checkbox) | `use_in_lot` | `use_in_lot` | `psa_UseInLotLED` | |
+| Использовать в учёте запаса (checkbox) | `use_in_inv` | `use_in_inv` | `psa_UseInInvLED` | в 014 «Использовать в общем представлении»; взаимоисключение с расширенным учётом не проверяется (E6) |
+| Использовать в расширенном учёте (checkbox) | `use_in_extra_inv` | `use_in_extra_inv` | `psa_UseInInvExtLED` | в 014 «Использовать в аналитическом представлении» |
+| Приоритеты (number) | `policy_priority` | `policy_priority` | `psa_PolicyPriority` | приоритет политики отбора (014) |
+| — (элемента нет) | `order_preference` | `order_preference` | `psa_OrderPreferenceLED` | «Только предпочтение в расходных заказах» (014); пишется, но UI нет — E4 |
+
+Не реализовано в UI (есть в 014 и в схеме): «Игнорировать рассчитанное значение» (`psa_AutoValueOverrideID`), «Политика отбора» (`psa_OutboundPolicyID` → `SYS_OutboundPolicy.obp_ID`, FK подтверждён), «Первичный/Вторичный атрибут» (кандидаты `psa_DriverLED`/`psa_SeriesLED` — INFERRED, не назначать без живой формы).
+
+## 5. Вкладка «Штрихкоды» (руководство 015)
+
+Таблица «Штрихкоды» — `LV_ProductBarcode` (`barcodes[]`; UPDATE/INSERT/DELETE по образцу):
+
+| Колонка UI | Состояние | Поле API PUT | БД |
+|---|---|---|---|
+| Штрихкод (input) | `barcode` | `barcode` | `pbc_String` varchar(40) |
+| Тип штрихкода (select) | `barcode_type_id` | `barcode_type_id` | `pbc_BarcodeTypeID` → `LV_BarcodeType.btp_ID` (FK нет, связь логическая; подписи через `LV_Messages`, язык 4) |
+| Тип упаковки товара (select) | `unit_id` | `unit_id` | `pbc_ItemUnitID` → `LV_ItemUnit.itu_ID` (список — единицы этого товара) |
+| Коэффициент (number) | `multiplier` | `multiplier` | `pbc_Multiplier` int (дробное → 422, E7) |
+| Примечание (input) | `memo` | `memo` | `pbc_Memo` nvarchar(256) |
+| Использовать в контейнере (checkbox) | `use_in_cont_label` | `use_in_cont_label` | `pbc_UseInContLabelLED` |
+
+Таблица «Поставщики» — только просмотр: `LV_ProductSupplier` (`prs_ID`, `prs_SupplierID` → `LV_Supplier`, `prs_ProductCode`, `prs_ProductDescription`); в тестовой БД пуста (0 строк). В оригинале 015 на форме штрихкода есть ещё список «Атрибуты хранения» штрихкода (`LV_BarcodeAttributeValues.bav_ProductBarcodeID`) — не реализован.
+
+## 6. Вкладка «Скрипт проверки» (руководство 016)
+
+| Элемент UI | Состояние | Поле API PUT | БД | Примечание |
+|---|---|---|---|---|
+| Использовать локальные установки (checkbox) | `validation.use_local` | `use_local_validation` | `prd_UseLocalValidationLED` | semantics подтверждена текстом 016 (локальный скрипт вместо скрипта владельца); колонка INFERRED |
+| Скрипт (textarea) | `validation.script` | `validation` | `prd_Validation` varchar(4000) | VB-скрипт проверки при приёмке (016) |
+
+## 7. Вкладка «Возвратные товары/тара» (руководство 017) — только просмотр
+
+| Таблица UI | БД | Колонки |
+|---|---|---|
+| Возвратные товары и тара | `LV_ProductBond` | `pbd_ID`, `pbd_BondProductID` → `LV_Product` (код+описание язык 4), `pbd_Quantity` int, `pbd_BondQuantity` int, `pbd_ItemUnitID` → `LV_ItemUnit` → `LV_Unit` |
+| Заменители товаров | `LV_ProductSubstitute` | `psu_ID`, `psu_SubstProductID` → `LV_Product`, `psu_ReplacedSUqty` numeric(10,3), `psu_SubstituteSUqty` numeric(10,3), `psu_Priority`, `psu_UseAttributesLED` |
+
+Обе таблицы в тестовой БД пусты (0 строк). Поля в 017 не описаны (скриншоты) — соответствие INFERRED.
+
+## 8. Вкладка «Формула» (руководство 018)
+
+| Элемент UI | Состояние | Поле API PUT | БД | Примечание |
+|---|---|---|---|---|
+| Формула (input) | `formula.lot_formula` | `lot_formula` | `prd_LotFormula` varchar(128) | формула значений атрибутов партии (018) |
+| Счетчик (number) | `formula.lot_seq` | **нет в PUT** | `prd_LotSeq` int | 018: хранит последнее значение счётчика (системное) → должен быть readonly — E3 |
+| Справочное значение счетчика (input) | `formula.lot_last_seq_ref_val` | **нет в PUT — ошибка E3** | `prd_LotLastSeqRefVal` varchar(64) | 018: значение, при котором счётчик сбрасывается; настройка → добавить в сохранение |
+
+В тестовой БД ни у одного товара формула/счётчик не заполнены.
+
+## 9. Справочники выпадающих списков (`GET /api/products/dictionaries`)
+
+| Список UI | БД | Подпись |
+|---|---|---|
+| depositors (владельцы) | `LV_Depositor` + `LV_Company` | `dep_Code - cmp_ShortName` |
+| logistic_sites | `COM_LogisticSite` | `los_Code - los_Description` |
+| units (фильтр поиска) | `LV_Unit` + `LV_UnitLang` (язык 4) | `untl_Description` |
+| templates | `LV_ProductTemplate` | `ptn_Description` (15 строк, ни один товар не ссылается) |
+| item_types | `SYS_ItemType` + `LV_Messages` (язык 4) | `msg_Greek` по `itt_MessageCode` |
+| product_attributes | `LV_ProductAttributes` + `LV_AttributeLabel` (язык 4); options — `LV_ProductAttributeList` + `LV_AttributeListValue` (язык 4) | `atl_Label`; option value = `pal_Code` |
+| stock_attributes | `LV_StockAttributes` + `LV_AttributeLabel` (язык 4) | `atl_Label` |
+| barcode_types | `LV_BarcodeType` + `LV_Messages` (язык 4) | `msg_Greek` по `btp_MessageCode` |
+| unit_types / dimensions | `LV_UnitType` / `LV_Dimension` + `LV_Messages` (язык 4) | для окна «Единица – Поиск» |
+| Единица пополнения / Тип упаковки в карточке | `detail.units` (`LV_ItemUnit` этого товара) | `unt_Code - untl_Description` |
+
+## 10. Экран «Товар – Поиск» (read-only): фильтры → БД
+
+`GET /api/products` → `_build_where` (products_repo.py:74). Фильтры не пишутся в БД.
+
+| Фильтр UI | Условие SQL |
+|---|---|
+| Поиск (search) | `prd_PrimaryCode LIKE` OR `prdl_Description LIKE` |
+| Активные / Неактивные | `prd_InactiveLED = 0/NULL` / `<> 0` |
+| Владелец | EXISTS `LV_ProductDepositor` (`pdp_DepositorID`) |
+| Поставщик | EXISTS `LV_ProductSupplier` OR через `LV_ReceiptItem`→`LV_Receipt.rct_SupplierID` (связка пуста) |
+| Описание / Краткое описание / Код / Альт. код | LIKE по `prdl_Description` / `prdl_ShortDescription` / `prd_PrimaryCode` / `prd_SecondaryCode` |
+| Штрихкод | EXISTS `LV_ProductBarcode.pbc_String` |
+| Единица | EXISTS `LV_ItemUnit.itu_UnitID` |
+| Шаблон | `prd_TemplateID = ?` OR EXISTS `LV_ProductTemplate.ptn_ProductID` |
+| Складской комплекс / Цена / Процент блокирования / Резервный запас от-до / Отслеживание SN | EXISTS `LV_ProductLS`: `pls_LogisticSiteID` / `pls_SUValue` / `pls_RetentionPercentage` / `pls_SafetyStock` / `pls_SNLED` |
+| Тип товара | `prd_ItemTypeID` |
+| Неактивный (флаг) / Возвращаемый / Комплекты / Контроль партий | `prd_InactiveLED` / `prd_BondLED` / `prd_KeepKitInvLED` / `prd_LotControlledLED` `<> 0` |
+| Нет в запасе | NOT EXISTS `LV_Stock` (`stk_CUQuantity > 0`) |
+| Атрибуты (строки) | EXISTS/NOT EXISTS `LV_ProductAttributesValues` (`pav_attributeID`, `pav_Value`) |
+| Атрибуты хранения (строки) | EXISTS/NOT EXISTS `LV_ProductStockAttributes` (`psa_AttributeID`) |
+
+Колонки результатов: `prd_ID`, `prd_PrimaryCode`, `prd_SecondaryCode`, `prdl_Description`, `prdl_ShortDescription`, `prd_InactiveLED`, `prd_TemplateLED`, шаблон (`ptn_Description` по `ptn_ProductID` и по `prd_TemplateID`). Сортировка — белый список `_SORT_COLUMNS` (products_repo.py:218).
+
+## 11. Найденные несоответствия (ошибки кода, 2026-12-23)
+
+Данные в БД чистые (§12); ошибки — в цепочке сохранения UI → API → БД.
+
+* **E1. «Товарный шаблон» (checkbox) редактируется, но не сохраняется.** `template_flag` есть в GET и в UI (ProductCardScreen.tsx:583), но отсутствует в `payloadFrom`, `ProductSaveRequest` и UPDATE. Правка теряется после «Сохранить». Решение: добавить в сохранение (`prd_TemplateLED`) либо сделать checkbox readonly до сверки с живой формой (semantics INFERRED).
+* **E2. «Складской комплекс» в строке «Дополнительно» редактируется, но не сохраняется.** Select меняет `logistic_site_id` (ProductCardScreen.tsx:797), но поле не входит в `payloadFrom`/`ProductSaveLSRow`/UPDATE (`pls_LogisticSiteID` не пишется). В тестовой БД 1 комплекс — практически незаметно. Решение: добавить в сохранение либо disabled (строки задаёт сервер — комментарий products_repo.py:1238).
+* **E3. Вкладка «Формула»: «Счетчик» и «Справочное значение счетчика» редактируются, но не сохраняются.** `lot_seq`/`lot_last_seq_ref_val` не входят в payload/схему/UPDATE. По 018 счётчик — системное последнее значение → сделать readonly (как «Счетчик вариантов»); справочное значение — настройка → добавить в `ProductSaveRequest` и UPDATE (`prd_LotLastSeqRefVal`).
+* **E4. «Только предпочтение в расходных заказах» (`psa_OrderPreferenceLED`) сохраняется, но элемента UI нет.** `order_preference` проходит через payload и SQL, но чекбокс в таблице «Атрибуты хранения» не отрисован. Значение не теряется, но не редактируется. Решение: добавить checkbox.
+* **E5. Владелец «—» → INSERT с `pdp_DepositorID = 0` → FK-ошибка → 500.** `changeOwner(index, Number(""))` даёт 0 (ProductCardScreen.tsx:401,708); backend не фильтрует 0. FK `LV_ProductDepositor → LV_Depositor` подтверждён. Решение: не отправлять 0 (фильтр в payloadFrom или удаление строки при выборе «—»).
+* **E6. Взаимоисключение «Использовать в учёте запаса» / «в расширенном учёте» не проверяется.** 014 запрещает оба одновременно; UI и backend пропускают. В данных нарушений нет (0 строк). Решение: запрет в UI (и/или проверка на сервере).
+* **E7. Числовые границы не проверяются на UI.** `pls_RetentionPercentage` numeric(6,3): >999.999 → ошибка БД → 500; `pbc_Multiplier` int: дробное → 422. Решение: ограничения ввода (max/step) и/или проверки в схеме.
+* **E8. Мелочи.** «Удалить» и создание товара — заглушки 501 (задокументировано); при добавлении владельца, когда все уже использованы, добавляется дубликат (backend дедуплицирует, но React-ключи строк дублируются); `prd_TemplateID` пишется при UPDATE, хотя по 011 create-only.
+
+## 12. Проверка данных (только чтение, 2026-12-23)
+
+Прогон: `/tmp/check_product_data.py` в контейнере `wms-web-backend` (constructor_ro). Товаров: **15 476**.
+
+| Проверка | Результат |
+|---|---|
+| Товары без русской строки `LV_ProductLang` (язык 4) | 0 |
+| Дубли `prd_PrimaryCode`; дубли (товар, язык) в `LV_ProductLang` | 0 |
+| Сироты FK: `prd_ItemTypeID`, `prd_TemplateID`, все дочерние таблицы (владельцы, LS, атрибуты, атрибуты хранения, штрихкоды, поставщики, тара, заменители, единицы) | 0 |
+| Дубли: (товар, владелец), (товар, комплекс), (товар, атрибут, значение), (товар, атрибут хранения), (товар, штрихкод) | 0 |
+| `pav_Value` вне списка кодов списочного атрибута | 0 |
+| `pav_Order` при единственном значении атрибута | 0 |
+| `psa_UseInInvLED` и `psa_UseInInvExtLED` одновременно (запрет 014) | 0 |
+| Единица пополнения / штрихкод ссылаются на единицу чужого товара | 0 |
+| Процент блокирования вне 0..100; коэффициент штрихкода ≤ 0 | 0 |
+| Товары без минимальной единицы / с >1 минимальной (`itu_ConsumerUnitLED`) | 0 / 0 |
+| LED-колонки `LV_Product` вне {0, 1, NULL} (18 колонок) | 0 |
+| Коды атрибутов без русского значения; атрибуты без русской подписи | 0 |
+
+Объёмы: владельцев 15 476, LS 15 476 (комплекс один, los_ID=2), значений атрибутов 112 150, атрибутов хранения 32 016, штрихкодов 3 682, единиц товара 15 478; `LV_ProductSupplier`/`LV_ProductBond`/`LV_ProductSubstitute` пусты; шаблонов 15, ни один товар не ссылается; формулы/скрипты проверки не заполнены ни у одного товара. Особая строка: `pav_ID=117074` — единственная с `pav_LogisticSiteID = 2` (товар 2, атрибут 18).
+
+## 13. NEEDS HUMAN VERIFICATION
+
+1. Полярность `prd_AllocateQCStockLED` и semantics `prd_TemplateLED`, `prd_KeepKitInvLED`, `prd_BondLED` — сверить с живой формой (E1).
+2. «Счетчик» формулы — точно readonly? (018: «содержит его последнее значение» — вывод, не прямая цитата о запрете ввода.)
+3. «Первичный/Вторичный атрибут» (014) — какие колонки (`psa_DriverLED`/`psa_SeriesLED` — кандидаты, не назначать).
+4. «Подразделение», «Приоритет типов ячеек», «Значения атрибутов для блокирования ТЗ» (012) — таблиц/колонок не найдено.
+5. `pav_LogisticSiteID`: должен ли новый атрибут наследовать комплекс товара (в данных 1 строка с комплексом)?
+6. Вкладки «Скрипт проверки»/«Формула»: точный состав полей по скриншотам 016/018.

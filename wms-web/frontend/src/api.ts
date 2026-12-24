@@ -373,7 +373,6 @@ export interface ProductSavePayload {
   description: string | null;
   short_description: string | null;
   item_type_id: number | null;
-  template_id: number | null;
   template_flag: boolean;
   inactive: boolean;
   lot_controlled: boolean;

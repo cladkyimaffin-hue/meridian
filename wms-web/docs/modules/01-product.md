@@ -100,14 +100,14 @@
 
 Сохранение идёт **одной транзакцией** отдельной учётной записью `MSSQL_WRITE_USER` (`wms_web_rw`):
 
-1. `UPDATE dbo.LV_Product` — 25 полей и `prd_LastUpdateTime`; проверка повтора `prd_PrimaryCode` (409) и взаимоисключения `psa_UseInInvLED`/`psa_UseInInvExtLED` (409, запрет 014).
+1. `UPDATE dbo.LV_Product` — 24 поля и `prd_LastUpdateTime` (`prd_TemplateID` не пишется — create-only по 011, E8); проверка повтора `prd_PrimaryCode` (409) и взаимоисключения `psa_UseInInvLED`/`psa_UseInInvExtLED` (409, запрет 014).
 2. `UPDATE dbo.LV_ProductLang` для языка 4; если строки нет — `INSERT`.
 3. `LV_ProductDepositor`, `LV_ProductAttributesValues`, `LV_ProductStockAttributes`, `LV_ProductBarcode` — по строкам: `UPDATE` по id, `INSERT` для новых, `DELETE` для убранных.
 4. `UPDATE dbo.LV_ProductLS` — по id строки складского комплекса.
 5. `pav_Order` пишется только когда у атрибута больше одного значения, иначе `NULL`.
 6. `commit`; при любой ошибке — `rollback` и ответ 500.
 
-Ответ — обновлённая карточка (`ProductDetailResponse`). Нет товара — 404, нет права `update` на форму `Product` — 403, нет учётной записи для записи — 503. Владелец с id 0 и процент блокирования вне `numeric(6,3)` отклоняются схемой (422). Расхождения аудита E1–E7 исправлены 2026-12-24 (см. [01-product-mapping.md](01-product-mapping.md) §11).
+Ответ — обновлённая карточка (`ProductDetailResponse`). Нет товара — 404, нет права `update` на форму `Product` — 403, нет учётной записи для записи — 503. Владелец с id 0 и процент блокирования вне `numeric(6,3)` отклоняются схемой (422). Расхождения аудита E1–E8 исправлены 2026-12-24 (см. [01-product-mapping.md](01-product-mapping.md) §11); заглушки 501 на создание/удаление остаются намеренно — вне главы 1.
 
 ## 4. Открытые вопросы (NEEDS HUMAN VERIFICATION)
 

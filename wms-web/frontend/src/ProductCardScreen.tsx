@@ -179,7 +179,6 @@ function payloadFrom(detail: ProductDetail): ProductSavePayload {
     description: g.description,
     short_description: g.short_description,
     item_type_id: g.item_type_id,
-    template_id: g.template_id,
     template_flag: g.template_flag,
     inactive: g.inactive,
     lot_controlled: g.lot_controlled,
@@ -372,17 +371,23 @@ export default function ProductCardScreen({
       setNotice("Справочник владельцев пуст");
       return;
     }
-    setDetail((current) => {
-      if (!current) return current;
-      const used = new Set(current.owners.map((owner) => owner.depositor_id));
-      const free = options.find((option) => !used.has(option.id)) ?? options[0];
-      const last = current.owners[current.owners.length - 1];
-      const nextId = (last?.id ?? 0) - 1;
-      return {
-        ...current,
-        owners: [...current.owners, { id: nextId, depositor_id: free.id, label: free.label }],
-      };
-    });
+    const used = new Set((detail?.owners ?? []).map((owner) => owner.depositor_id));
+    const free = options.find((option) => !used.has(option.id));
+    if (!free) {
+      setNotice("Все владельцы уже добавлены");
+      return;
+    }
+    setDetail((current) =>
+      current
+        ? {
+            ...current,
+            owners: [
+              ...current.owners,
+              { id: -Date.now(), depositor_id: free.id, label: free.label },
+            ],
+          }
+        : current
+    );
     setDirty(true);
   }
 

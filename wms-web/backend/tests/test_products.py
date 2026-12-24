@@ -655,6 +655,7 @@ def test_save_product_writes_template_flag_ref_val_and_site():
     )
     assert "prd_TemplateLED = ?" in product_sql
     assert "prd_LotLastSeqRefVal = ?" in product_sql
+    assert "prd_TemplateID" not in product_sql  # create-only (011), при UPDATE не пишется
     assert 1 in product_params and "100" in product_params
     ls_sql, ls_params = next(
         (sql, params)

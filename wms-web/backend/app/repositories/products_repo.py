@@ -1158,9 +1158,10 @@ def save_product(conn, prd_id: int, data) -> bool:
                     "в учёте запаса и в расширенном учёте"
                 )
 
+        # prd_TemplateID не пишется: create-only (011), шаблон задаётся при создании.
         cur.execute(
             "UPDATE dbo.LV_Product SET prd_PrimaryCode = ?, prd_SecondaryCode = ?, "
-            "prd_ItemTypeID = ?, prd_TemplateID = ?, prd_TemplateLED = ?, "
+            "prd_ItemTypeID = ?, prd_TemplateLED = ?, "
             "prd_InactiveLED = ?, "
             "prd_LotControlledLED = ?, prd_VariantControlledLED = ?, "
             "prd_VarCodeGenerateLED = ?, prd_AllowFreeStockAttrLED = ?, "
@@ -1175,7 +1176,6 @@ def save_product(conn, prd_id: int, data) -> bool:
             data.primary_code,
             data.secondary_code,
             data.item_type_id,
-            data.template_id,
             _bit(data.template_flag),
             _bit(data.inactive),
             _bit(data.lot_controlled),

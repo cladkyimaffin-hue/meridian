@@ -364,7 +364,6 @@ class ProductSaveRequest(BaseModel):
     description: str | None = Field(default=None, max_length=256)
     short_description: str | None = Field(default=None, max_length=50)
     item_type_id: int | None = Field(default=None, ge=1)
-    template_id: int | None = Field(default=None, ge=1)
     template_flag: bool = False
     inactive: bool = False
     lot_controlled: bool = False

@@ -1,6 +1,6 @@
 # 01. Товар — полное соответствие фронтенд ↔ backend ↔ БД
 
-Дата: 2026-12-23, ред. 2026-12-24 (исправлены расхождения E1–E7, §11). Источники: руководство LV wms 2025, глава 1 (`010`–`018`), `AGENT-EDITABLE-vs-DISPLAY.md` §1, схема `docs/db/generated/` (выгрузка 2026-12-21), код `ProductCardScreen.tsx`, `api.ts`, `app/api/v1/products.py`, `app/schemas/products.py`, `app/repositories/products_repo.py`. Данные проверены запросами только на чтение к `LV_MERIDIAN` 2026-12-23.
+Дата: 2026-12-23, ред. 2026-12-24 (исправлены расхождения E1–E8, §11). Источники: руководство LV wms 2025, глава 1 (`010`–`018`), `AGENT-EDITABLE-vs-DISPLAY.md` §1, схема `docs/db/generated/` (выгрузка 2026-12-21), код `ProductCardScreen.tsx`, `api.ts`, `app/api/v1/products.py`, `app/schemas/products.py`, `app/repositories/products_repo.py`. Данные проверены запросами только на чтение к `LV_MERIDIAN` 2026-12-23.
 
 Цепочка каждого элемента: **элемент UI → состояние фронтенда → поле API → таблица.колонка БД**. Чтение карточки — `GET /api/products/{id}` (`get_product_detail`, products_repo.py:781). Запись — `PUT /api/products/{id}` (`save_product`, products_repo.py:1129), одна транзакция учётной записью `MSSQL_WRITE_USER` (решение 2026-12-23). Фронтенд собирает тело в `payloadFrom` (ProductCardScreen.tsx:190).
 
@@ -12,7 +12,7 @@
 |---|---|---|---|---|---|
 | Код (input) | `primary_code` | `primary_code` | `LV_Product.prd_PrimaryCode` varchar(40) | UPDATE | Проверка повтора кода → 409 |
 | Альтернативный код (input) | `secondary_code` | `secondary_code` | `LV_Product.prd_SecondaryCode` varchar(50) | UPDATE | |
-| Шаблон товара (select, disabled) | `template_id` | `template_id` | `LV_Product.prd_TemplateID` → `LV_ProductTemplate.ptn_ID` | UPDATE (пишется, хотя UI disabled) | create-only по 011; FK есть |
+| Шаблон товара (select, disabled) | `template_id` (только GET) | — (в сохранение не входит) | `LV_Product.prd_TemplateID` → `LV_ProductTemplate.ptn_ID` | не пишется при UPDATE — create-only по 011 (E8) | FK есть |
 | Описание (input) | `description` | `description` | `LV_ProductLang.prdl_Description` nvarchar(256), язык 4 | UPDATE, при отсутствии строки INSERT | В оригинале — дочерняя форма по языкам; у нас только язык 4 |
 | Краткое описание (input) | `short_description` | `short_description` | `LV_ProductLang.prdl_ShortDescription` nvarchar(50), язык 4 | то же | |
 | Товарный шаблон (checkbox) | `template_flag` | `template_flag` | `LV_Product.prd_TemplateLED` | UPDATE (с 2026-12-24, E1) | semantics INFERRED |
@@ -199,9 +199,9 @@
 * **E5 (исправлен).** Владелец «—» (id 0) не отправляется: фильтр в `payloadFrom` + схема `owners: list[int ≥ 1]` (422 вместо 500 от FK).
 * **E6 (исправлен).** Взаимоисключение «в учёте запаса» / «в расширенном учёте» (014): в UI включение одного снимает другой; сервер отклоняет оба одновременно — `ProductSaveConflict` → 409 с русским сообщением.
 * **E7 (исправлен).** Границы числовых колонок: `retention_percent` ±999.999 (numeric(6,3)) — в схеме (422) и в UI (обрезка, step 0.001); целые колонки (`pbc_Multiplier`, `pav_Order`, `psa_PolicyPriority`, `pls_ReorderReviewPeriod`, `pls_POLeadTime`) — дробный ввод отбрасывается в UI, step 1.
-* **E8 (осталось, мелочи).** «Удалить» и создание товара — заглушки 501 (задокументировано); при добавлении владельца, когда все уже использованы, добавляется дубликат (backend дедуплицирует, но React-ключи строк дублируются); `prd_TemplateID` пишется при UPDATE, хотя по 011 create-only.
+* **E8 (исправлен 2026-12-24, кроме заглушек).** «Добавить владельца»: если все владельцы справочника уже добавлены, показывается «Все владельцы уже добавлены», строка не добавляется (раньше добавлялся дубликат с конфликтующим React-ключом); id новой строки — `-Date.now()`. `prd_TemplateID` убран из UPDATE, схемы `ProductSaveRequest` и payload — create-only по 011, при UPDATE не пишется (в GET-детали остаётся). «Удалить» и создание товара — заглушки 501 остаются намеренно: вне главы 1, отдельная задача по решению администратора.
 
-Проверено 2026-12-24: `pytest` — 76 passed (3 новых теста: запись `prd_TemplateLED`/`prd_LotLastSeqRefVal`/`pls_LogisticSiteID`, отказ 409 при обоих флагах учёта, отказ схемы при владельце 0 и проценте 1000); браузер (Playwright, 22/22): каждое исправление сохранением с перечитыванием из БД и возвратом исходных значений товара prd_ID=1; API: owners=[0] → 422, retention 1000 → 422, оба флага учёта → 409.
+Проверено 2026-12-24: `pytest` — 76 passed (3 новых теста: запись `prd_TemplateLED`/`prd_LotLastSeqRefVal`/`pls_LogisticSiteID` и отсутствие `prd_TemplateID` в UPDATE, отказ 409 при обоих флагах учёта, отказ схемы при владельце 0 и проценте 1000); браузер (Playwright, 22/22 по E1–E7 + 9/9 по E8): каждое исправление сохранением с перечитыванием из БД и возвратом исходных значений товара prd_ID=1; API: owners=[0] → 422, retention 1000 → 422, оба флага учёта → 409, PUT с лишним `template_id` → 200 и `prd_TemplateID` не меняется.
 
 ## 12. Проверка данных (только чтение, 2026-12-23)
 

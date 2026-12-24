@@ -102,6 +102,11 @@ export interface ProductDictionaries {
   barcode_types: DictionaryOption[];
   unit_types: DictionaryOption[];
   dimensions: DictionaryOption[];
+  unit_use_levels: DictionaryOption[];
+  geometries: DictionaryOption[];
+  length_units: DictionaryOption[];
+  volume_units: DictionaryOption[];
+  weight_units: DictionaryOption[];
 }
 
 export interface SupplierOut {
@@ -235,6 +240,8 @@ export interface ProductUnitRow {
   label: string | null;
   use_level: string | null;
   is_minimum: boolean;
+  parent_id: number | null;
+  parent_quantity: number | null;
 }
 
 export interface ProductAttributeRow {
@@ -559,6 +566,148 @@ export async function createProduct(payload: ProductSavePayload): Promise<Produc
 
 export async function deleteProduct(prd_id: number): Promise<void> {
   const response = await fetch(`/api/products/${prd_id}`, {
+    method: "DELETE",
+    credentials: "include",
+  });
+  if (!response.ok) throw new Error(await parseErrorDetail(response));
+}
+
+// --- «Единицы измерения - Управление» (013): карточка единицы товара ---
+
+export interface ProductUnitGeneral {
+  itu_id: number;
+  unit_id: number | null;
+  unit: string | null;
+  use_level_id: number | null;
+  use_level: string | null;
+  alternate_stock: boolean;
+  is_minimum: boolean;
+  is_ship: boolean;
+  is_order_default: boolean;
+  is_receiving_default: boolean;
+  is_balance: boolean;
+  is_porder_default: boolean;
+  is_min_receiving: boolean;
+  is_input: boolean;
+}
+
+export interface ProductUnitExtra {
+  pick_whole: boolean;
+  pick_from_stock: boolean;
+  qty_not_defaulted: boolean;
+  stock_control: boolean;
+  var_upper_limit: number | null;
+  var_lower_limit: number | null;
+  var_percent: boolean;
+  use_as_net_weight: boolean;
+  variable_dead_weight: boolean;
+  exceed_order_limit: number | null;
+}
+
+export interface ProductUnitPackType {
+  container: boolean;
+  sscc_code: number | null;
+  stowage_factor: number | null;
+  length: number | null;
+  width: number | null;
+  height: number | null;
+  length_unit_id: number | null;
+  volume: number | null;
+  volume_unit_id: number | null;
+  geometry_id: number | null;
+  empty_dimensions: boolean;
+  dead_weight: number | null;
+  net_weight: number | null;
+  weight_unit_id: number | null;
+}
+
+export interface ProductUnitHierarchyRow {
+  id: number;
+  child_item_unit_id: number | null;
+  child: string | null;
+  quantity: number | null;
+  layers: number | null;
+}
+
+export interface ProductUnitDetail {
+  general: ProductUnitGeneral;
+  extra: ProductUnitExtra;
+  pack_type: ProductUnitPackType;
+  hierarchy: ProductUnitHierarchyRow[];
+}
+
+export interface ProductUnitSavePayload {
+  unit_id: number;
+  use_level_id: number;
+  alternate_stock: boolean;
+  is_minimum: boolean;
+  is_ship: boolean;
+  is_order_default: boolean;
+  is_receiving_default: boolean;
+  is_balance: boolean;
+  is_porder_default: boolean;
+  is_min_receiving: boolean;
+  is_input: boolean;
+  pick_whole: boolean;
+  pick_from_stock: boolean;
+  qty_not_defaulted: boolean;
+  stock_control: boolean;
+  var_upper_limit: number | null;
+  var_lower_limit: number | null;
+  var_percent: boolean;
+  use_as_net_weight: boolean;
+  variable_dead_weight: boolean;
+  exceed_order_limit: number | null;
+  pack_type: ProductUnitPackType;
+  hierarchy: Array<{
+    child_item_unit_id: number;
+    quantity: number;
+    layers: number | null;
+  }>;
+}
+
+export async function fetchProductUnit(
+  prd_id: number,
+  itu_id: number,
+): Promise<ProductUnitDetail> {
+  const response = await fetch(`/api/products/${prd_id}/units/${itu_id}`, {
+    credentials: "include",
+  });
+  if (!response.ok) throw new Error(await parseErrorDetail(response));
+  return response.json();
+}
+
+export async function createProductUnit(
+  prd_id: number,
+  payload: ProductUnitSavePayload,
+): Promise<ProductUnitDetail> {
+  const response = await fetch(`/api/products/${prd_id}/units`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw new Error(await parseErrorDetail(response));
+  return response.json();
+}
+
+export async function saveProductUnit(
+  prd_id: number,
+  itu_id: number,
+  payload: ProductUnitSavePayload,
+): Promise<ProductUnitDetail> {
+  const response = await fetch(`/api/products/${prd_id}/units/${itu_id}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw new Error(await parseErrorDetail(response));
+  return response.json();
+}
+
+export async function deleteProductUnit(prd_id: number, itu_id: number): Promise<void> {
+  const response = await fetch(`/api/products/${prd_id}/units/${itu_id}`, {
     method: "DELETE",
     credentials: "include",
   });

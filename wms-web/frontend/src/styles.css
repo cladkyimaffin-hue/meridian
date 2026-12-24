@@ -2632,3 +2632,26 @@ body.ps-resizing {
   text-decoration: underline;
   cursor: pointer;
 }
+
+/* ---------- Форма «Единицы измерения - Управление» (013) ---------- */
+
+.pu-window {
+  width: min(860px, 100%);
+}
+
+.pu-panel {
+  max-height: calc(100vh - 220px);
+  min-height: 260px;
+}
+
+.pc-table--select tbody tr {
+  cursor: pointer;
+}
+
+.pc-table tbody .pc-table__row--selected td {
+  background: #cce4f7;
+}
+
+.pc-tree__item--active {
+  background: #cce4f7;
+}

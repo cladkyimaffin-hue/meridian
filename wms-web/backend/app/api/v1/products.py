@@ -31,8 +31,11 @@ from app.repositories.products_repo import (
     count_suppliers,
     count_units,
     create_product as create_product_row,
+    create_product_unit as create_product_unit_row,
     delete_product as delete_product_row,
+    delete_product_unit as delete_product_unit_row,
     get_product_detail,
+    get_product_unit,
     list_depositors,
     list_dictionaries,
     list_products,
@@ -42,6 +45,7 @@ from app.repositories.products_repo import (
     list_suppliers,
     list_units,
     save_product as save_product_row,
+    save_product_unit as save_product_unit_row,
 )
 from app.schemas.products import (
     AttributeFilter,
@@ -51,6 +55,8 @@ from app.schemas.products import (
     ProductDictionaries,
     ProductListResponse,
     ProductSaveRequest,
+    ProductUnitDetailResponse,
+    ProductUnitSaveRequest,
     StockAttributeFilter,
     SupplierAttributeCodeOut,
     SupplierAttributeOptionOut,
@@ -425,5 +431,130 @@ def delete_product(
             raise HTTPException(status_code=500, detail="Не удалось удалить товар")
         if not deleted:
             raise HTTPException(status_code=404, detail="Товар не найден")
+    finally:
+        conn.close()
+
+
+# --- «Единицы измерения - Управление» (013): единицы товара ---
+
+
+@router.get(
+    "/products/{product_id}/units/{unit_id}", response_model=ProductUnitDetailResponse
+)
+def get_product_unit_card(
+    product_id: int,
+    unit_id: int,
+    conn=Depends(get_product_conn),
+) -> ProductUnitDetailResponse:
+    """Карточка единицы товара (три вкладки формы 013)."""
+    if product_id < 1 or unit_id < 1:
+        raise HTTPException(status_code=422, detail="Некорректный идентификатор")
+    data = get_product_unit(conn, product_id, unit_id)
+    if data is None:
+        raise HTTPException(status_code=404, detail="Единица товара не найдена")
+    return ProductUnitDetailResponse(**data)
+
+
+@router.post(
+    "/products/{product_id}/units",
+    status_code=201,
+    response_model=ProductUnitDetailResponse,
+)
+def create_product_unit(
+    product_id: int,
+    payload: ProductUnitSaveRequest,
+    usr_id: int = Depends(get_current_usr_id),
+) -> ProductUnitDetailResponse:
+    """Создание единицы товара одной транзакцией (LV_ItemUnit + тип упаковки
+    + иерархия)."""
+    if product_id < 1:
+        raise HTTPException(status_code=422, detail="Некорректный идентификатор товара")
+    try:
+        conn = connect_write(current_settings())
+    except RuntimeError:
+        raise HTTPException(status_code=503, detail="сервис недоступен")
+    try:
+        if not has_form_right(conn, usr_id, "Product", "insert"):
+            raise HTTPException(status_code=403, detail="нет права на создание единицы товара")
+        try:
+            new_id = create_product_unit_row(conn, product_id, payload)
+        except ProductSaveConflict as err:
+            raise HTTPException(status_code=409, detail=str(err))
+        except Exception:
+            logger.exception("Не удалось создать единицу товара prd_ID=%s", product_id)
+            raise HTTPException(status_code=500, detail="Не удалось создать единицу товара")
+        if new_id is None:
+            raise HTTPException(status_code=404, detail="Товар не найден")
+        data = get_product_unit(conn, product_id, new_id)
+    finally:
+        conn.close()
+    return ProductUnitDetailResponse(**data)
+
+
+@router.put(
+    "/products/{product_id}/units/{unit_id}", response_model=ProductUnitDetailResponse
+)
+def save_product_unit(
+    product_id: int,
+    unit_id: int,
+    payload: ProductUnitSaveRequest,
+    usr_id: int = Depends(get_current_usr_id),
+) -> ProductUnitDetailResponse:
+    """Сохранение единицы товара одной транзакцией."""
+    if product_id < 1 or unit_id < 1:
+        raise HTTPException(status_code=422, detail="Некорректный идентификатор")
+    try:
+        conn = connect_write(current_settings())
+    except RuntimeError:
+        raise HTTPException(status_code=503, detail="сервис недоступен")
+    try:
+        if not has_form_right(conn, usr_id, "Product", "update"):
+            raise HTTPException(
+                status_code=403, detail="нет права на изменение единицы товара"
+            )
+        try:
+            saved = save_product_unit_row(conn, product_id, unit_id, payload)
+        except ProductSaveConflict as err:
+            raise HTTPException(status_code=409, detail=str(err))
+        except Exception:
+            logger.exception(
+                "Не удалось сохранить единицу товара itu_ID=%s", unit_id
+            )
+            raise HTTPException(status_code=500, detail="Не удалось сохранить единицу товара")
+        if not saved:
+            raise HTTPException(status_code=404, detail="Единица товара не найдена")
+        data = get_product_unit(conn, product_id, unit_id)
+    finally:
+        conn.close()
+    return ProductUnitDetailResponse(**data)
+
+
+@router.delete("/products/{product_id}/units/{unit_id}", status_code=204)
+def delete_product_unit(
+    product_id: int,
+    unit_id: int,
+    usr_id: int = Depends(get_current_usr_id),
+) -> None:
+    """Удаление единицы товара; единица в использовании — 409."""
+    if product_id < 1 or unit_id < 1:
+        raise HTTPException(status_code=422, detail="Некорректный идентификатор")
+    try:
+        conn = connect_write(current_settings())
+    except RuntimeError:
+        raise HTTPException(status_code=503, detail="сервис недоступен")
+    try:
+        if not has_form_right(conn, usr_id, "Product", "delete"):
+            raise HTTPException(
+                status_code=403, detail="нет права на удаление единицы товара"
+            )
+        try:
+            deleted = delete_product_unit_row(conn, product_id, unit_id)
+        except ProductSaveConflict as err:
+            raise HTTPException(status_code=409, detail=str(err))
+        except Exception:
+            logger.exception("Не удалось удалить единицу товара itu_ID=%s", unit_id)
+            raise HTTPException(status_code=500, detail="Не удалось удалить единицу товара")
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Единица товара не найдена")
     finally:
         conn.close()

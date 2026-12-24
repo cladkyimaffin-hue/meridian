@@ -64,7 +64,9 @@
 
 Не реализовано в UI (есть в оригинале 012): «Подразделение» (колонки в `LV_ProductLS` нет), «Приоритет типов ячеек», «Значения атрибутов для блокирования ТЗ» (таблицы не найдены), «Единица по умолчанию» (`pls_DefaultLUID` → `COM_LogisticUnit.lou_ID`, FK подтверждён).
 
-## 3. Вкладка «Единицы измерения» (руководство 013) — только просмотр
+## 3. Вкладка «Единицы измерения» (руководство 013) — CRUD (реализовано 2026-12-24)
+
+Таблица единиц (`units[]` в карточке, GET):
 
 | Колонка UI | Состояние (units[].*) | БД |
 |---|---|---|
@@ -72,9 +74,60 @@
 | Описание | `label` | `LV_UnitLang.untl_Description` (язык 4), запасной `untl_ShortDescription`, `unt_Code` |
 | Способ использования единицы | `use_level` | `LV_ItemUnitUseLevel.iuu_Message_Code` → `LV_Messages.msg_Greek` (язык 4) через `itu_UseLevelID`; в БД 4 уровня: OnStockPackType / OnStockComputed / OnStock / OnCU |
 | Минимальная единица | `is_minimum` | `LV_ItemUnit.itu_ConsumerUnitLED` (CU = клиентская/минимальная единица; подтверждено данными: у каждого товара ровно одна такая единица) |
-| Дерево «Иерархия типов упаковки» | только код товара | заглушка: `LV_ItemPackTypeHierarchy` не читается |
+| Родитель / количество | `parent_id`, `parent_quantity` | `LV_ItemPackTypeHierarchy.iph_ParentItemUnitID`, `iph_Quantity` (OUTER APPLY TOP 1 по `iph_ChildItemUnitID`); дерево строится на фронтенде |
 
-Форма «Единицы измерения – Управление» (020/021) в модуль не входит. Сводная таблица пересчёта к минимальной единице (`unt_Conversion`) не реализована.
+Форма «Единицы измерения - Управление» — `ProductUnitForm.tsx`, API `GET/POST/PUT/DELETE /api/products/{id}/units[/{itu_id}]` (`ProductUnitSaveRequest`, правила — [01-product.md](01-product.md) §3 «Единицы товара»). GET возвращает группы `general`/`extra`/`pack_type`/`hierarchy`; в теле POST/PUT поля general и extra — на верхнем уровне, `pack_type` и `hierarchy[]` — вложенные. Маппинг полей формы (VERIFIED 2026-12-24, Playwright + pytest):
+
+### Вкладка «Общие сведения»
+
+| Поле UI | Поле API | БД | Примечание |
+|---|---|---|---|
+| Единица (select) | `unit_id` | `itu_UnitID` → `LV_Unit.unt_ID` | справочник `dictionaries.units`; дубль у товара — 409 |
+| Способ использования единицы (select) | `use_level_id` | `itu_UseLevelID` → `LV_ItemUnitUseLevel` | `dictionaries.unit_use_levels` |
+| Держать на складе (checkbox) | `alternate_stock` | `itu_AlternateStockUnitLED` | disabled и гасится при уровне 1 («Иерархия типов упаковки») |
+| Минимальная единица (checkbox) | `is_minimum` | `itu_ConsumerUnitLED` | первая единица — автоматически; флаг снимается с других; последнюю минимальную снять/удалить нельзя (409) |
+| Единица отгрузки (checkbox) | `is_ship` | `itu_SaleUnitLED` | |
+| По умолчанию в расходном заказе (checkbox) | `is_order_default` | `itu_OrderUnitLED` | |
+| По умолчанию в приходе (checkbox) | `is_receiving_default` | `itu_ReceivingUnitLED` | |
+| Единица баланса склада (checkbox) | `is_balance` | `itu_BalanceLED` | |
+| По умолчанию в заказах на поставку (checkbox) | `is_porder_default` | `itu_POrderUnitLED` | |
+| Наименьшая единица в приходе (checkbox) | `is_min_receiving` | `itu_MinReceivingUnitLED` | |
+| Входной тип упаковки (checkbox) | `is_input` | `itu_InputUnitLED` | |
+| Единица хранения (checkbox) | `pack_type.container` | `ipt_ContainerLED` | включает SSCC и коэффициент укладки |
+| Номер SSCC (number) | `pack_type.sscc_code` | `ipt_SSCCCode` | пишется только при container |
+| Коэффициент укладки (number) | `pack_type.stowage_factor` | `ipt_StowageFactor` | пишется только при container |
+| Иерархия типов упаковки (таблица) | `hierarchy[]` | `LV_ItemPackTypeHierarchy` | коробка → `iph_ChildItemUnitID` (единицы этого товара), количество → `iph_Quantity` (>0), уровни → `iph_Layers`; строки заменяются целиком; циклы/чужой товар/второй родитель — 409 |
+
+### Вкладка «Дополнительно» (в GET — `extra.*`, в POST/PUT — верхний уровень)
+
+| Поле UI | Поле API | БД |
+|---|---|---|
+| Отбирать целыми упаковками (checkbox) | `pick_whole` | `itu_PickWholeLED` |
+| Отбор из ячеек хранения (checkbox) | `pick_from_stock` | `itu_PickFromStockLED` |
+| Не отображать количество по умолчанию в RF (checkbox) | `qty_not_defaulted` | `itu_QtyNotDefaultedLED` |
+| Использовать для управления запасом (checkbox) | `stock_control` | `itu_StockControlLED` |
+| Верхний предел отклонения (number) | `var_upper_limit` | `itu_VarUpperLimit` numeric(18,3) |
+| Нижний предел отклонения (number) | `var_lower_limit` | `itu_VarLowerLimit` numeric(18,3) |
+| Отклонение в процентах (checkbox) | `var_percent` | `itu_VarPercentLED` (disabled без stock_control) |
+| Использовать как вес нетто (checkbox) | `use_as_net_weight` | `itu_UseAsNetWeightLED` |
+| Нестандартная тара (checkbox) | `variable_dead_weight` | `itu_VariableDeadWeightLED` |
+| Ограничение на превышение количества в расходном заказе (number) | `exceed_order_limit` | `itu_ExceedOrderLimit` numeric(18,3) |
+
+### Вкладка «Параметры типа упаковки» (`pack_type.*`, `LV_ItemPackType`, upsert по `ipt_ItemUnitID`)
+
+| Поле UI | Поле API | БД |
+|---|---|---|
+| Длина / Ширина / Высота (number) | `length` / `width` / `height` | `ipt_Length` / `ipt_Width` / `ipt_Height` numeric(19,6), ≥0 |
+| Единица длины (select) | `length_unit_id` | `ipt_LengthUnitID` (`dictionaries.length_units`: `LV_Unit.unt_DimensionID = 1`) |
+| Объем (number) | `volume` | `ipt_Volume` numeric(19,6) |
+| Единица объема (select) | `volume_unit_id` | `ipt_VolumeUnitID` (`volume_units`: DimensionID 3) |
+| Форма (select) | `geometry_id` | `ipt_GeometryID` → `LV_Geometry` (`geometries`: 1 Прямоугольный, 2 Цилиндрический) |
+| Размеры пустой упаковки (checkbox) | `empty_dimensions` | `ipt_EmptyDimensionsLED` |
+| Вес нетто (number) | `net_weight` | `ipt_NetWeight` numeric(19,6) |
+| Вес упаковки (number) | `dead_weight` | `ipt_DeadWeight` numeric(19,6) |
+| Единица веса (select) | `weight_unit_id` | `ipt_WeightUnitID` (`weight_units`: DimensionID 4) |
+
+Сводная таблица пересчёта к минимальной единице (`unt_Conversion`) не реализована. Справочник единиц `LV_Unit` (020/021 «Единица - Поиск/Управление») — отдельный модуль.
 
 ## 4. Вкладка «Атрибуты» (руководство 014)
 

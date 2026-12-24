@@ -299,14 +299,24 @@ def list_dictionaries(conn) -> dict:
         )
 
     units = []
-    for unit_id, code, description in cur.execute(
-        "SELECT u.unt_ID, u.unt_Code, ul.untl_Description "
+    length_units = []
+    volume_units = []
+    weight_units = []
+    # Размерности LV_Dimension: 1 — дистанция, 3 — объём, 4 — вес
+    # (VERIFIED 2026-12-24, данные тестовой базы).
+    by_dimension = {1: length_units, 3: volume_units, 4: weight_units}
+    for unit_id, code, description, dim_id in cur.execute(
+        "SELECT u.unt_ID, u.unt_Code, ul.untl_Description, u.unt_DimensionID "
         "FROM dbo.LV_Unit u "
         "LEFT JOIN dbo.LV_UnitLang ul ON ul.untl_UnitID = u.unt_ID AND ul.untl_LanguageID = 4 "
         "ORDER BY u.unt_ID"
     ).fetchall():
         label = (description or "").strip() or (code or "").strip() or f"#{unit_id}"
-        units.append({"id": unit_id, "label": label})
+        option = {"id": unit_id, "label": label}
+        units.append(option)
+        bucket = by_dimension.get(dim_id)
+        if bucket is not None:
+            bucket.append(option)
 
     templates = []
     for tpl_id, description in cur.execute(
@@ -427,6 +437,34 @@ def list_dictionaries(conn) -> dict:
         label = _text(message) or (str(code).strip() if code is not None else "") or f"#{dim_id}"
         dimensions.append({"id": dim_id, "label": label})
 
+    unit_use_levels = []
+    for level_id, code, message in cur.execute(
+        "SELECT iuu.iuu_ID, iuu.iuu_Code, m.msg_Greek "
+        "FROM dbo.LV_ItemUnitUseLevel iuu "
+        "OUTER APPLY ("
+        "SELECT TOP 1 msg.msg_Greek FROM dbo.LV_Messages msg "
+        "WHERE msg.msg_code = iuu.iuu_Message_Code AND msg.msg_languageID = 4 "
+        "ORDER BY msg.msg_ID"
+        ") m "
+        "ORDER BY iuu.iuu_ID"
+    ).fetchall():
+        label = _text(message) or (str(code).strip() if code is not None else "") or f"#{level_id}"
+        unit_use_levels.append({"id": level_id, "label": label})
+
+    geometries = []
+    for geometry_id, code, message in cur.execute(
+        "SELECT g.gmt_ID, g.gmt_Code, m.msg_Greek "
+        "FROM dbo.LV_Geometry g "
+        "OUTER APPLY ("
+        "SELECT TOP 1 msg.msg_Greek FROM dbo.LV_Messages msg "
+        "WHERE msg.msg_code = g.gmt_MessageCode AND msg.msg_languageID = 4 "
+        "ORDER BY msg.msg_ID"
+        ") m "
+        "ORDER BY g.gmt_ID"
+    ).fetchall():
+        label = _text(message) or (str(code).strip() if code is not None else "") or f"#{geometry_id}"
+        geometries.append({"id": geometry_id, "label": label})
+
     return {
         "depositors": depositors,
         "logistic_sites": logistic_sites,
@@ -438,6 +476,11 @@ def list_dictionaries(conn) -> dict:
         "barcode_types": barcode_types,
         "unit_types": unit_types,
         "dimensions": dimensions,
+        "unit_use_levels": unit_use_levels,
+        "geometries": geometries,
+        "length_units": length_units,
+        "volume_units": volume_units,
+        "weight_units": weight_units,
     }
 
 
@@ -902,10 +945,13 @@ def get_product_detail(conn, prd_id: int) -> dict | None:
             "label": _text(r[2]) or _text(r[3]) or _text(r[1]),
             "use_level": r[5] or r[4],
             "is_minimum": _flag(r[6]),
+            "parent_id": r[7],
+            "parent_quantity": r[8],
         }
         for r in cur.execute(
             "SELECT itu.itu_ID, u.unt_Code, ul.untl_Description, ul.untl_ShortDescription, "
-            "iuu.iuu_Message_Code, m.msg_Greek, itu.itu_ConsumerUnitLED "
+            "iuu.iuu_Message_Code, m.msg_Greek, itu.itu_ConsumerUnitLED, "
+            "h.iph_ParentItemUnitID, h.iph_Quantity "
             "FROM dbo.LV_ItemUnit itu "
             "LEFT JOIN dbo.LV_Unit u ON u.unt_ID = itu.itu_UnitID "
             + _UNIT_LABEL
@@ -913,6 +959,9 @@ def get_product_detail(conn, prd_id: int) -> dict | None:
             "OUTER APPLY (SELECT TOP 1 msg.msg_Greek FROM dbo.LV_Messages msg "
             "WHERE msg.msg_code = iuu.iuu_Message_Code AND msg.msg_languageID = 4 "
             "ORDER BY msg.msg_ID) m "
+            "OUTER APPLY (SELECT TOP 1 iph.iph_ParentItemUnitID, iph.iph_Quantity "
+            "FROM dbo.LV_ItemPackTypeHierarchy iph "
+            "WHERE iph.iph_ChildItemUnitID = itu.itu_ID ORDER BY iph.iph_ID) h "
             "WHERE itu.itu_ProductID = ? ORDER BY itu.itu_ID",
             prd_id,
         ).fetchall()
@@ -1642,8 +1691,8 @@ def create_product(conn, data) -> int:
     data — app.schemas.products.ProductCreateRequest. Строки складских
     комплексов создаются по одной на каждый COM_LogisticSite (как у
     существующих товаров, проверено 2026-12-24); ls_rows из тела не используются.
-    Единицы измерения не создаются: они ведутся модулем «Единицы измерения -
-    Управление» (020/021). При нарушении проверок — ProductSaveConflict.
+    Единицы измерения создаются отдельно: create_product_unit (форма 013).
+    При нарушении проверок — ProductSaveConflict.
     """
     cur = conn.cursor()
     try:
@@ -1827,6 +1876,538 @@ def delete_product(conn, prd_id: int) -> bool:
         cur.execute("DELETE FROM dbo.LV_ItemUnitConversion WHERE iuc_ProductID = ?", prd_id)
         cur.execute("DELETE FROM dbo.LV_ItemUnit WHERE itu_ProductID = ?", prd_id)
         cur.execute("DELETE FROM dbo.LV_Product WHERE prd_ID = ?", prd_id)
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        raise
+
+
+# --- «Единицы измерения - Управление» (013): CRUD единицы товара ---
+
+# Поля единицы со статусом edit (013). Общий список для INSERT и UPDATE.
+_UNIT_EDIT_COLUMNS = (
+    "itu_UnitID",
+    "itu_UseLevelID",
+    "itu_AlternateStockUnitLED",
+    "itu_ConsumerUnitLED",
+    "itu_SaleUnitLED",
+    "itu_OrderUnitLED",
+    "itu_ReceivingUnitLED",
+    "itu_BalanceLED",
+    "itu_POrderUnitLED",
+    "itu_MinReceivingUnitLED",
+    "itu_InputUnitLED",
+    "itu_PickWholeLED",
+    "itu_PickFromStockLED",
+    "itu_QtyNotDefaultedLED",
+    "itu_StockControlLED",
+    "itu_VarUpperLimit",
+    "itu_VarLowerLimit",
+    "itu_VarPercentLED",
+    "itu_UseAsNetWeightLED",
+    "itu_VariableDeadWeightLED",
+    "itu_ExceedOrderLimit",
+)
+
+_PACK_EDIT_COLUMNS = (
+    "ipt_ContainerLED",
+    "ipt_SSCCCode",
+    "ipt_StowageFactor",
+    "ipt_Length",
+    "ipt_Width",
+    "ipt_Height",
+    "ipt_LengthUnitID",
+    "ipt_Volume",
+    "ipt_VolumeUnitID",
+    "ipt_GeometryID",
+    "ipt_EmptyDimensionsLED",
+    "ipt_DeadWeight",
+    "ipt_NetWeight",
+    "ipt_WeightUnitID",
+)
+
+# Ссылки на ОДНУ единицу из таблиц вне удаляемого набора. К _UNIT_REF_CHECKS
+# добавлены штрихкоды и строки складских комплексов: при удалении товара они
+# удаляются раньше единиц, а при удалении одной единицы остаются и запрещают
+# удаление (foreign_keys.csv, VERIFIED 2026-12-24).
+_UNIT_DELETE_REF_CHECKS = _UNIT_REF_CHECKS + (
+    ("LV_ProductBarcode", "pbc_ItemUnitID"),
+    ("LV_ProductLS", "pls_ReplItemUnitID"),
+    ("LV_ProductLS", "pls_CustValueItemUnitID"),
+    ("LV_ProductLS", "pls_PrimCustItemUnitID"),
+)
+
+_UNIT_DELETE_IN_USE = (
+    "Единицу нельзя удалить: на неё ссылаются остатки, документы, штрихкоды "
+    "или настройки склада."
+)
+
+
+def _unit_edit_values(data) -> tuple:
+    """Значения _UNIT_EDIT_COLUMNS. «Держать на складе» недоступно при способе
+    использования 1 «Иерархия типов упаковки» (013) — флаг гасится."""
+    alternate = data.alternate_stock and data.use_level_id != 1
+    return (
+        data.unit_id,
+        data.use_level_id,
+        _bit(alternate),
+        _bit(data.is_minimum),
+        _bit(data.is_ship),
+        _bit(data.is_order_default),
+        _bit(data.is_receiving_default),
+        _bit(data.is_balance),
+        _bit(data.is_porder_default),
+        _bit(data.is_min_receiving),
+        _bit(data.is_input),
+        _bit(data.pick_whole),
+        _bit(data.pick_from_stock),
+        _bit(data.qty_not_defaulted),
+        _bit(data.stock_control),
+        data.var_upper_limit,
+        data.var_lower_limit,
+        _bit(data.var_percent),
+        _bit(data.use_as_net_weight),
+        _bit(data.variable_dead_weight),
+        data.exceed_order_limit,
+    )
+
+
+def _pack_edit_values(pack) -> tuple:
+    """Значения _PACK_EDIT_COLUMNS. SSCC и коэффициент укладки доступны только
+    при признаке «Единица хранения» (013)."""
+    return (
+        _bit(pack.container),
+        pack.sscc_code if pack.container else None,
+        pack.stowage_factor if pack.container else None,
+        pack.length,
+        pack.width,
+        pack.height,
+        pack.length_unit_id,
+        pack.volume,
+        pack.volume_unit_id,
+        pack.geometry_id,
+        _bit(pack.empty_dimensions),
+        pack.dead_weight,
+        pack.net_weight,
+        pack.weight_unit_id,
+    )
+
+
+def _check_unit_dictionaries(cur, prd_id: int, itu_id: int | None, data) -> None:
+    """Справочники и запрет второй строки с той же единицей у товара."""
+    if cur.execute(
+        "SELECT 1 FROM dbo.LV_Unit WHERE unt_ID = ?", data.unit_id
+    ).fetchone() is None:
+        raise ProductSaveConflict("Выбранная единица отсутствует в справочнике")
+    if cur.execute(
+        "SELECT 1 FROM dbo.LV_ItemUnitUseLevel WHERE iuu_ID = ?", data.use_level_id
+    ).fetchone() is None:
+        raise ProductSaveConflict("Неизвестный способ использования единицы")
+    duplicate_sql = (
+        "SELECT 1 FROM dbo.LV_ItemUnit WHERE itu_ProductID = ? AND itu_UnitID = ?"
+    )
+    params: tuple = (prd_id, data.unit_id)
+    if itu_id is not None:
+        duplicate_sql += " AND itu_ID <> ?"
+        params = (prd_id, data.unit_id, itu_id)
+    if cur.execute(duplicate_sql, *params).fetchone() is not None:
+        raise ProductSaveConflict("Такая единица у товара уже есть")
+
+
+def _check_unit_hierarchy(cur, prd_id: int, itu_id: int, rows) -> None:
+    """Иерархия: коробка — единица того же товара, не сама эта единица,
+    без повторов, один родитель на единицу, без циклов."""
+    ancestors: set[int] = set()
+    current: int | None = itu_id
+    while current is not None and current not in ancestors:
+        ancestors.add(current)
+        row = cur.execute(
+            "SELECT TOP 1 iph_ParentItemUnitID FROM dbo.LV_ItemPackTypeHierarchy "
+            "WHERE iph_ChildItemUnitID = ? ORDER BY iph_ID",
+            current,
+        ).fetchone()
+        current = row[0] if row is not None else None
+
+    seen: set[int] = set()
+    for item in rows:
+        child = item.child_item_unit_id
+        if child == itu_id:
+            raise ProductSaveConflict("Единица не может быть вложенной в саму себя")
+        if child in seen:
+            raise ProductSaveConflict("Единица повторяется в иерархии упаковки")
+        seen.add(child)
+        if cur.execute(
+            "SELECT 1 FROM dbo.LV_ItemUnit WHERE itu_ID = ? AND itu_ProductID = ?",
+            child,
+            prd_id,
+        ).fetchone() is None:
+            raise ProductSaveConflict("Коробка должна быть единицей этого же товара")
+        if child in ancestors:
+            raise ProductSaveConflict("Иерархия упаковки образует цикл")
+        if cur.execute(
+            "SELECT 1 FROM dbo.LV_ItemPackTypeHierarchy "
+            "WHERE iph_ChildItemUnitID = ? AND iph_ParentItemUnitID <> ?",
+            child,
+            itu_id,
+        ).fetchone() is not None:
+            raise ProductSaveConflict(
+                "Коробка уже подчинена другой единице товара"
+            )
+
+
+def _write_unit_pack_type(cur, itu_id: int, pack, domain_id: int) -> None:
+    """У каждой единицы товара есть строка типа упаковки (проверено по данным
+    2026-12-24): обновляем существующую или создаём."""
+    values = _pack_edit_values(pack)
+    row = cur.execute(
+        "SELECT TOP 1 ipt_ID FROM dbo.LV_ItemPackType WHERE ipt_ItemUnitID = ? "
+        "ORDER BY ipt_ID",
+        itu_id,
+    ).fetchone()
+    if row is None:
+        cur.execute(
+            "INSERT INTO dbo.LV_ItemPackType (ipt_ID, ipt_ItemUnitID, "
+            + ", ".join(_PACK_EDIT_COLUMNS)
+            + ", ipt_DomainID) VALUES (?, ?, "
+            + ", ".join("?" for _ in _PACK_EDIT_COLUMNS)
+            + ", ?)",
+            _next_id(cur, "LV_ItemPackType", "ipt_ID"),
+            itu_id,
+            *values,
+            domain_id,
+        )
+    else:
+        cur.execute(
+            "UPDATE dbo.LV_ItemPackType SET "
+            + ", ".join(column + " = ?" for column in _PACK_EDIT_COLUMNS)
+            + " WHERE ipt_ID = ?",
+            *values,
+            row[0],
+        )
+
+
+def _replace_unit_hierarchy(cur, itu_id: int, rows, domain_id: int) -> None:
+    cur.execute(
+        "DELETE FROM dbo.LV_ItemPackTypeHierarchy WHERE iph_ParentItemUnitID = ?",
+        itu_id,
+    )
+    for item in rows:
+        cur.execute(
+            "INSERT INTO dbo.LV_ItemPackTypeHierarchy (iph_ID, iph_ParentItemUnitID, "
+            "iph_ChildItemUnitID, iph_Quantity, iph_Layers, iph_DomainID) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            _next_id(cur, "LV_ItemPackTypeHierarchy", "iph_ID"),
+            itu_id,
+            item.child_item_unit_id,
+            item.quantity,
+            item.layers,
+            domain_id,
+        )
+
+
+def get_product_unit(conn, prd_id: int, itu_id: int) -> dict | None:
+    """Карточка единицы товара: три вкладки формы 013 + иерархия упаковки."""
+    cur = conn.cursor()
+    row = cur.execute(
+        "SELECT itu.itu_ID, itu.itu_UnitID, u.unt_Code, ul.untl_Description, "
+        "itu.itu_UseLevelID, iuu.iuu_Message_Code, m.msg_Greek, "
+        "itu.itu_AlternateStockUnitLED, itu.itu_ConsumerUnitLED, itu.itu_SaleUnitLED, "
+        "itu.itu_OrderUnitLED, itu.itu_ReceivingUnitLED, itu.itu_BalanceLED, "
+        "itu.itu_POrderUnitLED, itu.itu_MinReceivingUnitLED, itu.itu_InputUnitLED, "
+        "itu.itu_PickWholeLED, itu.itu_PickFromStockLED, itu.itu_QtyNotDefaultedLED, "
+        "itu.itu_StockControlLED, itu.itu_VarUpperLimit, itu.itu_VarLowerLimit, "
+        "itu.itu_VarPercentLED, itu.itu_UseAsNetWeightLED, itu.itu_VariableDeadWeightLED, "
+        "itu.itu_ExceedOrderLimit "
+        "FROM dbo.LV_ItemUnit itu "
+        "LEFT JOIN dbo.LV_Unit u ON u.unt_ID = itu.itu_UnitID "
+        + _UNIT_LABEL
+        + "LEFT JOIN dbo.LV_ItemUnitUseLevel iuu ON iuu.iuu_ID = itu.itu_UseLevelID "
+        "OUTER APPLY (SELECT TOP 1 msg.msg_Greek FROM dbo.LV_Messages msg "
+        "WHERE msg.msg_code = iuu.iuu_Message_Code AND msg.msg_languageID = 4 "
+        "ORDER BY msg.msg_ID) m "
+        "WHERE itu.itu_ID = ? AND itu.itu_ProductID = ?",
+        itu_id,
+        prd_id,
+    ).fetchone()
+    if row is None:
+        return None
+
+    general = {
+        "itu_id": row[0],
+        "unit_id": row[1],
+        "unit": format_label(row[2], row[3]) or _text(row[2]),
+        "use_level_id": row[4],
+        "use_level": _text(row[6]) or _text(row[5]),
+        "alternate_stock": _flag(row[7]),
+        "is_minimum": _flag(row[8]),
+        "is_ship": _flag(row[9]),
+        "is_order_default": _flag(row[10]),
+        "is_receiving_default": _flag(row[11]),
+        "is_balance": _flag(row[12]),
+        "is_porder_default": _flag(row[13]),
+        "is_min_receiving": _flag(row[14]),
+        "is_input": _flag(row[15]),
+    }
+    extra = {
+        "pick_whole": _flag(row[16]),
+        "pick_from_stock": _flag(row[17]),
+        "qty_not_defaulted": _flag(row[18]),
+        "stock_control": _flag(row[19]),
+        "var_upper_limit": row[20],
+        "var_lower_limit": row[21],
+        "var_percent": _flag(row[22]),
+        "use_as_net_weight": _flag(row[23]),
+        "variable_dead_weight": _flag(row[24]),
+        "exceed_order_limit": row[25],
+    }
+
+    pack_row = cur.execute(
+        "SELECT TOP 1 ipt_ContainerLED, ipt_SSCCCode, ipt_StowageFactor, "
+        "ipt_Length, ipt_Width, ipt_Height, ipt_LengthUnitID, ipt_Volume, "
+        "ipt_VolumeUnitID, ipt_GeometryID, ipt_EmptyDimensionsLED, ipt_DeadWeight, "
+        "ipt_NetWeight, ipt_WeightUnitID "
+        "FROM dbo.LV_ItemPackType WHERE ipt_ItemUnitID = ? ORDER BY ipt_ID",
+        itu_id,
+    ).fetchone()
+    if pack_row is None:
+        pack_type = {
+            "container": False,
+            "sscc_code": None,
+            "stowage_factor": None,
+            "length": None,
+            "width": None,
+            "height": None,
+            "length_unit_id": None,
+            "volume": None,
+            "volume_unit_id": None,
+            "geometry_id": None,
+            "empty_dimensions": False,
+            "dead_weight": None,
+            "net_weight": None,
+            "weight_unit_id": None,
+        }
+    else:
+        pack_type = {
+            "container": _flag(pack_row[0]),
+            "sscc_code": pack_row[1],
+            "stowage_factor": pack_row[2],
+            "length": pack_row[3],
+            "width": pack_row[4],
+            "height": pack_row[5],
+            "length_unit_id": pack_row[6],
+            "volume": pack_row[7],
+            "volume_unit_id": pack_row[8],
+            "geometry_id": pack_row[9],
+            "empty_dimensions": _flag(pack_row[10]),
+            "dead_weight": pack_row[11],
+            "net_weight": pack_row[12],
+            "weight_unit_id": pack_row[13],
+        }
+
+    hierarchy = [
+        {
+            "id": r[0],
+            "child_item_unit_id": r[1],
+            "child": format_label(r[2], r[3]) or f"#{r[1]}",
+            "quantity": r[4],
+            "layers": r[5],
+        }
+        for r in cur.execute(
+            "SELECT h.iph_ID, h.iph_ChildItemUnitID, cu.unt_Code, cul.untl_Description, "
+            "h.iph_Quantity, h.iph_Layers "
+            "FROM dbo.LV_ItemPackTypeHierarchy h "
+            "LEFT JOIN dbo.LV_ItemUnit ciu ON ciu.itu_ID = h.iph_ChildItemUnitID "
+            "LEFT JOIN dbo.LV_Unit cu ON cu.unt_ID = ciu.itu_UnitID "
+            "LEFT JOIN dbo.LV_UnitLang cul ON cul.untl_UnitID = cu.unt_ID "
+            "AND cul.untl_LanguageID = 4 "
+            "WHERE h.iph_ParentItemUnitID = ? ORDER BY h.iph_ID",
+            itu_id,
+        ).fetchall()
+    ]
+
+    return {
+        "general": general,
+        "extra": extra,
+        "pack_type": pack_type,
+        "hierarchy": hierarchy,
+    }
+
+
+def create_product_unit(conn, prd_id: int, data) -> int | None:
+    """Создаёт единицу товара одной транзакцией, возвращает новый itu_ID.
+
+    data — app.schemas.products.ProductUnitSaveRequest. None — товара нет.
+    Первая единица товара автоматически становится минимальной; установка
+    признака снимает его с остальных единиц в той же транзакции.
+    """
+    cur = conn.cursor()
+    try:
+        product = cur.execute(
+            "SELECT prd_DomainID FROM dbo.LV_Product WITH (UPDLOCK, ROWLOCK) "
+            "WHERE prd_ID = ?",
+            prd_id,
+        ).fetchone()
+        if product is None:
+            conn.rollback()
+            return None
+        domain_id = product[0]
+        _check_unit_dictionaries(cur, prd_id, None, data)
+
+        count = cur.execute(
+            "SELECT COUNT(*) FROM dbo.LV_ItemUnit WHERE itu_ProductID = ?", prd_id
+        ).fetchone()[0]
+        if count == 0 and not data.is_minimum:
+            data = data.model_copy(update={"is_minimum": True})
+        if not data.is_minimum:
+            has_minimum = cur.execute(
+                "SELECT TOP 1 1 FROM dbo.LV_ItemUnit "
+                "WHERE itu_ProductID = ? AND itu_ConsumerUnitLED = 1",
+                prd_id,
+            ).fetchone()
+            if has_minimum is None:
+                raise ProductSaveConflict("У товара должна быть минимальная единица")
+        if data.is_minimum:
+            cur.execute(
+                "UPDATE dbo.LV_ItemUnit SET itu_ConsumerUnitLED = 0 "
+                "WHERE itu_ProductID = ? AND itu_ConsumerUnitLED = 1",
+                prd_id,
+            )
+
+        new_id = _next_id(cur, "LV_ItemUnit", "itu_ID")
+        _check_unit_hierarchy(cur, prd_id, new_id, data.hierarchy)
+        cur.execute(
+            "INSERT INTO dbo.LV_ItemUnit (itu_ID, itu_ProductID, "
+            + ", ".join(_UNIT_EDIT_COLUMNS)
+            + ", itu_DomainID) VALUES (?, ?, "
+            + ", ".join("?" for _ in _UNIT_EDIT_COLUMNS)
+            + ", ?)",
+            new_id,
+            prd_id,
+            *_unit_edit_values(data),
+            domain_id,
+        )
+        _write_unit_pack_type(cur, new_id, data.pack_type, domain_id)
+        _replace_unit_hierarchy(cur, new_id, data.hierarchy, domain_id)
+        conn.commit()
+        return new_id
+    except Exception:
+        conn.rollback()
+        raise
+
+
+def save_product_unit(conn, prd_id: int, itu_id: int, data) -> bool:
+    """Сохраняет единицу товара одной транзакцией (UPDATE + тип упаковки +
+    иерархия). False — единицы нет. Проверки — ProductSaveConflict."""
+    cur = conn.cursor()
+    try:
+        row = cur.execute(
+            "SELECT itu_DomainID FROM dbo.LV_ItemUnit WITH (UPDLOCK, ROWLOCK) "
+            "WHERE itu_ID = ? AND itu_ProductID = ?",
+            itu_id,
+            prd_id,
+        ).fetchone()
+        if row is None:
+            conn.rollback()
+            return False
+        domain_id = row[0]
+        _check_unit_dictionaries(cur, prd_id, itu_id, data)
+
+        if not data.is_minimum:
+            others = cur.execute(
+                "SELECT COUNT(*) FROM dbo.LV_ItemUnit "
+                "WHERE itu_ProductID = ? AND itu_ID <> ?",
+                prd_id,
+                itu_id,
+            ).fetchone()[0]
+            if others == 0:
+                data = data.model_copy(update={"is_minimum": True})
+            else:
+                other_minimum = cur.execute(
+                    "SELECT TOP 1 1 FROM dbo.LV_ItemUnit "
+                    "WHERE itu_ProductID = ? AND itu_ID <> ? AND itu_ConsumerUnitLED = 1",
+                    prd_id,
+                    itu_id,
+                ).fetchone()
+                if other_minimum is None:
+                    raise ProductSaveConflict(
+                        "У товара должна быть минимальная единица: "
+                        "сначала назначьте минимальной другую единицу"
+                    )
+        if data.is_minimum:
+            cur.execute(
+                "UPDATE dbo.LV_ItemUnit SET itu_ConsumerUnitLED = 0 "
+                "WHERE itu_ProductID = ? AND itu_ID <> ? AND itu_ConsumerUnitLED = 1",
+                prd_id,
+                itu_id,
+            )
+
+        _check_unit_hierarchy(cur, prd_id, itu_id, data.hierarchy)
+        cur.execute(
+            "UPDATE dbo.LV_ItemUnit SET "
+            + ", ".join(column + " = ?" for column in _UNIT_EDIT_COLUMNS)
+            + " WHERE itu_ID = ? AND itu_ProductID = ?",
+            *_unit_edit_values(data),
+            itu_id,
+            prd_id,
+        )
+        _write_unit_pack_type(cur, itu_id, data.pack_type, domain_id)
+        _replace_unit_hierarchy(cur, itu_id, data.hierarchy, domain_id)
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        raise
+
+
+def delete_product_unit(conn, prd_id: int, itu_id: int) -> bool:
+    """Удаляет единицу товара одной транзакцией вместе с типом упаковки и
+    строками иерархии. False — единицы нет; ссылки или минимальная единица
+    при других единицах — ProductSaveConflict."""
+    cur = conn.cursor()
+    try:
+        row = cur.execute(
+            "SELECT itu_ConsumerUnitLED FROM dbo.LV_ItemUnit WITH (UPDLOCK, ROWLOCK) "
+            "WHERE itu_ID = ? AND itu_ProductID = ?",
+            itu_id,
+            prd_id,
+        ).fetchone()
+        if row is None:
+            conn.rollback()
+            return False
+        for table, column in _UNIT_DELETE_REF_CHECKS:
+            used = cur.execute(
+                "SELECT TOP 1 1 FROM dbo." + table + " WHERE " + column + " = ?",
+                itu_id,
+            ).fetchone()
+            if used is not None:
+                raise ProductSaveConflict(_UNIT_DELETE_IN_USE)
+        if _flag(row[0]):
+            others = cur.execute(
+                "SELECT COUNT(*) FROM dbo.LV_ItemUnit "
+                "WHERE itu_ProductID = ? AND itu_ID <> ?",
+                prd_id,
+                itu_id,
+            ).fetchone()[0]
+            if others > 0:
+                raise ProductSaveConflict(
+                    "Нельзя удалить минимальную единицу: "
+                    "сначала назначьте минимальной другую единицу"
+                )
+
+        cur.execute(
+            "DELETE FROM dbo.LV_ItemPackTypeHierarchy "
+            "WHERE iph_ParentItemUnitID = ? OR iph_ChildItemUnitID = ?",
+            itu_id,
+            itu_id,
+        )
+        cur.execute("DELETE FROM dbo.LV_ItemPackType WHERE ipt_ItemUnitID = ?", itu_id)
+        cur.execute("DELETE FROM dbo.LV_ItemUnitPacking WHERE iup_ItemUnitID = ?", itu_id)
+        cur.execute(
+            "DELETE FROM dbo.LV_ItemUnit WHERE itu_ID = ? AND itu_ProductID = ?",
+            itu_id,
+            prd_id,
+        )
         conn.commit()
         return True
     except Exception:

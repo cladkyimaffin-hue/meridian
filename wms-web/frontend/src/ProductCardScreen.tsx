@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   createProduct,
   deleteProduct,
+  deleteProductUnit,
   fetchDictionaries,
   fetchProductDetail,
   saveProduct,
@@ -11,6 +12,7 @@ import {
   type ProductDetailExtra,
   type ProductDictionaries,
   type ProductSavePayload,
+  type ProductUnitRow,
 } from "./api";
 import {
   DeleteIcon,
@@ -20,6 +22,8 @@ import {
   PrintIcon,
   ResetIcon,
 } from "./ProductIcons";
+import { Field, Flag, SelectField, errorText, text, toInteger, toNumber } from "./CardFields";
+import ProductUnitForm from "./ProductUnitForm";
 
 type CardTab =
   | "general"
@@ -42,27 +46,6 @@ const CARD_TABS: Array<{ id: CardTab; label: string }> = [
   { id: "formula", label: "Формула" },
 ];
 
-function errorText(err: unknown, fallback: string): string {
-  return err instanceof Error ? err.message : fallback;
-}
-
-function text(value: string | number | null | undefined): string {
-  return value === null || value === undefined ? "" : String(value);
-}
-
-function toNumber(value: string): number | null {
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  const parsed = Number(trimmed.replace(",", "."));
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
-// Целые колонки БД (int): дробный ввод отбрасывается, чтобы не получать 422.
-function toInteger(value: string): number | null {
-  const parsed = toNumber(value);
-  return parsed === null ? null : Math.trunc(parsed);
-}
-
 // pls_RetentionPercentage — numeric(6,3): границы типа, иначе ошибка БД.
 function toRetention(value: string): number | null {
   const parsed = toNumber(value);
@@ -74,102 +57,6 @@ function toRetention(value: string): number | null {
 // edit / edit (FK) / edit (flag) / edit (таблица) — активные элементы ввода.
 // create-only, computed, readonly — только показ или disabled.
 // saving: PUT сохраняет карточку одной транзакцией (решение 2026-12-23).
-
-function Field({
-  label,
-  value,
-  onChange,
-  width,
-  disabled,
-  readOnly,
-  hint,
-}: {
-  label: string;
-  value: string | number | null | undefined;
-  onChange: (value: string) => void;
-  width?: number;
-  disabled?: boolean;
-  readOnly?: boolean;
-  hint?: string;
-}) {
-  return (
-    <label className="pc-field" style={width ? { width } : undefined} title={hint}>
-      <span className="ps-label">{label}</span>
-      <input
-        className="ps-input"
-        value={text(value)}
-        readOnly={readOnly}
-        disabled={disabled}
-        onChange={(event) => onChange(event.target.value)}
-      />
-    </label>
-  );
-}
-
-function SelectField({
-  label,
-  value,
-  options,
-  onChange,
-  width,
-  disabled,
-  emptyLabel = "—",
-  hint,
-}: {
-  label: string;
-  value: number | null | undefined;
-  options: DictionaryOption[];
-  onChange: (value: number | null) => void;
-  width?: number;
-  disabled?: boolean;
-  emptyLabel?: string;
-  hint?: string;
-}) {
-  return (
-    <label className="pc-field" style={width ? { width } : undefined} title={hint}>
-      <span className="ps-label">{label}</span>
-      <select
-        className="ps-input"
-        value={value === null || value === undefined ? "" : String(value)}
-        disabled={disabled}
-        onChange={(event) => onChange(event.target.value ? Number(event.target.value) : null)}
-      >
-        <option value="">{emptyLabel}</option>
-        {options.map((option) => (
-          <option key={option.id} value={option.id}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}
-
-function Flag({
-  label,
-  checked,
-  onChange,
-  disabled,
-  hint,
-}: {
-  label: string;
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-  disabled?: boolean;
-  hint?: string;
-}) {
-  return (
-    <label className="ps-check pc-flag" title={hint}>
-      <input
-        type="checkbox"
-        checked={checked}
-        disabled={disabled}
-        onChange={(event) => onChange(event.target.checked)}
-      />
-      <span>{label}</span>
-    </label>
-  );
-}
 
 function payloadFrom(detail: ProductDetail): ProductSavePayload {
   const g = detail.general;
@@ -316,6 +203,9 @@ export default function ProductCardScreen({
   const [notice, setNotice] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const [selectedUnitId, setSelectedUnitId] = useState<number | null>(null);
+  // unitDialog: null — формы нет; 0 — новая единица; >0 — редактирование itu_ID.
+  const [unitDialog, setUnitDialog] = useState<number | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -994,48 +884,156 @@ export default function ProductCardScreen({
     );
   }
 
+  function openUnitForm(unitId: number) {
+    if (!detail) return;
+    if (detail.general.prd_id <= 0) {
+      setNotice("Сначала сохраните товар — единицы добавляются к существующему товару");
+      return;
+    }
+    setUnitDialog(unitId);
+  }
+
+  function handleEditUnit() {
+    if (selectedUnitId === null) {
+      setNotice("Выберите единицу в таблице");
+      return;
+    }
+    openUnitForm(selectedUnitId);
+  }
+
+  async function handleDeleteUnit() {
+    if (!detail || detail.general.prd_id <= 0) return;
+    if (selectedUnitId === null) {
+      setNotice("Выберите единицу в таблице");
+      return;
+    }
+    const unit = detail.units.find((item) => item.id === selectedUnitId);
+    const label = unit?.code ?? unit?.label ?? `#${selectedUnitId}`;
+    if (!window.confirm(`Удалить единицу «${label}»?`)) return;
+    try {
+      await deleteProductUnit(detail.general.prd_id, selectedUnitId);
+      setSelectedUnitId(null);
+      setNotice(`Единица «${label}» удалена.`);
+      setReloadKey((key) => key + 1);
+    } catch (err) {
+      setNotice(errorText(err, "Не удалось удалить единицу товара"));
+    }
+  }
+
+  function handleUnitSaved(message: string) {
+    setUnitDialog(null);
+    setNotice(message);
+    setReloadKey((key) => key + 1);
+  }
+
   function renderUnits() {
     if (!detail) return null;
+    const byParent = new Map<number | null, ProductUnitRow[]>();
+    for (const unit of detail.units) {
+      const key = unit.parent_id ?? null;
+      const bucket = byParent.get(key);
+      if (bucket) bucket.push(unit);
+      else byParent.set(key, [unit]);
+    }
+    const treeRows: Array<{ unit: ProductUnitRow; depth: number }> = [];
+    const visited = new Set<number>();
+    const walk = (parentId: number | null, depth: number) => {
+      for (const unit of byParent.get(parentId) ?? []) {
+        if (visited.has(unit.id)) continue;
+        visited.add(unit.id);
+        treeRows.push({ unit, depth });
+        walk(unit.id, depth + 1);
+      }
+    };
+    walk(null, 0);
     return (
-      <div className="pc-tab-body pc-tab-body--split">
-        <div className="pc-tree">
-          <div className="pc-tree__title">Иерархия типов упаковки</div>
-          <div className="pc-tree__item">
-            {detail.general.primary_code ?? (detail.general.prd_id > 0 ? `#${detail.general.prd_id}` : "Новый товар")}
-          </div>
+      <div className="pc-tab-body">
+        <div className="pc-inline pc-inline--gap" role="toolbar" aria-label="Команды единиц измерения">
+          <button type="button" className="pc-button" onClick={() => openUnitForm(0)}>
+            Новый
+          </button>
+          <button
+            type="button"
+            className="pc-button"
+            disabled={selectedUnitId === null}
+            onClick={handleEditUnit}
+          >
+            Изменить
+          </button>
+          <button
+            type="button"
+            className="pc-button"
+            disabled={selectedUnitId === null}
+            onClick={handleDeleteUnit}
+          >
+            Удалить
+          </button>
         </div>
-        <div className="pc-table-wrap pc-table-wrap--grow">
-          <table className="pc-table" aria-label="Единицы измерения товара">
-            <thead>
-              <tr>
-                <th>Код</th>
-                <th>Описание</th>
-                <th>Способ использования единицы</th>
-                <th>Минимальная единица</th>
-              </tr>
-            </thead>
-            <tbody>
-              {detail.units.length === 0 && (
+        <div className="pc-tab-body pc-tab-body--split">
+          <div className="pc-tree">
+            <div className="pc-tree__title">Иерархия типов упаковки</div>
+            <div className="pc-tree__item">
+              {detail.general.primary_code ??
+                (detail.general.prd_id > 0 ? `#${detail.general.prd_id}` : "Новый товар")}
+            </div>
+            {treeRows.map(({ unit, depth }) => (
+              <div
+                key={unit.id}
+                className={`pc-tree__item${
+                  unit.id === selectedUnitId ? " pc-tree__item--active" : ""
+                }`}
+                style={{ paddingLeft: 14 + depth * 14 }}
+                title={
+                  unit.parent_quantity !== null
+                    ? `Количество в упаковке: ${unit.parent_quantity}`
+                    : undefined
+                }
+                onClick={() => setSelectedUnitId(unit.id)}
+                onDoubleClick={() => openUnitForm(unit.id)}
+              >
+                {text(unit.code) || text(unit.label) || `#${unit.id}`}
+              </div>
+            ))}
+          </div>
+          <div className="pc-table-wrap pc-table-wrap--grow">
+            <table className="pc-table pc-table--select" aria-label="Единицы измерения товара">
+              <thead>
                 <tr>
-                  <td className="pc-table__empty" colSpan={4}>
-                    Нет записей
-                  </td>
+                  <th>Код</th>
+                  <th>Описание</th>
+                  <th>Способ использования единицы</th>
+                  <th>Минимальная единица</th>
                 </tr>
-              )}
-              {detail.units.map((unit) => (
-                <tr key={unit.id}>
-                  <td>{text(unit.code)}</td>
-                  <td>{text(unit.label)}</td>
-                  <td>{text(unit.use_level)}</td>
-                  <td>{unit.is_minimum ? "Минимальная единица" : ""}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <p className="pc-hint">
-            Дерево и сводные таблицы — только просмотр (раздел 013). Форма «Единицы измерения -
-            Управление» в эту задачу не входит.
-          </p>
+              </thead>
+              <tbody>
+                {detail.units.length === 0 && (
+                  <tr>
+                    <td className="pc-table__empty" colSpan={4}>
+                      Нет записей
+                    </td>
+                  </tr>
+                )}
+                {detail.units.map((unit) => (
+                  <tr
+                    key={unit.id}
+                    className={
+                      unit.id === selectedUnitId ? "pc-table__row--selected" : undefined
+                    }
+                    onClick={() => setSelectedUnitId(unit.id)}
+                    onDoubleClick={() => openUnitForm(unit.id)}
+                  >
+                    <td>{text(unit.code)}</td>
+                    <td>{text(unit.label)}</td>
+                    <td>{text(unit.use_level)}</td>
+                    <td>{unit.is_minimum ? "Минимальная единица" : ""}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="pc-hint">
+              Двойной щелчок по строке открывает форму «Единицы измерения - Управление» (013).
+            </p>
+          </div>
         </div>
       </div>
     );
@@ -1782,6 +1780,17 @@ export default function ProductCardScreen({
       >
         {renderTab()}
       </div>
+
+      {unitDialog !== null && detail && dictionaries && (
+        <ProductUnitForm
+          productId={detail.general.prd_id}
+          unitId={unitDialog}
+          units={detail.units}
+          dictionaries={dictionaries}
+          onClose={() => setUnitDialog(null)}
+          onSaved={handleUnitSaved}
+        />
+      )}
     </section>
   );
 }

@@ -8,6 +8,7 @@ from app.api.v1.health import router as health_router
 from app.api.v1.products import router as products_router
 from app.api.v1.rights import router as rights_router
 from app.api.v1.server import router as server_router
+from app.api.v1.units import router as units_router
 
 
 def create_app() -> FastAPI:
@@ -20,5 +21,6 @@ def create_app() -> FastAPI:
     app.include_router(auth_router, prefix="/api")
     app.include_router(rights_router, prefix="/api")
     app.include_router(products_router, prefix="/api")
+    app.include_router(units_router, prefix="/api")
     app.include_router(server_router, prefix="/api")
     return app

@@ -5,7 +5,9 @@ import ProductCardScreen from "./ProductCardScreen";
 import ProductsScreen from "./ProductsScreen";
 import ServerConnectDialog from "./ServerConnectDialog";
 import Shell from "./Shell";
-import type { Product } from "./api";
+import UnitCardScreen from "./UnitCardScreen";
+import UnitsScreen from "./UnitsScreen";
+import type { Product, UnitSearchRow } from "./api";
 import Workspace, { type WorkspaceTab } from "./Workspace";
 
 function StubScreen({ title }: { title: string }) {
@@ -25,6 +27,9 @@ function StubScreen({ title }: { title: string }) {
 function makeTab(item: string): WorkspaceTab {
   if (item === "Товар") {
     return { id: "product-search", title: "Товар - Поиск", menuItem: item };
+  }
+  if (item === "Единицы измерения") {
+    return { id: "unit-search", title: "Единица - Поиск", menuItem: item };
   }
   return { id: item, title: item, menuItem: item };
 }
@@ -50,6 +55,7 @@ function loadWorkspace(): { tabs: WorkspaceTab[]; activeTabId: string | null } {
         title: item.title,
         menuItem: item.menuItem,
         productId: typeof item.productId === "number" ? item.productId : undefined,
+        unitId: typeof item.unitId === "number" ? item.unitId : undefined,
       });
     }
     const activeTabId =
@@ -66,7 +72,7 @@ function saveWorkspace(tabs: WorkspaceTab[], activeTabId: string | null): void {
   try {
     const saved = tabs
       .filter((tab) => !tab.parentId)
-      .map(({ id, title, menuItem, productId }) => ({ id, title, menuItem, productId }));
+      .map(({ id, title, menuItem, productId, unitId }) => ({ id, title, menuItem, productId, unitId }));
     sessionStorage.setItem(WORKSPACE_KEY, JSON.stringify({ tabs: saved, activeTabId }));
   } catch {
     // Приватный режим без sessionStorage — просто не сохраняем.
@@ -212,6 +218,30 @@ export default function App() {
     setActiveTabId(id);
   }
 
+  function handleOpenUnit(unit: UnitSearchRow) {
+    const id = `unit-${unit.id}`;
+    const parts = [unit.code, unit.description].filter(
+      (part): part is string => Boolean(part && part.trim())
+    );
+    const title = `Единица - Управление : ${parts.join(" - ") || `#${unit.id}`}`;
+    setTabs((current) =>
+      current.some((t) => t.id === id)
+        ? current
+        : [...current, { id, title, menuItem: "Единицы измерения", unitId: unit.id }],
+    );
+    setActiveTabId(id);
+  }
+
+  function handleNewUnit() {
+    const id = "unit-new";
+    setTabs((current) =>
+      current.some((t) => t.id === id)
+        ? current
+        : [...current, { id, title: "Единица - Управление : новый", menuItem: "Единицы измерения", unitId: 0 }],
+    );
+    setActiveTabId(id);
+  }
+
   function renderTab(tab: WorkspaceTab) {
     if (tab.content) {
       return tab.content(() => handleCloseTab(tab.id));
@@ -221,6 +251,9 @@ export default function App() {
         <ProductCardScreen productId={tab.productId} onClose={() => handleCloseTab(tab.id)} />
       );
     }
+    if (tab.unitId !== undefined) {
+      return <UnitCardScreen unitId={tab.unitId} onClose={() => handleCloseTab(tab.id)} />;
+    }
     if (tab.menuItem === "Товар") {
       return (
         <ProductsScreen
@@ -229,6 +262,16 @@ export default function App() {
           onOpenProduct={handleOpenProduct}
           onNewProduct={handleNewProduct}
           onOpenLookup={(title, content) => handleOpenLookup(tab.id, title, content)}
+        />
+      );
+    }
+    if (tab.menuItem === "Единицы измерения") {
+      return (
+        <UnitsScreen
+          active={tab.id === activeTabId}
+          onClose={() => handleCloseTab(tab.id)}
+          onOpenUnit={handleOpenUnit}
+          onNewUnit={handleNewUnit}
         />
       );
     }

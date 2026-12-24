@@ -1,0 +1,726 @@
+import { useEffect, useState } from "react";
+import {
+  createUnit,
+  deleteUnit,
+  fetchUnitDictionaries,
+  fetchUnitDetail,
+  saveUnit,
+  type DictionaryOption,
+  type UnitDetail,
+  type UnitDictionaries,
+  type UnitGeneral,
+  type UnitMeasureOption,
+  type UnitPackType,
+  type UnitSavePayload,
+} from "./api";
+import { Field, Flag, SelectField, errorText, toInteger, toNumber } from "./CardFields";
+import {
+  DeleteIcon,
+  ExitIcon,
+  HelpIcon,
+  NewIcon,
+  PrintIcon,
+  ResetIcon,
+} from "./ProductIcons";
+
+// «Единица - Управление» (021): карточка единицы измерения, три вкладки.
+// Спецификация: docs/modules/02-unit.md.
+
+type CardTab = "general" | "pack" | "attributes";
+
+const CARD_TABS: Array<{ id: CardTab; label: string }> = [
+  { id: "general", label: "Общие сведения" },
+  { id: "pack", label: "Параметры типа упаковки" },
+  { id: "attributes", label: "Атрибуты" },
+];
+
+function emptyPack(): UnitPackType {
+  return {
+    base_pack_type_id: null,
+    geometry_id: null,
+    length: null,
+    width: null,
+    height: null,
+    length_unit_id: null,
+    volume: null,
+    volume_unit_id: null,
+    dead_weight: null,
+    weight_unit_id: null,
+    max_weight: null,
+    packing_volume: null,
+    packing_height: null,
+    packing_height_margin: null,
+    sscc_code: null,
+    empty_dimensions: false,
+    container: false,
+    single_content: false,
+    retain_empty: false,
+    mixed: false,
+    packing_pack_type: false,
+    multiple_billing_packs: false,
+    transport_container: false,
+    single_item: false,
+  };
+}
+
+function emptyDetail(): UnitDetail {
+  return {
+    general: {
+      unt_id: 0,
+      code: null,
+      description: null,
+      short_description: null,
+      type_id: null,
+      dimension_id: null,
+      conversion: null,
+      conv_exponent: null,
+      rounding: 0,
+      is_base: false,
+      variable_dead_weight: false,
+    },
+    pack_type: emptyPack(),
+    attributes: [],
+  };
+}
+
+function measureOptions(list: UnitMeasureOption[]): DictionaryOption[] {
+  return list.map(({ id, label }) => ({ id, label }));
+}
+
+// Коэффициент единицы к базовой: unt_Conversion × 10^unt_ConvExponent.
+function measureFactor(unit: UnitMeasureOption | undefined): number {
+  if (!unit || unit.is_base) return 1;
+  return (unit.conversion ?? 1) * Math.pow(10, unit.conv_exponent ?? 0);
+}
+
+// Объем из габаритов и формы (021): прямоугольный — Д×Ш×В; цилиндрический —
+// π×(Ш/2)²×В (ширина = диаметр, INFERRED). Пересчёт через коэффициенты единиц.
+function computeVolume(
+  pack: UnitPackType,
+  dictionaries: UnitDictionaries | null,
+): number | null {
+  const { length, width, height, geometry_id, length_unit_id, volume_unit_id } = pack;
+  if (!geometry_id || length === null || width === null || height === null) return null;
+  const lengthFactor = measureFactor(
+    dictionaries?.length_units.find((unit) => unit.id === length_unit_id),
+  );
+  const l = length * lengthFactor;
+  const w = width * lengthFactor;
+  const h = height * lengthFactor;
+  const base = geometry_id === 2 ? Math.PI * (w / 2) ** 2 * h : l * w * h;
+  const volumeFactor = measureFactor(
+    dictionaries?.volume_units.find((unit) => unit.id === volume_unit_id),
+  );
+  const value = volumeFactor > 0 ? base / volumeFactor : base;
+  return Math.round(value * 1e6) / 1e6;
+}
+
+function payloadFrom(detail: UnitDetail): UnitSavePayload {
+  const g = detail.general;
+  return {
+    code: (g.code ?? "").trim(),
+    description: g.description?.trim() || null,
+    short_description: g.short_description?.trim() || null,
+    type_id: g.type_id ?? 0,
+    dimension_id: g.dimension_id ?? 0,
+    conversion: g.conversion,
+    conv_exponent: g.conv_exponent,
+    rounding: g.rounding ?? 0,
+    is_base: g.is_base,
+    variable_dead_weight: g.variable_dead_weight,
+    pack_type: detail.pack_type,
+    attributes: detail.attributes
+      .filter((row) => row.attribute_id !== null && row.attribute_id > 0)
+      .map((row) => ({
+        attribute_id: row.attribute_id as number,
+        value: (row.value ?? "").trim(),
+      })),
+  };
+}
+
+export default function UnitCardScreen({
+  unitId,
+  onClose,
+}: {
+  unitId: number;
+  onClose: () => void;
+}) {
+  const [activeTab, setActiveTab] = useState<CardTab>("general");
+  const [detail, setDetail] = useState<UnitDetail | null>(null);
+  const [dictionaries, setDictionaries] = useState<UnitDictionaries | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    const cardPromise =
+      unitId > 0 ? fetchUnitDetail(unitId) : Promise.resolve(emptyDetail());
+    Promise.all([cardPromise, fetchUnitDictionaries()])
+      .then(([card, dicts]) => {
+        if (cancelled) return;
+        setDetail(card);
+        setDictionaries(dicts);
+        setDirty(false);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(errorText(err, "Не удалось загрузить карточку единицы"));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [unitId, reloadKey]);
+
+  function updateGeneral<K extends keyof UnitGeneral>(key: K, value: UnitGeneral[K]) {
+    setDetail((current) =>
+      current ? { ...current, general: { ...current.general, [key]: value } } : current,
+    );
+    setDirty(true);
+  }
+
+  function updatePack(patch: Partial<UnitPackType>) {
+    setDetail((current) => {
+      if (!current) return current;
+      let next = { ...current.pack_type, ...patch };
+      // Смена формы обнуляет габариты и объем (021).
+      if (patch.geometry_id !== undefined && patch.geometry_id !== current.pack_type.geometry_id) {
+        next = { ...next, length: null, width: null, height: null, volume: null };
+      }
+      const dimsChanged = (
+        ["length", "width", "height", "length_unit_id", "volume_unit_id", "geometry_id"] as const
+      ).some((key) => patch[key] !== undefined);
+      if (dimsChanged) {
+        next = { ...next, volume: computeVolume(next, dictionaries) };
+      }
+      return { ...current, pack_type: next };
+    });
+    setDirty(true);
+  }
+
+  function updateAttribute(index: number, patch: Partial<UnitDetail["attributes"][number]>) {
+    setDetail((current) => {
+      if (!current) return current;
+      const rows = current.attributes.map((row, rowIndex) =>
+        rowIndex === index ? { ...row, ...patch } : row,
+      );
+      return { ...current, attributes: rows };
+    });
+    setDirty(true);
+  }
+
+  function addAttribute() {
+    const attribute = dictionaries?.product_attributes[0];
+    if (!attribute) {
+      setNotice("Справочник атрибутов пуст");
+      return;
+    }
+    setDetail((current) =>
+      current
+        ? {
+            ...current,
+            attributes: [
+              ...current.attributes,
+              {
+                id: -Date.now(),
+                attribute_id: attribute.id,
+                attribute: attribute.label,
+                value: null,
+              },
+            ],
+          }
+        : current,
+    );
+    setDirty(true);
+  }
+
+  function changeAttribute(index: number, attributeId: number | null) {
+    const attribute = dictionaries?.product_attributes.find((item) => item.id === attributeId);
+    updateAttribute(index, {
+      attribute_id: attributeId,
+      attribute: attribute?.label ?? null,
+      value: null,
+    });
+  }
+
+  function removeAttribute(index: number) {
+    setDetail((current) =>
+      current
+        ? { ...current, attributes: current.attributes.filter((_, rowIndex) => rowIndex !== index) }
+        : current,
+    );
+    setDirty(true);
+  }
+
+  async function handleSave() {
+    if (!detail) return;
+    const payload = payloadFrom(detail);
+    if (!payload.code) {
+      setNotice("Укажите код единицы — без него сохранение невозможно");
+      return;
+    }
+    if (!payload.type_id || !payload.dimension_id) {
+      setNotice("Выберите тип и размеры единицы");
+      return;
+    }
+    if (payload.attributes.some((row) => !row.value)) {
+      setNotice("Укажите значение каждого атрибута или удалите пустую строку");
+      return;
+    }
+    if (detail.general.unt_id <= 0) {
+      try {
+        const created = await createUnit(payload);
+        setDetail(created);
+        setNotice("Единица создана");
+        setDirty(false);
+      } catch (err) {
+        setNotice(errorText(err, "Не удалось создать единицу"));
+      }
+      return;
+    }
+    try {
+      const saved = await saveUnit(detail.general.unt_id, payload);
+      setDetail(saved);
+      setNotice("Карточка сохранена");
+      setDirty(false);
+    } catch (err) {
+      setNotice(errorText(err, "Не удалось сохранить карточку"));
+    }
+  }
+
+  async function handleDelete() {
+    if (!detail) return;
+    if (detail.general.unt_id <= 0) {
+      onClose();
+      return;
+    }
+    const label = detail.general.code ?? `#${detail.general.unt_id}`;
+    if (!window.confirm(`Удалить единицу «${label}»?`)) return;
+    try {
+      await deleteUnit(detail.general.unt_id);
+      onClose();
+    } catch (err) {
+      setNotice(errorText(err, "Не удалось удалить единицу"));
+    }
+  }
+
+  function handleReset() {
+    setReloadKey((key) => key + 1);
+    setNotice(null);
+  }
+
+  function renderGeneral() {
+    if (!detail) return null;
+    const g = detail.general;
+    return (
+      <div className="pc-grid-3">
+        <Field
+          label="Код"
+          value={g.code}
+          onChange={(value) => updateGeneral("code", value)}
+        />
+        <Field
+          label="Описание"
+          value={g.description}
+          onChange={(value) => updateGeneral("description", value)}
+        />
+        <Field
+          label="Краткое описание"
+          value={g.short_description}
+          onChange={(value) => updateGeneral("short_description", value)}
+          hint="untl_ShortDescription — nvarchar(8)"
+        />
+        <SelectField
+          label="Тип"
+          value={g.type_id}
+          options={dictionaries?.unit_types ?? []}
+          onChange={(value) => updateGeneral("type_id", value)}
+        />
+        <SelectField
+          label="Размеры"
+          value={g.dimension_id}
+          options={dictionaries?.dimensions ?? []}
+          onChange={(value) => updateGeneral("dimension_id", value)}
+        />
+        <Field
+          label="Коэффициент преобразования"
+          value={g.conversion}
+          onChange={(value) => updateGeneral("conversion", toNumber(value))}
+          hint="Коэффициент к базовой единице размерности"
+        />
+        <Field
+          label="Степень 10"
+          value={g.conv_exponent}
+          onChange={(value) => updateGeneral("conv_exponent", toInteger(value))}
+          hint="Замена коэффициента при многих нулях (мм³→м³: −9)"
+        />
+        <Field
+          label="Округление"
+          value={g.rounding}
+          onChange={(value) => updateGeneral("rounding", toInteger(value))}
+          hint="Число десятичных цифр (0–18)"
+        />
+        <div className="pc-field">
+          <span className="ps-label">Признаки</span>
+          <Flag
+            label="Базовая единица"
+            checked={g.is_base}
+            onChange={(checked) => updateGeneral("is_base", checked)}
+            hint="Базовая единица размерности (unt_DefaultLED + dim_BaseUnitID)"
+          />
+          <Flag
+            label="Нестандартная тара"
+            checked={g.variable_dead_weight}
+            onChange={(checked) => updateGeneral("variable_dead_weight", checked)}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  function renderPack() {
+    if (!detail) return null;
+    const p = detail.pack_type;
+    return (
+      <div>
+        <div className="pc-grid-3">
+          <SelectField
+            label="Базовый тип упаковки"
+            value={p.base_pack_type_id}
+            options={dictionaries?.base_pack_types ?? []}
+            onChange={(value) => updatePack({ base_pack_type_id: value })}
+          />
+          <SelectField
+            label="Форма"
+            value={p.geometry_id}
+            options={dictionaries?.geometries ?? []}
+            onChange={(value) => updatePack({ geometry_id: value })}
+            hint="Смена формы обнуляет габариты и объем"
+          />
+          <SelectField
+            label="Единица длины"
+            value={p.length_unit_id}
+            options={measureOptions(dictionaries?.length_units ?? [])}
+            onChange={(value) => updatePack({ length_unit_id: value })}
+          />
+          <Field
+            label="Длина"
+            value={p.length}
+            onChange={(value) => updatePack({ length: toNumber(value) })}
+          />
+          <Field
+            label="Ширина"
+            value={p.width}
+            onChange={(value) => updatePack({ width: toNumber(value) })}
+            hint="Для цилиндрической формы — диаметр"
+          />
+          <Field
+            label="Высота"
+            value={p.height}
+            onChange={(value) => updatePack({ height: toNumber(value) })}
+          />
+          <Field
+            label="Объем (вычисляется)"
+            value={p.volume}
+            onChange={() => undefined}
+            readOnly
+            hint="Из габаритов и формы: Д×Ш×В или π×(Ш/2)²×В"
+          />
+          <SelectField
+            label="Единица объема"
+            value={p.volume_unit_id}
+            options={measureOptions(dictionaries?.volume_units ?? [])}
+            onChange={(value) => updatePack({ volume_unit_id: value })}
+          />
+          <SelectField
+            label="Единица веса"
+            value={p.weight_unit_id}
+            options={measureOptions(dictionaries?.weight_units ?? [])}
+            onChange={(value) => updatePack({ weight_unit_id: value })}
+          />
+          <Field
+            label="Вес упаковки"
+            value={p.dead_weight}
+            onChange={(value) => updatePack({ dead_weight: toNumber(value) })}
+          />
+          <Field
+            label="Максимальный вес"
+            value={p.max_weight}
+            onChange={(value) => updatePack({ max_weight: toNumber(value) })}
+          />
+          <Field
+            label="Объем упаковки"
+            value={p.packing_volume}
+            onChange={(value) => updatePack({ packing_volume: toNumber(value) })}
+          />
+          <Field
+            label="Высота упаковки"
+            value={p.packing_height}
+            onChange={(value) => updatePack({ packing_height: toNumber(value) })}
+          />
+          <Field
+            label="Диапазон высоты"
+            value={p.packing_height_margin}
+            onChange={(value) => updatePack({ packing_height_margin: toNumber(value) })}
+          />
+          <Field
+            label="Номер SSCC"
+            value={p.sscc_code}
+            onChange={(value) => updatePack({ sscc_code: toInteger(value) })}
+            disabled={!p.container}
+            hint="Доступно только при признаке «Единица хранения»"
+          />
+        </div>
+        <div className="pc-grid-3">
+          <Flag
+            label="Единица хранения"
+            checked={p.container}
+            onChange={(checked) => updatePack({ container: checked })}
+          />
+          <Flag
+            label="Размеры пустой упаковки"
+            checked={p.empty_dimensions}
+            onChange={(checked) => updatePack({ empty_dimensions: checked })}
+          />
+          <Flag
+            label="Единое содержимое"
+            checked={p.single_content}
+            onChange={(checked) => updatePack({ single_content: checked })}
+            disabled={!p.container}
+          />
+          <Flag
+            label="Не удалять пустой"
+            checked={p.retain_empty}
+            onChange={(checked) => updatePack({ retain_empty: checked })}
+            disabled={!p.container}
+          />
+          <Flag
+            label="Разрешить смешанное содержимое"
+            checked={p.mixed}
+            onChange={(checked) => updatePack({ mixed: checked })}
+          />
+          <Flag
+            label="Тип упаковки"
+            checked={p.packing_pack_type}
+            onChange={(checked) => updatePack({ packing_pack_type: checked })}
+          />
+          <Flag
+            label="Множество биллинговых упаковок"
+            checked={p.multiple_billing_packs}
+            onChange={(checked) => updatePack({ multiple_billing_packs: checked })}
+            disabled={!p.packing_pack_type}
+          />
+          <Flag
+            label="Транспортировочный контейнер"
+            checked={p.transport_container}
+            onChange={(checked) => updatePack({ transport_container: checked })}
+          />
+          <Flag
+            label="Хранение одного товара"
+            checked={p.single_item}
+            onChange={(checked) => updatePack({ single_item: checked })}
+            disabled={!p.container}
+          />
+        </div>
+        <p className="pc-hint">
+          Строка типа упаковки создаётся при заданном базовом типе упаковки или атрибутах;
+          SSCC и флаги содержимого доступны только для единицы хранения.
+        </p>
+      </div>
+    );
+  }
+
+  function renderAttributes() {
+    if (!detail) return null;
+    const attributes = dictionaries?.product_attributes ?? [];
+    return (
+      <div>
+        <table className="pc-table" aria-label="Атрибуты упаковки единицы">
+          <thead>
+            <tr>
+              <th>Атрибут</th>
+              <th>Код</th>
+              <th>Значение</th>
+              <th aria-label="Действия" />
+            </tr>
+          </thead>
+          <tbody>
+            {detail.attributes.map((row, index) => {
+              const dictionary = attributes.find((item) => item.id === row.attribute_id);
+              const options = dictionary?.options ?? [];
+              const value = row.value ?? "";
+              return (
+                <tr key={row.id}>
+                  <td>
+                    <select
+                      className="ps-input ps-select"
+                      aria-label="Атрибут"
+                      value={row.attribute_id === null ? "" : String(row.attribute_id)}
+                      onChange={(event) =>
+                        changeAttribute(index, event.target.value ? Number(event.target.value) : null)
+                      }
+                    >
+                      <option value="">—</option>
+                      {attributes.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.label}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td>{value}</td>
+                  <td>
+                    {options.length > 0 ? (
+                      <select
+                        className="ps-input ps-select"
+                        aria-label="Значение атрибута"
+                        value={value}
+                        onChange={(event) => updateAttribute(index, { value: event.target.value })}
+                      >
+                        <option value="">—</option>
+                        {options.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                        {value && !options.some((option) => option.value === value) && (
+                          <option value={value}>{value}</option>
+                        )}
+                      </select>
+                    ) : (
+                      <input
+                        className="ps-input"
+                        aria-label="Значение атрибута"
+                        value={value}
+                        maxLength={256}
+                        onChange={(event) => updateAttribute(index, { value: event.target.value })}
+                      />
+                    )}
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      className="ps-grid-remove"
+                      title="Удалить строку атрибута"
+                      aria-label="Удалить строку атрибута"
+                      onClick={() => removeAttribute(index)}
+                    >
+                      ×
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+            {detail.attributes.length === 0 && (
+              <tr>
+                <td colSpan={4}>Атрибутов нет</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+        <button type="button" className="ps-attr-grid__add" onClick={addAttribute}>
+          Добавить атрибут
+        </button>
+        <p className="pc-hint">
+          Атрибуты привязаны к типу упаковки единицы (LV_PackProdAttrValue) и заменяются
+          целиком при сохранении.
+        </p>
+      </div>
+    );
+  }
+
+  function renderTab() {
+    if (loading && !detail) return <div className="pc-message">Загрузка…</div>;
+    if (error) return <div className="pc-message pc-message--error">{error}</div>;
+    if (!detail) return null;
+    if (activeTab === "general") return renderGeneral();
+    if (activeTab === "pack") return renderPack();
+    return renderAttributes();
+  }
+
+  return (
+    <section className="product-card" aria-label="Единица - Управление">
+      <div className="ps-toolbar" role="toolbar" aria-label="Команды экрана Единица - Управление">
+        <button type="button" className="ps-tool" onClick={handleSave}>
+          <NewIcon />
+          <span>Сохранить</span>
+        </button>
+        <button type="button" className="ps-tool" onClick={handleReset}>
+          <ResetIcon />
+          <span>Сброс</span>
+        </button>
+        <button type="button" className="ps-tool" onClick={() => window.print()}>
+          <PrintIcon />
+          <span>Печать</span>
+        </button>
+        <button
+          type="button"
+          className="ps-tool"
+          onClick={() => setNotice("Справка по справочнику единиц: docs/modules/02-unit.md")}
+        >
+          <HelpIcon />
+          <span>Помощь</span>
+        </button>
+        <button type="button" className="ps-tool" onClick={onClose}>
+          <ExitIcon />
+          <span>Выход</span>
+        </button>
+        <button type="button" className="ps-tool ps-tool--icon" onClick={handleDelete}>
+          <DeleteIcon />
+          <span className="visually-hidden">Удалить</span>
+          <span className="ps-caret" aria-hidden="true" />
+        </button>
+      </div>
+
+      {notice && (
+        <div className="ps-notice ps-notice--info" role="status">
+          <span className="ps-notice__text">{notice}</span>
+          <button
+            type="button"
+            className="ps-notice__close"
+            aria-label="Скрыть сообщение"
+            onClick={() => setNotice(null)}
+          >
+            ×
+          </button>
+        </div>
+      )}
+
+      {dirty && (
+        <div className="ps-notice ps-notice--info" role="status">
+          <span className="ps-notice__text">Есть несохранённые изменения.</span>
+        </div>
+      )}
+
+      <div className="ps-tabs-row">
+        <div className="ps-filter-tabs" role="tablist" aria-label="Разделы карточки единицы">
+          {CARD_TABS.map((tab) => {
+            const active = tab.id === activeTab;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={`ps-filter-tab${active ? " ps-filter-tab--active" : ""}`}
+                onClick={() => setActiveTab(tab.id)}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="pc-panel" role="tabpanel" aria-label="Раздел карточки единицы">
+        {renderTab()}
+      </div>
+    </section>
+  );
+}

@@ -248,6 +248,56 @@ function payloadFrom(detail: ProductDetail): ProductSavePayload {
   };
 }
 
+// Пустая карточка для режима создания (productId <= 0): «Сохранить» создаёт
+// товар (POST), после успеха карточка становится обычной с настоящим prd_ID.
+function emptyDetail(): ProductDetail {
+  return {
+    general: {
+      prd_id: 0,
+      primary_code: null,
+      secondary_code: null,
+      description: null,
+      short_description: null,
+      inactive: false,
+      template_flag: false,
+      template_id: null,
+      product_template: null,
+      item_template: null,
+      item_type_id: null,
+      item_type: null,
+      packing_material: false,
+      bond: false,
+      allow_free_stock_attr: false,
+      lot_controlled: false,
+      variant_controlled: false,
+      var_code_generate: false,
+      variant_seq: null,
+      use_whole_unit: false,
+      use_ext_inv: false,
+      allocate_qc_stock: false,
+      keep_kit_inv: false,
+      no_account_stock: false,
+    },
+    extra: {
+      keep_pick_tasks_in_su: false,
+      put_by_fifo: false,
+      try_put_in_picking_sector: false,
+      merge_dif_alt_qty: false,
+    },
+    formula: { lot_formula: null, lot_seq: null, lot_last_seq_ref_val: null },
+    validation: { script: null, use_local: false },
+    owners: [],
+    ls_rows: [],
+    units: [],
+    attributes: [],
+    stock_attributes: [],
+    barcodes: [],
+    suppliers: [],
+    bonds: [],
+    substitutes: [],
+  };
+}
+
 // Экран «Товар - Управление»: карточка товара с восемью вкладками.
 // Открывается двойным щелчком по строке поиска. Поля со статусом edit активны;
 // кнопка «Сохранить» пишет карточку одной транзакцией.
@@ -271,7 +321,9 @@ export default function ProductCardScreen({
     let cancelled = false;
     setLoading(true);
     setError(null);
-    Promise.all([fetchProductDetail(productId), fetchDictionaries()])
+    const cardPromise =
+      productId > 0 ? fetchProductDetail(productId) : Promise.resolve(emptyDetail());
+    Promise.all([cardPromise, fetchDictionaries()])
       .then(([card, dicts]) => {
         if (cancelled) return;
         setDetail(card);
@@ -505,8 +557,16 @@ export default function ProductCardScreen({
   async function handleSave() {
     if (!detail) return;
     if (detail.general.prd_id <= 0) {
+      const code = (detail.general.primary_code ?? "").trim();
+      if (!code) {
+        setNotice("Укажите код товара — без него создание невозможно");
+        return;
+      }
       try {
-        await createProduct({ ...payloadFrom(detail), primary_code: detail.general.primary_code ?? "" });
+        const created = await createProduct({ ...payloadFrom(detail), primary_code: code });
+        setDetail(created);
+        setNotice("Товар создан");
+        setDirty(false);
       } catch (err) {
         setNotice(errorText(err, "Не удалось создать товар"));
       }
@@ -524,9 +584,15 @@ export default function ProductCardScreen({
 
   async function handleDelete() {
     if (!detail) return;
+    if (detail.general.prd_id <= 0) {
+      onClose();
+      return;
+    }
+    const label = detail.general.primary_code ?? `#${detail.general.prd_id}`;
+    if (!window.confirm(`Удалить товар «${label}»?`)) return;
     try {
       await deleteProduct(detail.general.prd_id);
-      setNotice("Товар удалён");
+      onClose();
     } catch (err) {
       setNotice(errorText(err, "Не удалось удалить товар"));
     }
@@ -934,7 +1000,9 @@ export default function ProductCardScreen({
       <div className="pc-tab-body pc-tab-body--split">
         <div className="pc-tree">
           <div className="pc-tree__title">Иерархия типов упаковки</div>
-          <div className="pc-tree__item">{detail.general.primary_code ?? `#${productId}`}</div>
+          <div className="pc-tree__item">
+            {detail.general.primary_code ?? (detail.general.prd_id > 0 ? `#${detail.general.prd_id}` : "Новый товар")}
+          </div>
         </div>
         <div className="pc-table-wrap pc-table-wrap--grow">
           <table className="pc-table" aria-label="Единицы измерения товара">

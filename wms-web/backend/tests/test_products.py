@@ -531,19 +531,102 @@ def test_count_suppliers_without_and_with_query():
     assert conn.cur.last_params == ("%SPL%", "%SPL%", "%SPL%")
 
 
-def test_product_create_and_delete_return_501():
-    """Создание и удаление товара не входят в задачу: отказ 501."""
-    from app.api.v1.products import create_product, delete_product
+def test_create_product_inserts_card_and_commits():
+    """Создание пишет товар, язык, владельцев и LS по комплексам одним commit."""
+    from app.repositories.products_repo import create_product
     from app.schemas.products import ProductCreateRequest
 
-    with pytest.raises(HTTPException) as create_err:
-        create_product(ProductCreateRequest(primary_code="NEW-1"))
-    assert create_err.value.status_code == 501
-    assert "не реализована" in create_err.value.detail
+    conn = _SaveConn((0,))
+    payload = ProductCreateRequest(
+        primary_code="NEW-1", description="Новый товар", owners=[14, 14]
+    )
+    assert create_product(conn, payload) == 1
+    assert conn.committed is True
+    assert conn.rolled_back is False
+    sql_text = " ".join(sql for sql, _ in conn.cur.statements)
+    assert "INSERT INTO dbo.LV_Product (" in sql_text
+    assert "INSERT INTO dbo.LV_ProductLang" in sql_text
+    assert "INSERT INTO dbo.LV_ProductLS" in sql_text
+    assert "prd_TemplateID" not in sql_text  # create-only, шаблон в UI выключен
+    owner_inserts = [
+        params
+        for sql, params in conn.cur.statements
+        if sql.startswith("INSERT INTO dbo.LV_ProductDepositor")
+    ]
+    assert len(owner_inserts) == 1  # дубли владельцев схлопываются
+    ls_inserts = [
+        params
+        for sql, params in conn.cur.statements
+        if sql.startswith("INSERT INTO dbo.LV_ProductLS")
+    ]
+    assert len(ls_inserts) == 1 and ls_inserts[0][2] == 2  # по комплексу из базы
 
-    with pytest.raises(HTTPException) as delete_err:
-        delete_product(5)
-    assert delete_err.value.status_code == 501
+
+def test_create_product_rejects_duplicate_code():
+    from app.repositories.products_repo import ProductSaveConflict, create_product
+    from app.schemas.products import ProductCreateRequest
+
+    class _DupCursor(_SaveCursor):
+        def fetchone(self):
+            return (1,)
+
+    conn = _SaveConn((0,))
+    conn.cur = _DupCursor((0,))
+    with pytest.raises(ProductSaveConflict):
+        create_product(conn, ProductCreateRequest(primary_code="DUP"))
+    assert conn.rolled_back is True
+    assert conn.committed is False
+
+
+def test_delete_product_removes_card_and_units():
+    """Удаление снимает карточку и единицы после проверок ссылок."""
+    from app.repositories.products_repo import delete_product
+
+    conn = _SaveConn((5,))
+    assert delete_product(conn, 5) is True
+    assert conn.committed is True
+    assert conn.rolled_back is False
+    sql_text = " ".join(sql for sql, _ in conn.cur.statements)
+    assert "SELECT TOP 1 1 FROM dbo.LV_Stock WHERE stk_ProductID = ?" in sql_text
+    for table in (
+        "LV_ProductLang",
+        "LV_ProductLS",
+        "LV_ItemPackTypeHierarchy",
+        "LV_ItemPackType",
+        "LV_ItemUnitPacking",
+        "LV_ItemUnitConversion",
+        "LV_ItemUnit",
+        "LV_Product",
+    ):
+        assert f"DELETE FROM dbo.{table}" in sql_text
+
+
+def test_delete_product_missing_returns_false():
+    from app.repositories.products_repo import delete_product
+
+    conn = _SaveConn(None)
+    assert delete_product(conn, 999) is False
+    assert conn.rolled_back is True
+    assert conn.committed is False
+
+
+def test_delete_product_in_use_conflicts():
+    """Товар с остатками не удаляется: страж ссылок даёт 409."""
+    from app.repositories.products_repo import ProductSaveConflict, delete_product
+
+    class _UsedCursor(_SaveCursor):
+        def fetchone(self):
+            if "FROM dbo.LV_Stock " in self.last_sql:
+                return (1,)
+            return super().fetchone()
+
+    conn = _SaveConn((5,))
+    conn.cur = _UsedCursor((5,))
+    with pytest.raises(ProductSaveConflict):
+        delete_product(conn, 5)
+    assert conn.rolled_back is True
+    assert conn.committed is False
+    assert not any(sql.startswith("DELETE") for sql, _ in conn.cur.statements)
 
 
 class _SaveCursor:
@@ -558,13 +641,15 @@ class _SaveCursor:
         return self
 
     def fetchone(self):
-        if "FROM dbo.LV_Product WITH" in self.last_sql:
-            return self.product_row
         if "ISNULL(MAX(" in self.last_sql:
             return (1,)
+        if "FROM dbo.LV_Product WITH" in self.last_sql:
+            return self.product_row
         return None
 
     def fetchall(self):
+        if "FROM dbo.COM_LogisticSite" in self.last_sql:
+            return [(2,)]
         return []
 
 

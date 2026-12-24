@@ -202,6 +202,16 @@ export default function App() {
     setActiveTabId(id);
   }
 
+  function handleNewProduct() {
+    const id = "product-new";
+    setTabs((current) =>
+      current.some((t) => t.id === id)
+        ? current
+        : [...current, { id, title: "Товар - Управление : новый", menuItem: "Товар", productId: 0 }],
+    );
+    setActiveTabId(id);
+  }
+
   function renderTab(tab: WorkspaceTab) {
     if (tab.content) {
       return tab.content(() => handleCloseTab(tab.id));
@@ -217,6 +227,7 @@ export default function App() {
           active={tab.id === activeTabId}
           onClose={() => handleCloseTab(tab.id)}
           onOpenProduct={handleOpenProduct}
+          onNewProduct={handleNewProduct}
           onOpenLookup={(title, content) => handleOpenLookup(tab.id, title, content)}
         />
       );

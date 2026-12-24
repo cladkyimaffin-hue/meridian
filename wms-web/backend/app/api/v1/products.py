@@ -30,6 +30,8 @@ from app.repositories.products_repo import (
     count_products,
     count_suppliers,
     count_units,
+    create_product as create_product_row,
+    delete_product as delete_product_row,
     get_product_detail,
     list_depositors,
     list_dictionaries,
@@ -334,19 +336,36 @@ def get_product(product_id: int, conn=Depends(get_product_conn)) -> ProductDetai
 # --- Запись карточки ---
 #
 # 2026-12-23 администратор разрешил прямую запись в тестовую LV_MERIDIAN.
-# Сохранение карточки идёт одной транзакцией учётной записью MSSQL_WRITE_USER;
-# создание и удаление товара пока не реализованы (501).
-
-_NOT_IMPLEMENTED = (
-    "Операция не реализована: создание и удаление товара не входят в задачу "
-    "«Товар - Управление», глава 1."
-)
+# Карточка сохраняется одной транзакцией учётной записью MSSQL_WRITE_USER.
+# 2026-12-24 администратор выбрал расширение прав на таблицы единиц измерения
+# (LV_ItemUnit, LV_ItemUnitConversion, LV_ItemPackType, LV_ItemPackTypeHierarchy,
+# LV_ItemUnitPacking) и реализацию создания/удаления товара (docs/DECISIONS.md).
 
 
-@router.post("/products", status_code=501)
-def create_product(payload: ProductCreateRequest) -> None:
-    """Создание товара: отказ 501, операция не реализована."""
-    raise HTTPException(status_code=501, detail=_NOT_IMPLEMENTED)
+@router.post("/products", status_code=201, response_model=ProductDetailResponse)
+def create_product(
+    payload: ProductCreateRequest,
+    usr_id: int = Depends(get_current_usr_id),
+) -> ProductDetailResponse:
+    """Создание товара одной транзакцией; ответ — карточка нового товара."""
+    try:
+        conn = connect_write(current_settings())
+    except RuntimeError:
+        raise HTTPException(status_code=503, detail="сервис недоступен")
+    try:
+        if not has_form_right(conn, usr_id, "Product", "insert"):
+            raise HTTPException(status_code=403, detail="нет права на создание товара")
+        try:
+            new_id = create_product_row(conn, payload)
+        except ProductSaveConflict as err:
+            raise HTTPException(status_code=409, detail=str(err))
+        except Exception:
+            logger.exception("Не удалось создать товар")
+            raise HTTPException(status_code=500, detail="Не удалось создать товар")
+        data = get_product_detail(conn, new_id)
+    finally:
+        conn.close()
+    return ProductDetailResponse(**data)
 
 
 @router.put("/products/{product_id}", response_model=ProductDetailResponse)
@@ -382,9 +401,29 @@ def save_product(
     return ProductDetailResponse(**data)
 
 
-@router.delete("/products/{product_id}", status_code=501)
-def delete_product(product_id: int) -> None:
-    """Удаление товара: отказ 501, операция не реализована."""
+@router.delete("/products/{product_id}", status_code=204)
+def delete_product(
+    product_id: int,
+    usr_id: int = Depends(get_current_usr_id),
+) -> None:
+    """Удаление товара одной транзакцией; товар в использовании — 409."""
     if product_id < 1:
         raise HTTPException(status_code=422, detail="Некорректный идентификатор товара")
-    raise HTTPException(status_code=501, detail=_NOT_IMPLEMENTED)
+    try:
+        conn = connect_write(current_settings())
+    except RuntimeError:
+        raise HTTPException(status_code=503, detail="сервис недоступен")
+    try:
+        if not has_form_right(conn, usr_id, "Product", "delete"):
+            raise HTTPException(status_code=403, detail="нет права на удаление товара")
+        try:
+            deleted = delete_product_row(conn, product_id)
+        except ProductSaveConflict as err:
+            raise HTTPException(status_code=409, detail=str(err))
+        except Exception:
+            logger.exception("Не удалось удалить товар prd_ID=%s", product_id)
+            raise HTTPException(status_code=500, detail="Не удалось удалить товар")
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Товар не найден")
+    finally:
+        conn.close()

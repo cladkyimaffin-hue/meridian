@@ -531,8 +531,7 @@ export async function fetchProductDetail(prd_id: number): Promise<ProductDetail>
   return response.json();
 }
 
-// Сохранение карточки. Запись в LV_MERIDIAN пока не разрешена: сервер отвечает
-// 501 с текстом причины, ошибка показывается в карточке.
+// Сохранение карточки — одной транзакцией (решение 2026-12-23, docs/DECISIONS.md).
 export async function saveProduct(
   prd_id: number,
   payload: ProductSavePayload,
@@ -547,7 +546,7 @@ export async function saveProduct(
   return response.json();
 }
 
-export async function createProduct(payload: ProductSavePayload): Promise<void> {
+export async function createProduct(payload: ProductSavePayload): Promise<ProductDetail> {
   const response = await fetch("/api/products", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -555,6 +554,7 @@ export async function createProduct(payload: ProductSavePayload): Promise<void> 
     body: JSON.stringify(payload),
   });
   if (!response.ok) throw new Error(await parseErrorDetail(response));
+  return response.json();
 }
 
 export async function deleteProduct(prd_id: number): Promise<void> {

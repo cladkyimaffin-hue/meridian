@@ -92,9 +92,9 @@
 | GET | `/api/products` | фильтры и таблица результатов |
 | GET | `/api/products/dictionaries` | справочники, в том числе `barcode_types` |
 | GET | `/api/products/{id}` | карточка |
-| POST | `/api/products` | 501, вне задачи |
+| POST | `/api/products` | 201, товар создан (тело — `ProductCreateRequest`) |
 | PUT | `/api/products/{id}` | 200, карточка сохранена |
-| DELETE | `/api/products/{id}` | 501, вне задачи |
+| DELETE | `/api/products/{id}` | 204; 409, если на товар ссылаются остатки/документы |
 
 Тело сохранения — `ProductSaveRequest`: поля со статусом edit, список владельцев и строки таблиц (`ls_rows`, `attributes`, `stock_attributes`, `barcodes`).
 
@@ -107,7 +107,23 @@
 5. `pav_Order` пишется только когда у атрибута больше одного значения, иначе `NULL`.
 6. `commit`; при любой ошибке — `rollback` и ответ 500.
 
-Ответ — обновлённая карточка (`ProductDetailResponse`). Нет товара — 404, нет права `update` на форму `Product` — 403, нет учётной записи для записи — 503. Владелец с id 0 и процент блокирования вне `numeric(6,3)` отклоняются схемой (422). Расхождения аудита E1–E8 исправлены 2026-12-24 (см. [01-product-mapping.md](01-product-mapping.md) §11); заглушки 501 на создание/удаление остаются намеренно — вне главы 1.
+Ответ — обновлённая карточка (`ProductDetailResponse`). Нет товара — 404, нет права `update` на форму `Product` — 403, нет учётной записи для записи — 503. Владелец с id 0 и процент блокирования вне `numeric(6,3)` отклоняются схемой (422). Расхождения аудита E1–E8 исправлены 2026-12-24 (см. [01-product-mapping.md](01-product-mapping.md) §11).
+
+### Создание (`POST /api/products`, решение 2026-12-24)
+
+Тело — `ProductCreateRequest` (= `ProductSaveRequest` + обязательный `primary_code`). Право `insert` на форму `Product`. Одной транзакцией:
+
+1. Проверка повтора `prd_PrimaryCode` — 409; запрет 014 (`use_in_inv`+`use_in_extra_inv`) — 409.
+2. `INSERT LV_Product`: `prd_ID = MAX+1` (`UPDLOCK, HOLDLOCK`), 24 поля edit, `prd_DomainID = 0` (как у 15423 из 15476 товаров, VERIFIED 2026-12-24), `prd_LastUpdateTime = GETDATE()`. `prd_TemplateID` не пишется (create-only 011, выбор шаблона в UI выключен).
+3. `INSERT LV_ProductLang` (язык 4), владельцы (дубли схлопываются), по одной строке `LV_ProductLS` на каждый `COM_LogisticSite` (флаги серийников 0); `ls_rows` из тела игнорируются.
+4. Атрибуты (`pav_Order` по правилу >1 значения), атрибуты хранения, штрихкоды — `INSERT` по строкам тела.
+5. Единицы измерения **не создаются** — модуль «Единицы измерения - Управление» (020/021).
+
+Ответ 201 — карточка (`ProductDetailResponse`). Пустой код — 422, повтор кода — 409, нет права — 403, нет учётки записи — 503. В UI: кнопка «Новый» открывает вкладку «Товар - Управление : новый», «Сохранить» создаёт товар и продолжает редактирование уже созданной карточки.
+
+### Удаление (`DELETE /api/products/{id}`, решение 2026-12-24)
+
+Право `delete` на форму `Product`. Товар блокируется (`UPDLOCK, ROWLOCK`), затем страж ссылок по белому списку FK из `docs/db/generated/foreign_keys.csv`: 72 проверки таблиц, ссылающихся на `prd_ID`, и 89 — на единицы товара (`itu_ID`). Любая ссылка (остатки, документы, настройки склада) — 409, ничего не удаляется. Иначе одной транзакцией удаляются: 7 таблиц карточки (`LV_ProductBarcode`, `LV_ProductLS`, `LV_ProductAttributesValues`, `LV_ProductStockAttributes`, `LV_ProductDepositor`, `LV_ProductLang` + сам товар), 5 таблиц единиц (`LV_ItemPackTypeHierarchy`, `LV_ItemPackType`, `LV_ItemUnitPacking`, `LV_ItemUnitConversion`, `LV_ItemUnit`) и `LV_Product`. Права на 5 таблиц единиц выданы `wms_web_rw` через `sa` 2026-12-24 (выбор администратора «Расширить права на единицы»). Ответ 204; нет товара — 404, id < 1 — 422. В UI удаление доступно из карточки и из тулбара «Товар - Поиск» (кнопка «Удалить» по выбранной строке), с подтверждением.
 
 ## 4. Открытые вопросы (NEEDS HUMAN VERIFICATION)
 

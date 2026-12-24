@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  deleteProduct,
   fetchDictionaries,
   fetchDepositors,
   fetchProducts,
@@ -47,7 +48,7 @@ type ColumnKey =
   | "product_template"
   | "item_template"
   | "prd_id";
-type StubAction = "new" | "edit" | "delete" | "print" | "help";
+type StubAction = "edit" | "print" | "help";
 type NoticeTone = "info" | "warn" | "error";
 
 interface Notice {
@@ -379,20 +380,22 @@ function cellText(product: Product, key: ColumnKey): string {
   }
 }
 
-// Экран «Товар - Поиск» (read-only): панель команд, вкладки условий
+// Экран «Товар - Поиск»: панель команд, вкладки условий
 // («Общие сведения», «Дополнительно», «Атрибуты», «Атрибуты хранения»),
 // таблица результатов с закреплённой шапкой и серверной пагинацией.
-// Изменяющие команды — заглушки с пояснением: LV_MERIDIAN только читается.
 export default function ProductsScreen({
   active,
   onClose,
   onOpenProduct,
+  onNewProduct,
   onOpenLookup,
 }: {
   /** Вкладка видима: только она загружает и обновляет таблицу. */
   active: boolean;
   onClose: () => void;
   onOpenProduct: (product: Product) => void;
+  /** Открыть карточку нового товара отдельной вкладкой. */
+  onNewProduct: () => void;
   /** Открыть окно подбора отдельной вкладкой рабочей области. */
   onOpenLookup: (title: string, content: (close: () => void) => ReactNode) => void;
 }) {
@@ -433,6 +436,8 @@ export default function ProductsScreen({
   // «Грязная» форма: условия меняли, но «Поиск» или «Сброс» не нажимали.
   const [dirty, setDirty] = useState(saved?.dirty ?? false);
   const [exitAsk, setExitAsk] = useState(false);
+  // Перезагрузка списка после удаления товара.
+  const [refreshKey, setRefreshKey] = useState(0);
   const nextKeyRef = useRef(1);
   const columnsRef = useRef<HTMLDivElement>(null);
 
@@ -522,7 +527,7 @@ export default function ProductsScreen({
     return () => {
       cancelled = true;
     };
-  }, [active, applied, limit, offset, sort]);
+  }, [active, applied, limit, offset, sort, refreshKey]);
 
   useEffect(() => {
     if (!columnsOpen) return;
@@ -650,30 +655,28 @@ export default function ProductsScreen({
     setOffset(offset + limit);
   }
 
-  function explainStub(action: StubAction) {
-    if (action === "new") {
+  async function handleDeleteSelected() {
+    if (!selectedProduct) {
+      setNotice({ tone: "warn", text: "«Удалить»: сначала выберите строку в таблице результатов." });
+      return;
+    }
+    if (!window.confirm(`Удалить товар «${productLabel(selectedProduct)}»?`)) return;
+    try {
+      await deleteProduct(selectedProduct.prd_id);
+      setNotice({ tone: "info", text: `Товар «${productLabel(selectedProduct)}» удалён.` });
+      setSelectedId(null);
+      setRefreshKey((key) => key + 1);
+    } catch (err) {
       setNotice({
-        tone: "info",
-        text: "«Новый»: создание товара в wms-web недоступно — база LV_MERIDIAN используется только для чтения.",
+        tone: "error",
+        text: errorText(err, "Не удалось удалить товар"),
       });
-    } else if (action === "edit") {
-      setNotice(
-        selectedProduct
-          ? {
-              tone: "info",
-              text: `«Изменить»: изменение товара «${productLabel(selectedProduct)}» недоступно — только чтение.`,
-            }
-          : { tone: "warn", text: "«Изменить»: сначала выберите строку в таблице результатов." }
-      );
-    } else if (action === "delete") {
-      setNotice(
-        selectedProduct
-          ? {
-              tone: "info",
-              text: `«Удалить»: удаление товара «${productLabel(selectedProduct)}» недоступно — только чтение.`,
-            }
-          : { tone: "warn", text: "«Удалить»: сначала выберите строку в таблице результатов." }
-      );
+    }
+  }
+
+  function explainStub(action: StubAction) {
+    if (action === "edit") {
+      setNotice({ tone: "warn", text: "«Изменить»: сначала выберите строку в таблице результатов." });
     } else if (action === "print") {
       setNotice({
         tone: "info",
@@ -1514,7 +1517,7 @@ export default function ProductsScreen({
           <ResetIcon />
           <span>Сброс</span>
         </button>
-        <button type="button" className="ps-tool" onClick={() => explainStub("new")}>
+        <button type="button" className="ps-tool" onClick={onNewProduct}>
           <NewIcon />
           <span>Новый</span>
         </button>
@@ -1529,7 +1532,7 @@ export default function ProductsScreen({
           <EditIcon />
           <span>Изменить</span>
         </button>
-        <button type="button" className="ps-tool" onClick={() => explainStub("delete")}>
+        <button type="button" className="ps-tool" onClick={handleDeleteSelected}>
           <DeleteIcon />
           <span>Удалить</span>
         </button>

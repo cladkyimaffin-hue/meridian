@@ -44,3 +44,31 @@ def get_categories_with_form_right(
     params = [security_code, *category_ids, bit, bit]
     rows = conn.cursor().execute(sql, *params).fetchall()
     return {r[0] for r in rows}
+
+
+def get_readable_forms(conn, usr_id: int) -> list[str]:
+    """Коды форм (frm_SecurityCode), на которые пользователь имеет чтение.
+
+    Один запрос вместо запроса на каждую форму. Правило то же, что в
+    `has_form_right`: право есть, только если его дают все категории
+    пользователя. Пользователь без категорий — пустой список.
+    """
+    category_ids = get_user_category_ids(conn, usr_id)
+    if not category_ids:
+        return []
+    placeholders = ",".join("?" for _ in category_ids)
+    bit = RIGHT_BITS["select"]
+    sql = (
+        "SELECT ucr.ucr_CategoryID, f.frm_SecurityCode "
+        "FROM dbo.LV_UserCategoryFormRights ucr "
+        "JOIN dbo.LV_Form f ON f.frm_ID = ucr.ucr_FormID "
+        f"WHERE ucr.ucr_CategoryID IN ({placeholders}) "
+        "AND (ucr.ucr_AccessRight & ?) = ?"
+    )
+    rows = conn.cursor().execute(sql, *category_ids, bit, bit).fetchall()
+    allowed_by_code: dict[str, set[int]] = {}
+    for category_id, code in rows:
+        if not code:
+            continue
+        allowed_by_code.setdefault(code, set()).add(category_id)
+    return sorted(code for code, cats in allowed_by_code.items() if cats >= category_ids)

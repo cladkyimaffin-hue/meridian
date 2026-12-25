@@ -11,6 +11,7 @@ from __future__ import annotations
 from app.repositories.rights_repo import (
     RIGHT_BITS,
     get_categories_with_form_right,
+    get_readable_forms,
     get_user_category_ids,
 )
 
@@ -22,3 +23,8 @@ def has_form_right(conn, usr_id: int, security_code: str, action: str) -> bool:
         return False
     allowed_categories = get_categories_with_form_right(conn, user_categories, security_code, bit)
     return user_categories == allowed_categories
+
+
+def readable_forms(conn, usr_id: int) -> list[str]:
+    """Все коды форм, доступные пользователю на чтение (для меню)."""
+    return get_readable_forms(conn, usr_id)

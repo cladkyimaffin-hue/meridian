@@ -55,8 +55,36 @@ const MENU: MenuEntry[] = [
   },
 ];
 
+// Пункт меню -> код формы LV_Form.frm_SecurityCode (право чтения).
+// Пункты без отдельной формы (домен, выход, «Подключиться к серверу»)
+// видны всегда. Соответствие «Приход» — Receipt, «Расход» — Order,
+// «Отчеты» — DocumentReports, «Супервизор ресурсов» — TaskMonitor взято по
+// смыслу формы вендора: INFERRED, запись в docs/UI_CHECKLIST.md.
+const MENU_RIGHTS: Record<string, string> = {
+  "Настройки системы": "SystemParameters",
+  "Ячейки": "Location",
+  "Товар": "Product",
+  "Единицы измерения": "Units",
+  "Печать этикеток товара": "ProductLabels",
+  "Форматы штрих кодов": "PackTypes",
+  "Производственные спецификации (Компл.)": "ProductionSpecification",
+  "Товарный запас": "Stock",
+  "Приход": "Receipt",
+  "Расход": "Order",
+  "Задания": "Task",
+  "Отчеты": "DocumentReports",
+  "Супервизор ресурсов": "TaskMonitor",
+};
+
 function isAction(item: MenuAction | "separator"): item is MenuAction {
   return item !== "separator";
+}
+
+// forms = null — права ещё не пришли, показываем меню целиком.
+function isAllowed(label: string, forms: string[] | null): boolean {
+  if (!forms) return true;
+  const code = MENU_RIGHTS[label];
+  return !code || forms.includes(code);
 }
 
 export default function Shell({
@@ -66,6 +94,7 @@ export default function Shell({
   onLogout,
   onOpenServer,
   serverHost,
+  forms,
   children,
 }: {
   user: LoginResponse | null;
@@ -74,6 +103,7 @@ export default function Shell({
   onLogout: () => void;
   onOpenServer: () => void;
   serverHost: string;
+  forms: string[] | null;
   children: ReactNode;
 }) {
   const [openMenu, setOpenMenu] = useState<string | null>(null);
@@ -125,6 +155,20 @@ export default function Shell({
     onSelectItem(item.label);
   }
 
+  // Пункты меню без права чтения на форму убираем; меню, где не осталось
+  // пунктов, тоже убираем (разделители при этом не нужны).
+  const visibleMenu: MenuEntry[] = [];
+  for (const entry of MENU) {
+    if (entry.kind === "item") {
+      if (isAllowed(entry.label, forms)) visibleMenu.push(entry);
+      continue;
+    }
+    const items = entry.items.filter(
+      (item) => item !== "separator" && isAllowed(item.label, forms)
+    );
+    if (items.length > 0) visibleMenu.push({ ...entry, items });
+  }
+
   return (
     <div className="shell">
       <div className="shell__accent" aria-hidden="true" />
@@ -133,7 +177,7 @@ export default function Shell({
         <span className="shell__title">Меридиан</span>
       </header>
       <nav className="shell__menu" aria-label="Главное меню" ref={menuBarRef}>
-        {MENU.map((entry) => {
+        {visibleMenu.map((entry) => {
           if (entry.kind === "item") {
             const isActive = activeItem === entry.label;
             return (

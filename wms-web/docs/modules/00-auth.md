@@ -38,7 +38,8 @@ usr_Password = Base64_с_багом( AES-256-CBC_Encrypt( UTF8(пароль), ke
 * Категории пользователя — `LV_UserRoles.uro_CategoryID` (представление `V_UserRoleInfo`).
 * Право на форму/действие — `LV_UserCategoryFormRights.ucr_AccessRight` по коду формы `LV_Form.frm_SecurityCode` (представления `V_UserRights`/`V_FormUserRights`): биты (подтверждены определением `V_UserRights`, `VERIFIED`) — 1 чтение, 2 добавление, 4 изменение, 8 удаление, 16 печать, 32 экспорт.
 * Deny by default: если подходящей записи прав нет — отказ. **Уточнено дословно** (текст чата, не придумано): если у пользователя несколько категорий, право даётся только если **каждая** категория имеет разрешающую запись для этой формы и этого действия — наличие хотя бы одной категории без разрешения (включая отсутствие записи) запрещает действие целиком. Пользователь без единой категории — отказ. `VERIFIED 2026-12-13`: реализовано в `app/services/rights_service.py` (`has_form_right`), проверено на реальном администраторе (`usr_ID=10`, категория 1).
-* Доступ к складским комплексам — `COM_LSUserAccess`/`V_LSUserAccess` (`lua_UserID`, `lua_LogisticSiteID`). **Не реализовано** (следующий шаг); `usr_AllLSLED` («все площадки») в `LV_Users` пока не учтён в коде.
+* Доступ к складским комплексам — `COM_LSUserAccess`/`V_LSUserAccess` (`lua_UserID`, `lua_LogisticSiteID`). **Реализовано 2026-12-25**: `GET /api/auth/login-options?login=…` отдаёт языки (`LV_Languages`, язык базы по умолчанию первым) и комплексы пользователя (`COM_LogisticSite`; при `usr_AllLSLED = 1` — все), выбор повторно проверяется при входе (`services/auth_service.resolve_login_choice`) и хранится в `WMS_WEB.dbo.Sessions` (`language_id`, `logistic_site_id`).
+* Права для меню: `GET /api/auth/forms` отдаёт коды форм с правом чтения одним запросом (то же правило пересечения категорий).
 * Backend проверяет права при каждом запросе и не доверяет тому, что прислал браузер: ID пользователя, роль, код безопасности, выбранная площадка — всё проверяется заново на сервере. С 2026-12-14 `GET /api/auth/rights` берёт `usr_id` из сессии (`Depends(get_current_usr_id)`), параметр запроса убран.
 
 ## Первый экран (MVP, read-only)
@@ -50,7 +51,7 @@ usr_Password = Base64_с_багом( AES-256-CBC_Encrypt( UTF8(пароль), ke
 * `UNKNOWN`: защита от перебора пароля (лимит попыток, задержка, блокировка) — не реализована, нужно решение до того, как `wms-web` увидит кто-то кроме администратора.
 * Схема сессии решена 2026-12-14: серверная сессия в `WMS_WEB.dbo.Sessions` + HttpOnly cookie `wms_session` (см. выше); открытым остаётся восстановление входа в UI после перезагрузки страницы и очистка истёкших строк.
 * `UNKNOWN`: как клиент вендора использует `usr_IdleTimeLimit`/`usr_IdleTimeoutAction` — повторять ли то же поведение тайм-аута сессии в `wms-web`.
-* `UNKNOWN`: связь складского комплекса (`usr_LogisticSiteID`, `usr_AllLSLED`) с содержимым формы входа — что именно подставляется в выпадающий список.
+* ~~`UNKNOWN`: связь складского комплекса (`usr_LogisticSiteID`, `usr_AllLSLED`) с содержимым формы входа~~ — закрыто 2026-12-25: список даёт `COM_LSUserAccess` (`usr_AllLSLED = 1` — все `COM_LogisticSite`), по умолчанию `usr_LogisticSiteID`, язык — `usr_LanguageID` (при пустом — `lan_DefaultLed`).
 
 ## Связанные файлы
 

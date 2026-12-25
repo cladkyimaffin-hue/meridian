@@ -4,6 +4,22 @@
 export interface LoginResponse {
   usr_id: number;
   usr_login: string;
+  language_id?: number | null;
+  logistic_site_id?: number | null;
+}
+
+// Что показать в списках «Язык» и «Складской комплекс» до ввода пароля.
+export interface LoginOption {
+  id: number;
+  name: string;
+  code?: string | null;
+}
+
+export interface LoginOptions {
+  languages: LoginOption[];
+  sites: LoginOption[];
+  language_id: number | null;
+  logistic_site_id: number | null;
 }
 
 export interface Product {
@@ -420,15 +436,41 @@ async function parseErrorDetail(response: Response): Promise<string> {
   return `Ошибка сервера (${response.status})`;
 }
 
-export async function login(loginValue: string, password: string): Promise<LoginResponse> {
+export async function login(
+  loginValue: string,
+  password: string,
+  languageId: number | null = null,
+  logisticSiteId: number | null = null
+): Promise<LoginResponse> {
   const response = await fetch("/api/auth/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     credentials: "include",
-    body: JSON.stringify({ login: loginValue, password }),
+    body: JSON.stringify({
+      login: loginValue,
+      password,
+      language_id: languageId,
+      logistic_site_id: logisticSiteId,
+    }),
   });
   if (!response.ok) throw new Error(await parseErrorDetail(response));
   return response.json();
+}
+
+// Списки языка и комплекса для введённого логина (форма входа).
+export async function fetchLoginOptions(loginValue: string): Promise<LoginOptions> {
+  const params = new URLSearchParams({ login: loginValue });
+  const response = await fetch(`/api/auth/login-options?${params}`, { credentials: "include" });
+  if (!response.ok) throw new Error(await parseErrorDetail(response));
+  return response.json();
+}
+
+// Коды форм с правом чтения: по ним главное окно убирает пункты меню.
+export async function fetchReadableForms(): Promise<string[]> {
+  const response = await fetch("/api/auth/forms", { credentials: "include" });
+  if (!response.ok) throw new Error(await parseErrorDetail(response));
+  const body = (await response.json()) as { forms?: unknown };
+  return Array.isArray(body.forms) ? body.forms.filter((code): code is string => typeof code === "string") : [];
 }
 
 // Окно «Подключиться к серверу»: список серверов задан на backend окружением.

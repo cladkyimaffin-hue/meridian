@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { fetchMe, fetchServerState, logout, type LoginResponse } from "./api";
+import { fetchMe, fetchReadableForms, fetchServerState, logout, type LoginResponse } from "./api";
 import LoginDialog from "./LoginDialog";
 import ProductCardScreen from "./ProductCardScreen";
 import ProductsScreen from "./ProductsScreen";
@@ -87,6 +87,8 @@ export default function App() {
   const [activeTabId, setActiveTabId] = useState<string | null>(workspace.activeTabId);
   const [serverOpen, setServerOpen] = useState(false);
   const [serverHost, setServerHost] = useState("");
+  // Коды форм с правом чтения; null — ещё не загружены (меню целиком).
+  const [forms, setForms] = useState<string[] | null>(null);
 
   useEffect(() => {
     if (!user) return;
@@ -110,6 +112,25 @@ export default function App() {
       cancelled = true;
     };
   }, []);
+
+  // Права на формы: по ним Shell убирает пункты меню, которые не разрешены.
+  useEffect(() => {
+    if (!user) {
+      setForms(null);
+      return;
+    }
+    let cancelled = false;
+    fetchReadableForms()
+      .then((codes) => {
+        if (!cancelled) setForms(codes);
+      })
+      .catch(() => {
+        if (!cancelled) setForms(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
 
   // IP сервера для строки состояния.
   useEffect(() => {
@@ -289,6 +310,7 @@ export default function App() {
         onLogout={handleLogout}
         onOpenServer={() => setServerOpen(true)}
         serverHost={serverHost}
+        forms={forms}
       >
         {user && (
           <Workspace

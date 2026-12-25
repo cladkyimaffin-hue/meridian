@@ -1,22 +1,61 @@
-import { useState, type FormEvent } from "react";
-import { login, rememberLogin, rememberedLogin, type LoginResponse } from "./api";
+import { useEffect, useState, type FormEvent } from "react";
+import {
+  fetchLoginOptions,
+  login,
+  rememberLogin,
+  rememberedLogin,
+  type LoginOptions,
+  type LoginResponse,
+} from "./api";
 import Logo from "./Logo";
 
 // Окно входа по образцу клиента (docs/modules/00-shell-login.md).
-// Работают только «Имя пользователя» и «Пароль»; «Домен», «Язык» и
-// «Складской комплекс» — неинтерактивные заглушки.
+// «Язык» и «Складской комплекс» заполняются по имени пользователя: сервер
+// отдаёт языки и только те комплексы, что разрешены этому логину
+// (GET /api/auth/login-options). «Домен» — по-прежнему заглушка.
 export default function LoginDialog({ onSuccess }: { onSuccess: (user: LoginResponse) => void }) {
   const [loginValue, setLoginValue] = useState(() => rememberedLogin());
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [options, setOptions] = useState<LoginOptions | null>(null);
+  const [languageId, setLanguageId] = useState<number | null>(null);
+  const [siteId, setSiteId] = useState<number | null>(null);
+
+  // Списки грузим после паузы в наборе логина: без запроса на каждую букву.
+  useEffect(() => {
+    const name = loginValue.trim();
+    if (!name) {
+      setOptions(null);
+      setLanguageId(null);
+      setSiteId(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      fetchLoginOptions(name)
+        .then((next) => {
+          if (cancelled) return;
+          setOptions(next);
+          setLanguageId(next.language_id);
+          setSiteId(next.logistic_site_id);
+        })
+        .catch(() => {
+          if (!cancelled) setOptions(null);
+        });
+    }, 400);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [loginValue]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
     setBusy(true);
     try {
-      const user = await login(loginValue, password);
+      const user = await login(loginValue, password, languageId, siteId);
       rememberLogin(loginValue);
       setPassword("");
       onSuccess(user);
@@ -31,7 +70,13 @@ export default function LoginDialog({ onSuccess }: { onSuccess: (user: LoginResp
     setLoginValue("");
     setPassword("");
     setError(null);
+    setOptions(null);
+    setLanguageId(null);
+    setSiteId(null);
   }
+
+  const languages = options?.languages ?? [];
+  const sites = options?.sites ?? [];
 
   return (
     <div className="login-overlay">
@@ -54,8 +99,18 @@ export default function LoginDialog({ onSuccess }: { onSuccess: (user: LoginResp
 
           <label className="login-field">
             <span>Язык</span>
-            <select disabled defaultValue="ru" aria-label="Язык">
-              <option value="ru">РУССКИЙ</option>
+            <select
+              value={languageId ?? ""}
+              onChange={(e) => setLanguageId(e.target.value ? Number(e.target.value) : null)}
+              disabled={busy || languages.length === 0}
+              aria-label="Язык"
+            >
+              {languages.length === 0 && <option value="">{"\u00a0"}</option>}
+              {languages.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
             </select>
           </label>
 
@@ -74,8 +129,18 @@ export default function LoginDialog({ onSuccess }: { onSuccess: (user: LoginResp
 
           <label className="login-field">
             <span>Складской комплекс</span>
-            <select disabled defaultValue="" aria-label="Складской комплекс">
-              <option value="">{"\u00a0"}</option>
+            <select
+              value={siteId ?? ""}
+              onChange={(e) => setSiteId(e.target.value ? Number(e.target.value) : null)}
+              disabled={busy || sites.length < 2}
+              aria-label="Складской комплекс"
+            >
+              {sites.length === 0 && <option value="">{"\u00a0"}</option>}
+              {sites.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.code ? `${item.code} - ${item.name}` : item.name}
+                </option>
+              ))}
             </select>
           </label>
 

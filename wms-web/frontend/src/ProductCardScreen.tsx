@@ -202,6 +202,7 @@ export default function ProductCardScreen({
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
+  const [noChangesAsk, setNoChangesAsk] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [selectedUnitId, setSelectedUnitId] = useState<number | null>(null);
   // unitDialog: null — формы нет; 0 — новая единица; >0 — редактирование itu_ID.
@@ -445,6 +446,15 @@ export default function ProductCardScreen({
   }
 
   async function handleSave() {
+    if (!detail) return;
+    if (!dirty) {
+      setNoChangesAsk(true);
+      return;
+    }
+    await performSave();
+  }
+
+  async function performSave() {
     if (!detail) return;
     if (detail.general.prd_id <= 0) {
       const code = (detail.general.primary_code ?? "").trim();
@@ -1790,6 +1800,54 @@ export default function ProductCardScreen({
           onClose={() => setUnitDialog(null)}
           onSaved={handleUnitSaved}
         />
+      )}
+
+      {noChangesAsk && (
+        <div className="ps-modal">
+          <div
+            className="ps-modal__dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="pc-nochanges-title"
+          >
+            <div className="ps-modal__title" id="pc-nochanges-title">
+              Изменений не было
+            </div>
+            <p className="ps-modal__text">
+              Запись не менялась. Сохранить без изменений или выйти?
+            </p>
+            <div className="ps-modal__actions">
+              <button
+                type="button"
+                className="ps-modal__button ps-modal__button--yes"
+                onClick={() => {
+                  setNoChangesAsk(false);
+                  void performSave();
+                }}
+              >
+                Сохранить
+              </button>
+              <button
+                type="button"
+                className="ps-modal__button"
+                onClick={() => {
+                  setNoChangesAsk(false);
+                  onClose();
+                }}
+              >
+                Выйти
+              </button>
+              <button
+                type="button"
+                className="ps-modal__button"
+                autoFocus
+                onClick={() => setNoChangesAsk(false)}
+              >
+                Отмена
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </section>
   );

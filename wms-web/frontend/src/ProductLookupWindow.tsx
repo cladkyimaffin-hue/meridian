@@ -206,7 +206,12 @@ export default function ProductLookupWindow({
                         role="treeitem"
                         tabIndex={0}
                         title={option.label}
-                        onClick={() => pickValue(attribute.id, option.value)}
+                        onClick={(event) => {
+                          // Двойной щелчок не должен снимать только что
+                          // выбранное условие (второй click идёт с detail=2).
+                          if (event.detail > 1) return;
+                          pickValue(attribute.id, option.value);
+                        }}
                         onKeyDown={(event) => {
                           if (event.key === "Enter" || event.key === " ") {
                             event.preventDefault();

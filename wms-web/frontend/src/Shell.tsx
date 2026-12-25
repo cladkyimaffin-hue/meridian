@@ -55,12 +55,13 @@ const MENU: MenuEntry[] = [
   },
 ];
 
-// Пункт меню -> код формы LV_Form.frm_SecurityCode (право чтения).
+// Пункт меню -> код(ы) формы LV_Form.frm_SecurityCode (право чтения).
 // Пункты без отдельной формы (домен, выход, «Подключиться к серверу»)
-// видны всегда. Соответствие «Приход» — Receipt, «Расход» — Order,
-// «Отчеты» — DocumentReports, «Супервизор ресурсов» — TaskMonitor взято по
-// смыслу формы вендора: INFERRED, запись в docs/UI_CHECKLIST.md.
-const MENU_RIGHTS: Record<string, string> = {
+// видны всегда. Остальные сверены по LV_Form и русским LV_Messages 2026-12-25:
+// «Отчеты» — любая форма группы Reports («Отчеты»), «Супервизор ресурсов» —
+// WFS (форма 146, группа GRP_WFS «Супервизор ресурсов»).
+// Подробности — docs/UI_CHECKLIST.md.
+const MENU_RIGHTS: Record<string, string | string[]> = {
   "Настройки системы": "SystemParameters",
   "Ячейки": "Location",
   "Товар": "Product",
@@ -72,8 +73,20 @@ const MENU_RIGHTS: Record<string, string> = {
   "Приход": "Receipt",
   "Расход": "Order",
   "Задания": "Task",
-  "Отчеты": "DocumentReports",
-  "Супервизор ресурсов": "TaskMonitor",
+  // Группа LV_Form.frm_GroupMessageCode = 'Reports' («Отчеты»).
+  "Отчеты": [
+    "RPT_LocationBalance",
+    "RPT_EmployeeProductivity",
+    "RPT_Inventory",
+    "RPT_ItemBalance",
+    "RPT_ItemOrders",
+    "RPT_LocationViolations",
+    "RPT_LogStock",
+    "RPT_PickingTasksPerDay",
+    "RPT_SafetyStock",
+    "RPT_Replenishment",
+  ],
+  "Супервизор ресурсов": "WFS",
 };
 
 function isAction(item: MenuAction | "separator"): item is MenuAction {
@@ -84,7 +97,9 @@ function isAction(item: MenuAction | "separator"): item is MenuAction {
 function isAllowed(label: string, forms: string[] | null): boolean {
   if (!forms) return true;
   const code = MENU_RIGHTS[label];
-  return !code || forms.includes(code);
+  if (!code) return true;
+  const codes = Array.isArray(code) ? code : [code];
+  return codes.some((form) => forms.includes(form));
 }
 
 export default function Shell({

@@ -68,3 +68,14 @@ def get_usr_id(conn, session_id: str) -> int | None:
 
 def delete_session(conn, session_id: str) -> None:
     conn.cursor().execute("DELETE FROM dbo.Sessions WHERE session_id = ?", session_id)
+
+
+def delete_expired_sessions(conn) -> int:
+    """Удаляет истёкшие строки сессии, возвращает число удалённых.
+
+    Запуск: ``python -m app.tools.cleanup_sessions`` (в контейнере — см.
+    docs/COMMANDS.md). Активные сессии не трогает.
+    """
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM dbo.Sessions WHERE expires_at <= SYSUTCDATETIME()")
+    return cursor.rowcount

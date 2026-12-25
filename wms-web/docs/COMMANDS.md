@@ -42,6 +42,21 @@ uvicorn app.main:create_app --factory --reload --port 8000
 
 Статус: тесты и запуск проверены на сервере (`VERIFIED 2026-12-21`: 33 passed; backend работает в контейнере `wms-web-backend`).
 
+## Очистка истёкших сессий
+
+Строки `WMS_WEB.dbo.Sessions` с истёкшим сроком сами не удаляются. Очистка — одна
+команда на сервере; запускать вручную или по cron. Скрипт:
+`backend/app/tools/cleanup_sessions.py`, SQL — `delete_expired_sessions` в
+`backend/app/repositories/sessions_repo.py`.
+
+```bash
+# [W] удалить истёкшие строки и напечатать их число; активные сессии не трогает
+docker exec wms-web-backend python -m app.tools.cleanup_sessions
+
+# [W] то же по cron каждый час (пример строки crontab на сервере)
+17 * * * * docker exec wms-web-backend python -m app.tools.cleanup_sessions >> /var/log/wms-web-cleanup.log 2>&1
+```
+
 ## Деплой
 
 На сервере (`/opt/wms-web/`) проверено 2026-12-21: `docker compose config -q`, затем `docker compose up -d --force-recreate --no-build backend wms-web-caddy`; HTTPS-сертификат лежит в `/opt/wms-web/certs/` вне репозитория (как сгенерировать самоподписанный — см. `deploy/Caddyfile.example`).

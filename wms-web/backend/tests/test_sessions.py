@@ -4,6 +4,7 @@ import re
 from app.repositories.sessions_repo import (
     Session,
     create_session,
+    delete_expired_sessions,
     delete_session,
     get_session,
     get_usr_id,
@@ -14,6 +15,7 @@ class _FakeCursor:
     def __init__(self, store):
         self._store = store
         self._last_params = None
+        self.rowcount = 0
 
     def execute(self, sql, *params):
         self._last_params = (sql, params)
@@ -21,8 +23,16 @@ class _FakeCursor:
             session_id, usr_id, expires_at, server_host, language_id, site_id = params
             self._store[session_id] = (usr_id, expires_at, server_host, language_id, site_id)
         elif sql.startswith("DELETE"):
-            (session_id,) = params
-            self._store.pop(session_id, None)
+            if params:
+                (session_id,) = params
+                self._store.pop(session_id, None)
+                self.rowcount = 1
+            else:
+                now = datetime.datetime.now(datetime.timezone.utc)
+                expired = [key for key, row in self._store.items() if row[1] <= now]
+                for key in expired:
+                    del self._store[key]
+                self.rowcount = len(expired)
         return self
 
     def fetchone(self):
@@ -88,6 +98,21 @@ def test_session_stores_language_and_site():
         conn, usr_id=10, ttl_seconds=3600, language_id=4, logistic_site_id=2
     )
     assert get_session(conn, session_id) == Session(10, None, 4, 2)
+
+
+def test_delete_expired_sessions_removes_only_expired():
+    conn = _FakeConn()
+    live = create_session(conn, usr_id=10, ttl_seconds=3600)
+    dead = create_session(conn, usr_id=10, ttl_seconds=-1)
+    assert delete_expired_sessions(conn) == 1
+    assert get_usr_id(conn, live) == 10
+    assert get_usr_id(conn, dead) is None
+
+
+def test_delete_expired_sessions_none_expired():
+    conn = _FakeConn()
+    create_session(conn, usr_id=10, ttl_seconds=3600)
+    assert delete_expired_sessions(conn) == 0
 
 
 def test_delete_session_invalidates_it():

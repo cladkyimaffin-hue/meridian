@@ -1,6 +1,8 @@
 """Pydantic-схемы экрана «Товар - Поиск»: список товаров, фильтры, справочники."""
 from __future__ import annotations
 
+from typing import Annotated
+
 from pydantic import BaseModel, Field
 
 
@@ -63,6 +65,13 @@ class ProductDictionaries(BaseModel):
     product_attributes: list[ProductAttributeDictionary]
     stock_attributes: list[DictionaryOption]
     barcode_types: list[DictionaryOption]
+    unit_types: list[DictionaryOption]
+    dimensions: list[DictionaryOption]
+    unit_use_levels: list[DictionaryOption]
+    geometries: list[DictionaryOption]
+    length_units: list[DictionaryOption]
+    volume_units: list[DictionaryOption]
+    weight_units: list[DictionaryOption]
 
 
 class SupplierOut(BaseModel):
@@ -79,6 +88,34 @@ class SupplierListResponse(BaseModel):
     limit: int
     offset: int
     total: int
+
+
+class SupplierAttributeOut(BaseModel):
+    """Строка значений на вкладке «Атрибуты» окна «Поставщики - Поиск»
+    (LV_SupplierAttributesValues)."""
+
+    id: int
+    attribute_id: int
+    code: str | None
+    name: str | None
+    value: str | None = None
+
+
+class SupplierAttributeOptionOut(BaseModel):
+    """Элемент списка «Название атрибута» (словарь LV_SupplierAttributes)."""
+
+    id: int
+    code: str | None
+    name: str | None
+
+
+class SupplierAttributeCodeOut(BaseModel):
+    """Элемент списка «Код» атрибута поставщика
+    (LV_SupplierAttributeList + LV_AttributeListValue, язык 4)."""
+
+    id: int
+    code: str | None
+    value: str | None
 
 
 class DepositorOut(BaseModel):
@@ -198,6 +235,8 @@ class ProductUnitRow(BaseModel):
     label: str | None
     use_level: str | None
     is_minimum: bool
+    parent_id: int | None = None
+    parent_quantity: float | None = None
 
 
 class ProductAttributeRow(BaseModel):
@@ -269,11 +308,12 @@ class ProductSaveLSRow(BaseModel):
     """Строка вкладки «Дополнительно» (складской комплекс) при сохранении."""
 
     id: int = Field(ge=1)
+    logistic_site_id: int | None = Field(default=None, ge=1)
     track_serial: bool = False
     sn_top_pack: bool = False
     sn_per_sscc: bool = False
     safety_stock: float | None = None
-    retention_percent: float | None = None
+    retention_percent: float | None = Field(default=None, ge=-999.999, le=999.999)
     ship_price: float | None = None
     reorder_review_period: int | None = None
     po_lead_time: int | None = None
@@ -331,7 +371,7 @@ class ProductSaveRequest(BaseModel):
     description: str | None = Field(default=None, max_length=256)
     short_description: str | None = Field(default=None, max_length=50)
     item_type_id: int | None = Field(default=None, ge=1)
-    template_id: int | None = Field(default=None, ge=1)
+    template_flag: bool = False
     inactive: bool = False
     lot_controlled: bool = False
     variant_controlled: bool = False
@@ -349,9 +389,10 @@ class ProductSaveRequest(BaseModel):
     try_put_in_picking_sector: bool = False
     merge_dif_alt_qty: bool = False
     lot_formula: str | None = Field(default=None, max_length=128)
+    lot_last_seq_ref_val: str | None = Field(default=None, max_length=64)
     validation: str | None = Field(default=None, max_length=4000)
     use_local_validation: bool = False
-    owners: list[int] = Field(default_factory=list)
+    owners: list[Annotated[int, Field(ge=1)]] = Field(default_factory=list)
     ls_rows: list[ProductSaveLSRow] = Field(default_factory=list)
     attributes: list[ProductSaveAttributeRow] = Field(default_factory=list)
     stock_attributes: list[ProductSaveStockAttributeRow] = Field(default_factory=list)
@@ -359,9 +400,19 @@ class ProductSaveRequest(BaseModel):
 
 
 class ProductCreateRequest(ProductSaveRequest):
-    """Создание товара: к полям сохранения добавляется код товара."""
+    """Создание товара: к полям сохранения добавляется обязательный код товара.
+
+    Строки складских комплексов сервер создаёт сам — по одной на каждый
+    комплекс; `ls_rows` из тела не используются. Единицы измерения создаются
+    отдельными запросами /products/{id}/units (форма 013).
+    """
 
     primary_code: str = Field(min_length=1, max_length=40)
+    # create-only (011): шаблон задаётся только при создании, в UPDATE не пишется.
+    template_id: int | None = Field(default=None, ge=1)
+    # Как в оригинальном клиенте и во всех строках базы (VERIFIED 2026-12-25):
+    # «Не резервировать на контроль качества» по умолчанию отмечен.
+    allocate_qc_stock: bool = True
 
 
 class ProductDetailResponse(BaseModel):
@@ -378,3 +429,115 @@ class ProductDetailResponse(BaseModel):
     suppliers: list[ProductSupplierRow]
     bonds: list[ProductBondRow]
     substitutes: list[ProductSubstituteRow]
+
+
+# --- «Единицы измерения - Управление» (013): карточка единицы товара ---
+
+# Границы числовых колонок: itu_Var*Limit / itu_ExceedOrderLimit — numeric(18,3),
+# ipt_Length/Width/Height/Volume/DeadWeight/NetWeight — numeric(19,6),
+# iph_Quantity — numeric(18,6) (columns.csv, VERIFIED 2026-12-24).
+_LIMIT_18_3 = 999999999999999.999
+_PACK_19_6 = 9999999999999.999999
+_QTY_18_6 = 999999999999.999999
+
+
+class ProductUnitGeneral(BaseModel):
+    itu_id: int
+    unit_id: int | None
+    unit: str | None
+    use_level_id: int | None
+    use_level: str | None
+    alternate_stock: bool
+    is_minimum: bool
+    is_ship: bool
+    is_order_default: bool
+    is_receiving_default: bool
+    is_balance: bool
+    is_porder_default: bool
+    is_min_receiving: bool
+    is_input: bool
+
+
+class ProductUnitExtra(BaseModel):
+    pick_whole: bool
+    pick_from_stock: bool
+    qty_not_defaulted: bool
+    stock_control: bool
+    var_upper_limit: float | None
+    var_lower_limit: float | None
+    var_percent: bool
+    use_as_net_weight: bool
+    variable_dead_weight: bool
+    exceed_order_limit: float | None
+
+
+class ProductUnitPackType(BaseModel):
+    """Вкладка «Параметры типа упаковки» + поля упаковки вкладки «Общие
+    сведения» (LV_ItemPackType, одна строка на единицу товара)."""
+
+    container: bool = False
+    sscc_code: int | None = None
+    stowage_factor: int | None = None
+    length: float | None = Field(default=None, ge=0, le=_PACK_19_6)
+    width: float | None = Field(default=None, ge=0, le=_PACK_19_6)
+    height: float | None = Field(default=None, ge=0, le=_PACK_19_6)
+    length_unit_id: int | None = Field(default=None, ge=1)
+    volume: float | None = Field(default=None, ge=0, le=_PACK_19_6)
+    volume_unit_id: int | None = Field(default=None, ge=1)
+    geometry_id: int | None = Field(default=None, ge=1)
+    empty_dimensions: bool = False
+    dead_weight: float | None = Field(default=None, ge=0, le=_PACK_19_6)
+    net_weight: float | None = Field(default=None, ge=0, le=_PACK_19_6)
+    weight_unit_id: int | None = Field(default=None, ge=1)
+
+
+class ProductUnitHierarchyRow(BaseModel):
+    id: int
+    child_item_unit_id: int | None
+    child: str | None
+    quantity: float | None
+    layers: int | None
+
+
+class ProductUnitHierarchySaveRow(BaseModel):
+    """Строка «Иерархия типов упаковки»: 1 коробка = quantity единиц товара."""
+
+    child_item_unit_id: int = Field(ge=1)
+    quantity: float = Field(gt=0, le=_QTY_18_6)
+    layers: int | None = Field(default=None, ge=1)
+
+
+class ProductUnitDetailResponse(BaseModel):
+    general: ProductUnitGeneral
+    extra: ProductUnitExtra
+    pack_type: ProductUnitPackType
+    hierarchy: list[ProductUnitHierarchyRow]
+
+
+class ProductUnitSaveRequest(BaseModel):
+    """Создание/сохранение единицы товара одной транзакцией:
+    LV_ItemUnit + LV_ItemPackType + LV_ItemPackTypeHierarchy (013)."""
+
+    unit_id: int = Field(ge=1)
+    use_level_id: int = Field(ge=1)
+    alternate_stock: bool = False
+    is_minimum: bool = False
+    is_ship: bool = False
+    is_order_default: bool = False
+    is_receiving_default: bool = False
+    is_balance: bool = False
+    is_porder_default: bool = False
+    is_min_receiving: bool = False
+    is_input: bool = False
+    pick_whole: bool = False
+    pick_from_stock: bool = False
+    qty_not_defaulted: bool = False
+    stock_control: bool = False
+    var_upper_limit: float | None = Field(default=None, ge=-_LIMIT_18_3, le=_LIMIT_18_3)
+    var_lower_limit: float | None = Field(default=None, ge=-_LIMIT_18_3, le=_LIMIT_18_3)
+    var_percent: bool = False
+    use_as_net_weight: bool = False
+    variable_dead_weight: bool = False
+    exceed_order_limit: float | None = Field(default=None, ge=-_LIMIT_18_3, le=_LIMIT_18_3)
+    pack_type: ProductUnitPackType = Field(default_factory=ProductUnitPackType)
+    hierarchy: list[ProductUnitHierarchySaveRow] = Field(default_factory=list)

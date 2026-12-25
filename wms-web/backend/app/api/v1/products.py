@@ -15,7 +15,7 @@ import logging
 from collections.abc import Iterator
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from pydantic import BaseModel, ValidationError
 
 from app.core.db import connect, connect_write
@@ -30,13 +30,22 @@ from app.repositories.products_repo import (
     count_products,
     count_suppliers,
     count_units,
+    create_product as create_product_row,
+    create_product_unit as create_product_unit_row,
+    delete_product as delete_product_row,
+    delete_product_unit as delete_product_unit_row,
     get_product_detail,
+    get_product_unit,
     list_depositors,
     list_dictionaries,
     list_products,
+    list_supplier_attribute_codes,
+    list_supplier_attribute_options,
+    list_supplier_attributes,
     list_suppliers,
     list_units,
     save_product as save_product_row,
+    save_product_unit as save_product_unit_row,
 )
 from app.schemas.products import (
     AttributeFilter,
@@ -46,7 +55,12 @@ from app.schemas.products import (
     ProductDictionaries,
     ProductListResponse,
     ProductSaveRequest,
+    ProductUnitDetailResponse,
+    ProductUnitSaveRequest,
     StockAttributeFilter,
+    SupplierAttributeCodeOut,
+    SupplierAttributeOptionOut,
+    SupplierAttributeOut,
     SupplierListResponse,
     UnitListResponse,
 )
@@ -209,14 +223,64 @@ def get_product_dictionaries(conn=Depends(get_product_conn)) -> ProductDictionar
 def get_product_suppliers(
     q: str | None = Query(None, max_length=100),
     depositor_id: int | None = Query(None, ge=1),
+    code: str | None = Query(None, max_length=50),
+    description: str | None = Query(None, max_length=100),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     conn=Depends(get_product_conn),
 ) -> SupplierListResponse:
     query = _clean(q)
-    total = count_suppliers(conn, query, depositor_id)
-    items = list_suppliers(conn, limit=limit, q=query, depositor_id=depositor_id, offset=offset)
+    code_query = _clean(code)
+    description_query = _clean(description)
+    total = count_suppliers(conn, query, depositor_id, code_query, description_query)
+    items = list_suppliers(
+        conn,
+        limit=limit,
+        q=query,
+        depositor_id=depositor_id,
+        offset=offset,
+        code=code_query,
+        description=description_query,
+    )
     return SupplierListResponse(items=items, limit=limit, offset=offset, total=total)
+
+
+@router.get(
+    "/products/suppliers/{supplier_id}/attributes",
+    response_model=list[SupplierAttributeOut],
+)
+def get_product_supplier_attributes(
+    supplier_id: int = Path(ge=1),
+    conn=Depends(get_product_conn),
+) -> list[SupplierAttributeOut]:
+    """Вкладка «Атрибуты» окна «Поставщики - Поиск» (только чтение):
+    строки значений атрибутов выбранного поставщика."""
+    return list_supplier_attributes(conn, supplier_id)
+
+
+@router.get(
+    "/products/supplier-attribute-options",
+    response_model=list[SupplierAttributeOptionOut],
+)
+def get_product_supplier_attribute_options(
+    conn=Depends(get_product_conn),
+) -> list[SupplierAttributeOptionOut]:
+    """Словарь атрибутов поставщика для списка «Название атрибута»
+    вкладки «Атрибуты» окна «Поставщики - Поиск»."""
+    return list_supplier_attribute_options(conn)
+
+
+@router.get(
+    "/products/supplier-attribute-codes",
+    response_model=list[SupplierAttributeCodeOut],
+)
+def get_product_supplier_attribute_codes(
+    attribute_id: int = Query(ge=1),
+    conn=Depends(get_product_conn),
+) -> list[SupplierAttributeCodeOut]:
+    """Список «Код» выбранного атрибута поставщика для колонки «Код»
+    вкладки «Атрибуты» окна «Поставщики - Поиск» (только чтение)."""
+    return list_supplier_attribute_codes(conn, attribute_id)
 
 
 @router.get("/products/depositors", response_model=DepositorListResponse)
@@ -239,6 +303,9 @@ def get_product_depositors(
 def get_product_units(
     q: str | None = Query(None, max_length=100),
     code: str | None = Query(None, max_length=50),
+    description: str | None = Query(None, max_length=100),
+    type_id: int | None = Query(None, ge=1),
+    dimension_id: int | None = Query(None, ge=1),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     conn=Depends(get_product_conn),
@@ -246,8 +313,18 @@ def get_product_units(
     """Справочник единиц измерения (окно «Единица - Поиск»)."""
     query = _clean(q)
     code_query = _clean(code)
-    total = count_units(conn, query, code_query)
-    items = list_units(conn, limit=limit, offset=offset, q=query, code=code_query)
+    description_query = _clean(description)
+    total = count_units(conn, query, code_query, description_query, type_id, dimension_id)
+    items = list_units(
+        conn,
+        limit=limit,
+        offset=offset,
+        q=query,
+        code=code_query,
+        description=description_query,
+        type_id=type_id,
+        dimension_id=dimension_id,
+    )
     return UnitListResponse(items=items, limit=limit, offset=offset, total=total)
 
 
@@ -265,19 +342,36 @@ def get_product(product_id: int, conn=Depends(get_product_conn)) -> ProductDetai
 # --- Запись карточки ---
 #
 # 2026-12-23 администратор разрешил прямую запись в тестовую LV_MERIDIAN.
-# Сохранение карточки идёт одной транзакцией учётной записью MSSQL_WRITE_USER;
-# создание и удаление товара пока не реализованы (501).
-
-_NOT_IMPLEMENTED = (
-    "Операция не реализована: создание и удаление товара не входят в задачу "
-    "«Товар - Управление», глава 1."
-)
+# Карточка сохраняется одной транзакцией учётной записью MSSQL_WRITE_USER.
+# 2026-12-24 администратор выбрал расширение прав на таблицы единиц измерения
+# (LV_ItemUnit, LV_ItemUnitConversion, LV_ItemPackType, LV_ItemPackTypeHierarchy,
+# LV_ItemUnitPacking) и реализацию создания/удаления товара (docs/DECISIONS.md).
 
 
-@router.post("/products", status_code=501)
-def create_product(payload: ProductCreateRequest) -> None:
-    """Создание товара: отказ 501, операция не реализована."""
-    raise HTTPException(status_code=501, detail=_NOT_IMPLEMENTED)
+@router.post("/products", status_code=201, response_model=ProductDetailResponse)
+def create_product(
+    payload: ProductCreateRequest,
+    usr_id: int = Depends(get_current_usr_id),
+) -> ProductDetailResponse:
+    """Создание товара одной транзакцией; ответ — карточка нового товара."""
+    try:
+        conn = connect_write(current_settings())
+    except RuntimeError:
+        raise HTTPException(status_code=503, detail="сервис недоступен")
+    try:
+        if not has_form_right(conn, usr_id, "Product", "insert"):
+            raise HTTPException(status_code=403, detail="нет права на создание товара")
+        try:
+            new_id = create_product_row(conn, payload)
+        except ProductSaveConflict as err:
+            raise HTTPException(status_code=409, detail=str(err))
+        except Exception:
+            logger.exception("Не удалось создать товар")
+            raise HTTPException(status_code=500, detail="Не удалось создать товар")
+        data = get_product_detail(conn, new_id)
+    finally:
+        conn.close()
+    return ProductDetailResponse(**data)
 
 
 @router.put("/products/{product_id}", response_model=ProductDetailResponse)
@@ -313,9 +407,154 @@ def save_product(
     return ProductDetailResponse(**data)
 
 
-@router.delete("/products/{product_id}", status_code=501)
-def delete_product(product_id: int) -> None:
-    """Удаление товара: отказ 501, операция не реализована."""
+@router.delete("/products/{product_id}", status_code=204)
+def delete_product(
+    product_id: int,
+    usr_id: int = Depends(get_current_usr_id),
+) -> None:
+    """Удаление товара одной транзакцией; товар в использовании — 409."""
     if product_id < 1:
         raise HTTPException(status_code=422, detail="Некорректный идентификатор товара")
-    raise HTTPException(status_code=501, detail=_NOT_IMPLEMENTED)
+    try:
+        conn = connect_write(current_settings())
+    except RuntimeError:
+        raise HTTPException(status_code=503, detail="сервис недоступен")
+    try:
+        if not has_form_right(conn, usr_id, "Product", "delete"):
+            raise HTTPException(status_code=403, detail="нет права на удаление товара")
+        try:
+            deleted = delete_product_row(conn, product_id)
+        except ProductSaveConflict as err:
+            raise HTTPException(status_code=409, detail=str(err))
+        except Exception:
+            logger.exception("Не удалось удалить товар prd_ID=%s", product_id)
+            raise HTTPException(status_code=500, detail="Не удалось удалить товар")
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Товар не найден")
+    finally:
+        conn.close()
+
+
+# --- «Единицы измерения - Управление» (013): единицы товара ---
+
+
+@router.get(
+    "/products/{product_id}/units/{unit_id}", response_model=ProductUnitDetailResponse
+)
+def get_product_unit_card(
+    product_id: int,
+    unit_id: int,
+    conn=Depends(get_product_conn),
+) -> ProductUnitDetailResponse:
+    """Карточка единицы товара (три вкладки формы 013)."""
+    if product_id < 1 or unit_id < 1:
+        raise HTTPException(status_code=422, detail="Некорректный идентификатор")
+    data = get_product_unit(conn, product_id, unit_id)
+    if data is None:
+        raise HTTPException(status_code=404, detail="Единица товара не найдена")
+    return ProductUnitDetailResponse(**data)
+
+
+@router.post(
+    "/products/{product_id}/units",
+    status_code=201,
+    response_model=ProductUnitDetailResponse,
+)
+def create_product_unit(
+    product_id: int,
+    payload: ProductUnitSaveRequest,
+    usr_id: int = Depends(get_current_usr_id),
+) -> ProductUnitDetailResponse:
+    """Создание единицы товара одной транзакцией (LV_ItemUnit + тип упаковки
+    + иерархия)."""
+    if product_id < 1:
+        raise HTTPException(status_code=422, detail="Некорректный идентификатор товара")
+    try:
+        conn = connect_write(current_settings())
+    except RuntimeError:
+        raise HTTPException(status_code=503, detail="сервис недоступен")
+    try:
+        if not has_form_right(conn, usr_id, "Product", "insert"):
+            raise HTTPException(status_code=403, detail="нет права на создание единицы товара")
+        try:
+            new_id = create_product_unit_row(conn, product_id, payload)
+        except ProductSaveConflict as err:
+            raise HTTPException(status_code=409, detail=str(err))
+        except Exception:
+            logger.exception("Не удалось создать единицу товара prd_ID=%s", product_id)
+            raise HTTPException(status_code=500, detail="Не удалось создать единицу товара")
+        if new_id is None:
+            raise HTTPException(status_code=404, detail="Товар не найден")
+        data = get_product_unit(conn, product_id, new_id)
+    finally:
+        conn.close()
+    return ProductUnitDetailResponse(**data)
+
+
+@router.put(
+    "/products/{product_id}/units/{unit_id}", response_model=ProductUnitDetailResponse
+)
+def save_product_unit(
+    product_id: int,
+    unit_id: int,
+    payload: ProductUnitSaveRequest,
+    usr_id: int = Depends(get_current_usr_id),
+) -> ProductUnitDetailResponse:
+    """Сохранение единицы товара одной транзакцией."""
+    if product_id < 1 or unit_id < 1:
+        raise HTTPException(status_code=422, detail="Некорректный идентификатор")
+    try:
+        conn = connect_write(current_settings())
+    except RuntimeError:
+        raise HTTPException(status_code=503, detail="сервис недоступен")
+    try:
+        if not has_form_right(conn, usr_id, "Product", "update"):
+            raise HTTPException(
+                status_code=403, detail="нет права на изменение единицы товара"
+            )
+        try:
+            saved = save_product_unit_row(conn, product_id, unit_id, payload)
+        except ProductSaveConflict as err:
+            raise HTTPException(status_code=409, detail=str(err))
+        except Exception:
+            logger.exception(
+                "Не удалось сохранить единицу товара itu_ID=%s", unit_id
+            )
+            raise HTTPException(status_code=500, detail="Не удалось сохранить единицу товара")
+        if not saved:
+            raise HTTPException(status_code=404, detail="Единица товара не найдена")
+        data = get_product_unit(conn, product_id, unit_id)
+    finally:
+        conn.close()
+    return ProductUnitDetailResponse(**data)
+
+
+@router.delete("/products/{product_id}/units/{unit_id}", status_code=204)
+def delete_product_unit(
+    product_id: int,
+    unit_id: int,
+    usr_id: int = Depends(get_current_usr_id),
+) -> None:
+    """Удаление единицы товара; единица в использовании — 409."""
+    if product_id < 1 or unit_id < 1:
+        raise HTTPException(status_code=422, detail="Некорректный идентификатор")
+    try:
+        conn = connect_write(current_settings())
+    except RuntimeError:
+        raise HTTPException(status_code=503, detail="сервис недоступен")
+    try:
+        if not has_form_right(conn, usr_id, "Product", "delete"):
+            raise HTTPException(
+                status_code=403, detail="нет права на удаление единицы товара"
+            )
+        try:
+            deleted = delete_product_unit_row(conn, product_id, unit_id)
+        except ProductSaveConflict as err:
+            raise HTTPException(status_code=409, detail=str(err))
+        except Exception:
+            logger.exception("Не удалось удалить единицу товара itu_ID=%s", unit_id)
+            raise HTTPException(status_code=500, detail="Не удалось удалить единицу товара")
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Единица товара не найдена")
+    finally:
+        conn.close()

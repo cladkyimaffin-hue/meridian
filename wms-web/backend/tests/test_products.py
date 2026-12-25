@@ -14,6 +14,7 @@ from app.repositories.products_repo import (
     get_product_detail,
     list_depositors,
     list_products,
+    list_supplier_attribute_codes,
     list_suppliers,
     list_units,
     order_by_clause,
@@ -342,6 +343,24 @@ def test_list_depositors_reads_company_address():
     ]
 
 
+def test_list_supplier_attribute_codes_joins_values():
+    conn = _FakeConn()
+    conn.cur.rows = [(7, "INN", "ИНН"), (8, "SITE", None)]
+    items = list_supplier_attribute_codes(conn, attribute_id=3)
+    sql = conn.cur.last_sql
+    assert "FROM dbo.LV_SupplierAttributeList sul" in sql
+    assert (
+        "LEFT JOIN dbo.LV_AttributeListValue alv "
+        "ON alv.all_SplAttrListID = sul.sul_ID AND alv.all_LanguageID = 4" in sql
+    )
+    assert "WHERE sul.sul_AttributeID = ?" in sql
+    assert conn.cur.last_params == (3,)
+    assert items == [
+        {"id": 7, "code": "INN", "value": "ИНН"},
+        {"id": 8, "code": "SITE", "value": None},
+    ]
+
+
 def test_list_units_reads_type_and_dimension():
     conn = _FakeConn()
     conn.cur.rows = [(5, "PCS", "Штука", "шт", 1, "Количество", 2, "Объём", 1.0, 0)]
@@ -369,6 +388,74 @@ def test_count_depositors_and_units_use_same_conditions():
     assert count_units(conn, code="PCS") == 3
     assert "u.unt_Code LIKE ?" in conn.cur.last_sql
     assert conn.cur.last_params == ("PCS%",)
+
+
+def test_list_units_filters_by_description_type_and_dimension():
+    conn = _FakeConn()
+    conn.cur.rows = [(5, "PCS", "Штука", "шт", 1, "Количество", 2, "Объём", 1.0, 0)]
+    list_units(conn, limit=10, code="PC", description="шт", type_id=1, dimension_id=2)
+    sql = conn.cur.last_sql
+    assert "u.unt_Code LIKE ?" in sql
+    assert "ul.untl_Description LIKE ?" in sql
+    assert "u.unt_TypeID = ?" in sql
+    assert "u.unt_DimensionID = ?" in sql
+    assert conn.cur.last_params == ("PC%", "%шт%", 1, 2, 0, 10)
+
+
+def test_list_dictionaries_includes_unit_types_and_dimensions():
+    from app.repositories.products_repo import list_dictionaries
+
+    class _DictCursor:
+        def __init__(self):
+            self.calls = []
+            self.rows = []
+
+        def execute(self, sql, *params):
+            self.calls.append(sql)
+            if "LV_UnitType" in sql or "LV_Dimension" in sql:
+                self.rows = [(1, 1, "Основная единица"), (2, 2, "Дистанция")]
+            elif "LV_ItemUnitUseLevel" in sql:
+                self.rows = [(1, "OnStockPackType", "Иерархия типов упаковки")]
+            elif "LV_Geometry" in sql:
+                self.rows = [(1, "GEO_RECTANGLE", "Прямоугольный")]
+            elif "FROM dbo.LV_Unit u" in sql:
+                self.rows = [(1, "mm", "Миллиметр", 1), (5, "PCS", "Штука", 6)]
+            elif "LV_ProductTemplate" in sql:
+                self.rows = [(2, "1"), (1, "AGRO")]
+            else:
+                self.rows = []
+            return self
+
+        def fetchall(self):
+            return self.rows
+
+        def fetchone(self):
+            return self.rows[0] if self.rows else None
+
+    class _DictConn:
+        def __init__(self, cursor):
+            self.cur = cursor
+
+        def cursor(self):
+            return self.cur
+
+    cur = _DictCursor()
+    result = list_dictionaries(_DictConn(cur))
+    assert [entry["id"] for entry in result["unit_types"]] == [1, 2]
+    assert [entry["label"] for entry in result["unit_types"]] == ["Основная единица", "Дистанция"]
+    assert [entry["id"] for entry in result["dimensions"]] == [1, 2]
+    assert any("LV_UnitType ut" in sql for sql in cur.calls)
+    assert any("LV_Dimension dm" in sql for sql in cur.calls)
+    assert result["unit_use_levels"] == [
+        {"id": 1, "label": "Иерархия типов упаковки"}
+    ]
+    assert result["geometries"] == [{"id": 1, "label": "Прямоугольный"}]
+    assert result["length_units"] == [{"id": 1, "label": "Миллиметр"}]
+    assert result["volume_units"] == [] and result["weight_units"] == []
+    assert [entry["id"] for entry in result["units"]] == [1, 5]
+    assert result["templates"] == [{"id": 2, "label": "1"}, {"id": 1, "label": "AGRO"}]
+    tpl_sql = next(sql for sql in cur.calls if "LV_ProductTemplate" in sql)
+    assert "ORDER BY ptn_Description, ptn_ID" in tpl_sql  # алфавит как в оригинале
 
 
 class _DetailCursor:
@@ -462,19 +549,147 @@ def test_count_suppliers_without_and_with_query():
     assert conn.cur.last_params == ("%SPL%", "%SPL%", "%SPL%")
 
 
-def test_product_create_and_delete_return_501():
-    """Создание и удаление товара не входят в задачу: отказ 501."""
-    from app.api.v1.products import create_product, delete_product
+def test_create_product_inserts_card_and_commits():
+    """Создание пишет товар, язык, владельцев и LS по комплексам одним commit."""
+    from app.repositories.products_repo import create_product
     from app.schemas.products import ProductCreateRequest
 
-    with pytest.raises(HTTPException) as create_err:
-        create_product(ProductCreateRequest(primary_code="NEW-1"))
-    assert create_err.value.status_code == 501
-    assert "не реализована" in create_err.value.detail
+    conn = _SaveConn((0,))
+    payload = ProductCreateRequest(
+        primary_code="NEW-1", description="Новый товар", owners=[14, 14]
+    )
+    assert create_product(conn, payload) == 1
+    assert conn.committed is True
+    assert conn.rolled_back is False
+    sql_text = " ".join(sql for sql, _ in conn.cur.statements)
+    assert "INSERT INTO dbo.LV_Product (" in sql_text
+    assert "INSERT INTO dbo.LV_ProductLang" in sql_text
+    assert "INSERT INTO dbo.LV_ProductLS" in sql_text
+    card_insert = next(
+        params
+        for sql, params in conn.cur.statements
+        if sql.startswith("INSERT INTO dbo.LV_Product (")
+    )
+    assert card_insert[-2] is None  # шаблон не выбран — prd_TemplateID NULL
+    assert payload.allocate_qc_stock is True  # default как в оригинале (2026-12-25)
+    owner_inserts = [
+        params
+        for sql, params in conn.cur.statements
+        if sql.startswith("INSERT INTO dbo.LV_ProductDepositor")
+    ]
+    assert len(owner_inserts) == 1  # дубли владельцев схлопываются
+    ls_inserts = [
+        params
+        for sql, params in conn.cur.statements
+        if sql.startswith("INSERT INTO dbo.LV_ProductLS")
+    ]
+    assert len(ls_inserts) == 1 and ls_inserts[0][2] == 2  # по комплексу из базы
 
-    with pytest.raises(HTTPException) as delete_err:
-        delete_product(5)
-    assert delete_err.value.status_code == 501
+
+def test_create_product_rejects_duplicate_code():
+    from app.repositories.products_repo import ProductSaveConflict, create_product
+    from app.schemas.products import ProductCreateRequest
+
+    class _DupCursor(_SaveCursor):
+        def fetchone(self):
+            return (1,)
+
+    conn = _SaveConn((0,))
+    conn.cur = _DupCursor((0,))
+    with pytest.raises(ProductSaveConflict):
+        create_product(conn, ProductCreateRequest(primary_code="DUP"))
+    assert conn.rolled_back is True
+    assert conn.committed is False
+
+
+def test_create_product_writes_template_id():
+    """Выбранный шаблон пишется в prd_TemplateID при создании (create-only 011)."""
+    from app.repositories.products_repo import create_product
+    from app.schemas.products import ProductCreateRequest
+
+    conn = _SaveConn((0,))
+    payload = ProductCreateRequest(primary_code="NEW-T", template_id=3)
+    assert create_product(conn, payload) == 1
+    assert any(
+        "FROM dbo.LV_ProductTemplate WHERE ptn_ID" in sql and params == (3,)
+        for sql, params in conn.cur.statements
+    )
+    card_insert = next(
+        params
+        for sql, params in conn.cur.statements
+        if sql.startswith("INSERT INTO dbo.LV_Product (")
+    )
+    assert card_insert[-2] == 3
+    assert conn.committed is True
+
+
+def test_create_product_rejects_unknown_template():
+    from app.repositories.products_repo import ProductSaveConflict, create_product
+    from app.schemas.products import ProductCreateRequest
+
+    class _NoTplCursor(_SaveCursor):
+        def fetchone(self):
+            if "FROM dbo.LV_ProductTemplate WHERE ptn_ID" in self.last_sql:
+                return None
+            return super().fetchone()
+
+    conn = _SaveConn((0,))
+    conn.cur = _NoTplCursor((0,))
+    with pytest.raises(ProductSaveConflict):
+        create_product(conn, ProductCreateRequest(primary_code="NEW-X", template_id=999))
+    assert conn.rolled_back is True
+    assert conn.committed is False
+
+
+def test_delete_product_removes_card_and_units():
+    """Удаление снимает карточку и единицы после проверок ссылок."""
+    from app.repositories.products_repo import delete_product
+
+    conn = _SaveConn((5,))
+    assert delete_product(conn, 5) is True
+    assert conn.committed is True
+    assert conn.rolled_back is False
+    sql_text = " ".join(sql for sql, _ in conn.cur.statements)
+    assert "SELECT TOP 1 1 FROM dbo.LV_Stock WHERE stk_ProductID = ?" in sql_text
+    for table in (
+        "LV_ProductLang",
+        "LV_ProductLS",
+        "LV_ItemPackTypeHierarchy",
+        "LV_ItemPackType",
+        "LV_ItemUnitPacking",
+        "LV_ItemUnitConversion",
+        "LV_ItemUnit",
+        "LV_Product",
+    ):
+        assert f"DELETE FROM dbo.{table}" in sql_text
+
+
+def test_delete_product_missing_returns_false():
+    from app.repositories.products_repo import delete_product
+
+    conn = _SaveConn(None)
+    assert delete_product(conn, 999) is False
+    assert conn.rolled_back is True
+    assert conn.committed is False
+
+
+def test_delete_product_in_use_conflicts():
+    """Товар с остатками не удаляется: страж ссылок даёт 409."""
+    from app.repositories.products_repo import ProductSaveConflict, delete_product
+
+    class _UsedCursor(_SaveCursor):
+        def fetchone(self):
+            if "FROM dbo.LV_Stock " in self.last_sql:
+                return (1,)
+            return super().fetchone()
+
+    conn = _SaveConn((5,))
+    conn.cur = _UsedCursor((5,))
+    with pytest.raises(ProductSaveConflict):
+        delete_product(conn, 5)
+    assert conn.rolled_back is True
+    assert conn.committed is False
+    assert not any(sql.startswith("DELETE") for sql, _ in conn.cur.statements)
 
 
 class _SaveCursor:
@@ -489,13 +704,17 @@ class _SaveCursor:
         return self
 
     def fetchone(self):
+        if "ISNULL(MAX(" in self.last_sql:
+            return (1,)
         if "FROM dbo.LV_Product WITH" in self.last_sql:
             return self.product_row
-        if "ISNULL(MAX(" in self.last_sql:
+        if "FROM dbo.LV_ProductTemplate WHERE ptn_ID" in self.last_sql:
             return (1,)
         return None
 
     def fetchall(self):
+        if "FROM dbo.COM_LogisticSite" in self.last_sql:
+            return [(2,)]
         return []
 
 
@@ -531,6 +750,7 @@ def test_save_product_commits_one_transaction():
     assert "UPDATE dbo.LV_Product SET" in sql_text
     assert "UPDATE dbo.LV_ProductLang" in sql_text
     assert "INSERT INTO dbo.LV_ProductDepositor" in sql_text
+    assert "prd_TemplateID" not in sql_text  # create-only: UPDATE шаблон не трогает
 
 
 def test_save_product_missing_returns_false():
@@ -566,6 +786,69 @@ def test_attribute_order_only_for_several_values():
     assert attribute_order({}, None, 3) is None
 
 
+def test_save_product_writes_template_flag_ref_val_and_site():
+    """E1–E3: prd_TemplateLED, prd_LotLastSeqRefVal, pls_LogisticSiteID пишутся."""
+    from app.repositories.products_repo import save_product
+    from app.schemas.products import ProductSaveLSRow, ProductSaveRequest
+
+    conn = _SaveConn((0,))
+    payload = ProductSaveRequest(
+        primary_code="PRDTEST004",
+        template_flag=True,
+        lot_last_seq_ref_val="100",
+        ls_rows=[ProductSaveLSRow(id=7, logistic_site_id=2, retention_percent=12.5)],
+    )
+    assert save_product(conn, 5, payload) is True
+    product_sql, product_params = next(
+        (sql, params)
+        for sql, params in conn.cur.statements
+        if sql.startswith("UPDATE dbo.LV_Product SET")
+    )
+    assert "prd_TemplateLED = ?" in product_sql
+    assert "prd_LotLastSeqRefVal = ?" in product_sql
+    assert "prd_TemplateID" not in product_sql  # create-only (011), при UPDATE не пишется
+    assert 1 in product_params and "100" in product_params
+    ls_sql, ls_params = next(
+        (sql, params)
+        for sql, params in conn.cur.statements
+        if sql.startswith("UPDATE dbo.LV_ProductLS SET")
+    )
+    assert "pls_LogisticSiteID = ?" in ls_sql
+    assert ls_params[0] == 2
+
+
+def test_save_product_rejects_inv_and_extra_inv_together():
+    """E6: «в учёте запаса» и «в расширенном учёте» одновременно — отказ (014)."""
+    from app.repositories.products_repo import ProductSaveConflict, save_product
+    from app.schemas.products import ProductSaveRequest, ProductSaveStockAttributeRow
+
+    conn = _SaveConn((0,))
+    payload = ProductSaveRequest(
+        stock_attributes=[
+            ProductSaveStockAttributeRow(
+                attribute_id=1, use_in_inv=True, use_in_extra_inv=True
+            )
+        ]
+    )
+    with pytest.raises(ProductSaveConflict):
+        save_product(conn, 5, payload)
+    assert conn.rolled_back is True
+    assert conn.committed is False
+
+
+def test_save_request_rejects_zero_owner_and_overflow_retention():
+    """E5/E7: владелец 0 и процент вне numeric(6,3) отклоняются схемой."""
+    from pydantic import ValidationError
+
+    from app.schemas.products import ProductSaveLSRow, ProductSaveRequest
+
+    with pytest.raises(ValidationError):
+        ProductSaveRequest(owners=[0])
+    with pytest.raises(ValidationError):
+        ProductSaveLSRow(id=1, retention_percent=1000)
+    assert ProductSaveLSRow(id=1, retention_percent=999.999).retention_percent == 999.999
+
+
 def test_product_write_rejects_bad_id():
     from app.api.v1.products import delete_product, save_product
     from app.schemas.products import ProductSaveRequest
@@ -576,3 +859,382 @@ def test_product_write_rejects_bad_id():
     with pytest.raises(HTTPException) as delete_err:
         delete_product(0)
     assert delete_err.value.status_code == 422
+
+
+# --- «Единицы измерения - Управление» (013): CRUD единицы товара ---
+
+
+class _UnitCursor:
+    """Фейк под CRUD единиц: ответы fetchone/fetchall по фрагменту SQL."""
+
+    def __init__(self, responses=None):
+        self.responses = responses or {}
+        self.statements = []
+        self.last_sql = ""
+
+    def execute(self, sql, *params):
+        self.statements.append((sql, params))
+        self.last_sql = sql
+        return self
+
+    def _match(self):
+        for fragment, value in self.responses.items():
+            if fragment in self.last_sql:
+                return value
+        return None
+
+    def fetchone(self):
+        if "ISNULL(MAX(" in self.last_sql:
+            return (1,)
+        value = self._match()
+        return value[0] if isinstance(value, list) else value
+
+    def fetchall(self):
+        value = self._match()
+        return value if isinstance(value, list) else []
+
+
+class _UnitConn:
+    def __init__(self, responses=None):
+        self.cur = _UnitCursor(responses)
+        self.committed = False
+        self.rolled_back = False
+
+    def cursor(self):
+        return self.cur
+
+    def commit(self):
+        self.committed = True
+
+    def rollback(self):
+        self.rolled_back = True
+
+
+def _unit_responses(**overrides):
+    responses = {
+        "FROM dbo.LV_Product WITH": (0,),
+        "FROM dbo.LV_Unit WHERE unt_ID": (1,),
+        "FROM dbo.LV_ItemUnitUseLevel WHERE": (1,),
+        "SELECT COUNT(*) FROM dbo.LV_ItemUnit": (0,),
+        "FROM dbo.LV_ItemUnit WITH": (0,),
+        "SELECT 1 FROM dbo.LV_ItemUnit WHERE itu_ID = ? AND itu_ProductID": (1,),
+    }
+    responses.update(overrides)
+    return responses
+
+
+def test_create_product_unit_first_unit_becomes_minimum():
+    """Первая единица товара — минимальная; «держать на складе» гасится при
+    способе использования 1; создаётся строка типа упаковки."""
+    from app.repositories.products_repo import create_product_unit
+    from app.schemas.products import ProductUnitSaveRequest
+
+    conn = _UnitConn(_unit_responses())
+    payload = ProductUnitSaveRequest(
+        unit_id=5, use_level_id=1, alternate_stock=True, is_minimum=False
+    )
+    assert create_product_unit(conn, 5, payload) == 1
+    assert conn.committed is True and conn.rolled_back is False
+    insert_sql, insert_params = next(
+        (sql, params)
+        for sql, params in conn.cur.statements
+        if sql.startswith("INSERT INTO dbo.LV_ItemUnit (")
+    )
+    assert "itu_ConsumerUnitLED" in insert_sql
+    # порядок: itu_ID, itu_ProductID, itu_UnitID, itu_UseLevelID,
+    # itu_AlternateStockUnitLED, itu_ConsumerUnitLED, ...
+    assert insert_params[2] == 5 and insert_params[3] == 1
+    assert insert_params[4] == 0  # alternate_stock погашен при уровне 1
+    assert insert_params[5] == 1  # первая единица стала минимальной
+    assert any(
+        sql.startswith("INSERT INTO dbo.LV_ItemPackType (")
+        for sql, _ in conn.cur.statements
+    )
+
+
+def test_create_product_unit_duplicate_conflict():
+    from app.repositories.products_repo import ProductSaveConflict, create_product_unit
+    from app.schemas.products import ProductUnitSaveRequest
+
+    conn = _UnitConn(
+        _unit_responses(
+            **{
+                "SELECT 1 FROM dbo.LV_ItemUnit WHERE itu_ProductID = ? AND itu_UnitID": (1,),
+            }
+        )
+    )
+    with pytest.raises(ProductSaveConflict):
+        create_product_unit(conn, 5, ProductUnitSaveRequest(unit_id=5, use_level_id=1))
+    assert conn.rolled_back is True and conn.committed is False
+    assert not any(sql.startswith("INSERT") for sql, _ in conn.cur.statements)
+
+
+def test_create_product_unit_requires_minimum():
+    """Вторая единица без признака минимальной, когда минимальной нет — отказ."""
+    from app.repositories.products_repo import ProductSaveConflict, create_product_unit
+    from app.schemas.products import ProductUnitSaveRequest
+
+    conn = _UnitConn(
+        _unit_responses(**{"SELECT COUNT(*) FROM dbo.LV_ItemUnit": (2,)})
+    )
+    with pytest.raises(ProductSaveConflict):
+        create_product_unit(conn, 5, ProductUnitSaveRequest(unit_id=6, use_level_id=1))
+    assert conn.rolled_back is True
+
+
+def test_create_product_unit_minimum_clears_other_flags():
+    from app.repositories.products_repo import create_product_unit
+    from app.schemas.products import ProductUnitSaveRequest
+
+    conn = _UnitConn(
+        _unit_responses(**{"SELECT COUNT(*) FROM dbo.LV_ItemUnit": (2,)})
+    )
+    payload = ProductUnitSaveRequest(unit_id=6, use_level_id=1, is_minimum=True)
+    assert create_product_unit(conn, 5, payload) == 1
+    assert any(
+        sql.startswith("UPDATE dbo.LV_ItemUnit SET itu_ConsumerUnitLED = 0")
+        for sql, _ in conn.cur.statements
+    )
+
+
+def test_create_product_unit_hierarchy_foreign_child_conflicts():
+    from app.repositories.products_repo import ProductSaveConflict, create_product_unit
+    from app.schemas.products import (
+        ProductUnitHierarchySaveRow,
+        ProductUnitSaveRequest,
+    )
+
+    conn = _UnitConn(
+        _unit_responses(
+            **{"SELECT 1 FROM dbo.LV_ItemUnit WHERE itu_ID = ? AND itu_ProductID": None}
+        )
+    )
+    payload = ProductUnitSaveRequest(
+        unit_id=5,
+        use_level_id=1,
+        hierarchy=[ProductUnitHierarchySaveRow(child_item_unit_id=77, quantity=4)],
+    )
+    with pytest.raises(ProductSaveConflict):
+        create_product_unit(conn, 5, payload)
+    assert conn.rolled_back is True
+
+
+def test_create_product_unit_hierarchy_cycle_conflicts():
+    """Коробка — предок единицы: подъём по родителям находит цикл."""
+    from app.repositories.products_repo import ProductSaveConflict, create_product_unit
+    from app.schemas.products import (
+        ProductUnitHierarchySaveRow,
+        ProductUnitSaveRequest,
+    )
+
+    conn = _UnitConn(
+        _unit_responses(
+            **{"SELECT TOP 1 iph_ParentItemUnitID": (7,)},
+        )
+    )
+    payload = ProductUnitSaveRequest(
+        unit_id=5,
+        use_level_id=1,
+        hierarchy=[ProductUnitHierarchySaveRow(child_item_unit_id=7, quantity=4)],
+    )
+    with pytest.raises(ProductSaveConflict):
+        create_product_unit(conn, 5, payload)
+    assert conn.rolled_back is True
+
+
+def test_save_product_unit_updates_pack_and_hierarchy():
+    from app.repositories.products_repo import save_product_unit
+    from app.schemas.products import (
+        ProductUnitHierarchySaveRow,
+        ProductUnitPackType,
+        ProductUnitSaveRequest,
+    )
+
+    conn = _UnitConn(
+        _unit_responses(**{"SELECT TOP 1 ipt_ID": (3,)})
+    )
+    payload = ProductUnitSaveRequest(
+        unit_id=6,
+        use_level_id=1,
+        is_minimum=True,
+        pack_type=ProductUnitPackType(container=True, sscc_code=2, length=120),
+        hierarchy=[ProductUnitHierarchySaveRow(child_item_unit_id=7, quantity=4, layers=2)],
+    )
+    assert save_product_unit(conn, 5, 10, payload) is True
+    assert conn.committed is True and conn.rolled_back is False
+    sql_text = " ".join(sql for sql, _ in conn.cur.statements)
+    assert "UPDATE dbo.LV_ItemUnit SET" in sql_text
+    assert "UPDATE dbo.LV_ItemPackType SET" in sql_text
+    assert (
+        "DELETE FROM dbo.LV_ItemPackTypeHierarchy WHERE iph_ParentItemUnitID = ?"
+        in sql_text
+    )
+    hierarchy_inserts = [
+        params
+        for sql, params in conn.cur.statements
+        if sql.startswith("INSERT INTO dbo.LV_ItemPackTypeHierarchy")
+    ]
+    assert len(hierarchy_inserts) == 1
+    assert hierarchy_inserts[0][1:5] == (10, 7, 4, 2)
+
+
+def test_save_product_unit_missing_returns_false():
+    from app.repositories.products_repo import save_product_unit
+    from app.schemas.products import ProductUnitSaveRequest
+
+    conn = _UnitConn(_unit_responses(**{"FROM dbo.LV_ItemUnit WITH": None}))
+    assert (
+        save_product_unit(conn, 5, 999, ProductUnitSaveRequest(unit_id=5, use_level_id=1))
+        is False
+    )
+    assert conn.rolled_back is True and conn.committed is False
+
+
+def test_save_product_unit_cannot_drop_last_minimum():
+    from app.repositories.products_repo import ProductSaveConflict, save_product_unit
+    from app.schemas.products import ProductUnitSaveRequest
+
+    conn = _UnitConn(
+        _unit_responses(**{"SELECT COUNT(*) FROM dbo.LV_ItemUnit": (2,)})
+    )
+    payload = ProductUnitSaveRequest(unit_id=5, use_level_id=1, is_minimum=False)
+    with pytest.raises(ProductSaveConflict):
+        save_product_unit(conn, 5, 10, payload)
+    assert conn.rolled_back is True
+
+
+def test_delete_product_unit_removes_rows_after_guards():
+    from app.repositories.products_repo import delete_product_unit
+
+    conn = _UnitConn(_unit_responses())
+    assert delete_product_unit(conn, 5, 10) is True
+    assert conn.committed is True and conn.rolled_back is False
+    sql_text = " ".join(sql for sql, _ in conn.cur.statements)
+    assert "SELECT TOP 1 1 FROM dbo.LV_Stock WHERE stk_CUItemUnitID = ?" in sql_text
+    assert "SELECT TOP 1 1 FROM dbo.LV_ProductBarcode WHERE pbc_ItemUnitID = ?" in sql_text
+    assert "SELECT TOP 1 1 FROM dbo.LV_ProductLS WHERE pls_ReplItemUnitID = ?" in sql_text
+    for table in (
+        "LV_ItemPackTypeHierarchy",
+        "LV_ItemPackType",
+        "LV_ItemUnitPacking",
+        "LV_ItemUnit",
+    ):
+        assert f"DELETE FROM dbo.{table}" in sql_text
+
+
+def test_delete_product_unit_minimum_with_others_conflicts():
+    from app.repositories.products_repo import ProductSaveConflict, delete_product_unit
+
+    conn = _UnitConn(
+        _unit_responses(
+            **{
+                "FROM dbo.LV_ItemUnit WITH": (1,),
+                "SELECT COUNT(*) FROM dbo.LV_ItemUnit": (2,),
+            }
+        )
+    )
+    with pytest.raises(ProductSaveConflict):
+        delete_product_unit(conn, 5, 10)
+    assert conn.rolled_back is True
+    assert not any(sql.startswith("DELETE") for sql, _ in conn.cur.statements)
+
+
+def test_delete_product_unit_in_use_conflicts():
+    from app.repositories.products_repo import ProductSaveConflict, delete_product_unit
+
+    conn = _UnitConn(
+        _unit_responses(**{"SELECT TOP 1 1 FROM dbo.LV_Stock ": (1,)})
+    )
+    with pytest.raises(ProductSaveConflict):
+        delete_product_unit(conn, 5, 10)
+    assert conn.rolled_back is True
+    assert not any(sql.startswith("DELETE") for sql, _ in conn.cur.statements)
+
+
+def test_get_product_unit_maps_three_tabs():
+    from app.repositories.products_repo import get_product_unit
+
+    unit_row = (
+        10, 5, "PCS", "Штука", 1, "OnStockPackType", "Иерархия типов упаковки",
+        0, 1, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 1, 10.5, -2.5, 1, 0, 0, 3.0,
+    )
+    pack_row = (1, 2, 8, 120, 80, 100, 1, 0.96, 10, 1, 0, 5.5, 100, 9)
+    conn = _UnitConn(
+        {
+            "FROM dbo.LV_ItemUnit itu": unit_row,
+            "FROM dbo.LV_ItemPackType WHERE": pack_row,
+            "FROM dbo.LV_ItemPackTypeHierarchy h": [(1, 7, "PCS", "Штука", 4, 2)],
+        }
+    )
+    data = get_product_unit(conn, 5, 10)
+    assert data is not None
+    assert data["general"]["unit"] == "PCS - Штука"
+    assert data["general"]["use_level"] == "Иерархия типов упаковки"
+    assert data["general"]["is_minimum"] is True
+    assert data["extra"]["stock_control"] is True
+    assert data["extra"]["var_upper_limit"] == 10.5
+    assert data["extra"]["var_percent"] is True
+    assert data["extra"]["exceed_order_limit"] == 3.0
+    assert data["pack_type"]["container"] is True
+    assert data["pack_type"]["sscc_code"] == 2
+    assert data["pack_type"]["length_unit_id"] == 1
+    assert data["pack_type"]["weight_unit_id"] == 9
+    assert data["hierarchy"] == [
+        {"id": 1, "child_item_unit_id": 7, "child": "PCS - Штука", "quantity": 4, "layers": 2}
+    ]
+    assert all("SELECT *" not in sql for sql, _ in conn.cur.statements)
+
+
+def test_get_product_unit_missing_returns_none():
+    from app.repositories.products_repo import get_product_unit
+
+    conn = _UnitConn({})
+    assert get_product_unit(conn, 5, 999) is None
+
+
+def test_unit_save_request_bounds():
+    from pydantic import ValidationError
+
+    from app.schemas.products import (
+        ProductUnitHierarchySaveRow,
+        ProductUnitPackType,
+        ProductUnitSaveRequest,
+    )
+
+    with pytest.raises(ValidationError):
+        ProductUnitSaveRequest(unit_id=0, use_level_id=1)
+    with pytest.raises(ValidationError):
+        ProductUnitHierarchySaveRow(child_item_unit_id=7, quantity=0)
+    with pytest.raises(ValidationError):
+        ProductUnitSaveRequest(unit_id=5, use_level_id=1, var_upper_limit=1e16)
+    with pytest.raises(ValidationError):
+        ProductUnitPackType(length=1e14)
+    ok = ProductUnitSaveRequest(
+        unit_id=5,
+        use_level_id=1,
+        hierarchy=[ProductUnitHierarchySaveRow(child_item_unit_id=7, quantity=0.5)],
+    )
+    assert ok.hierarchy[0].quantity == 0.5
+    assert ok.pack_type.container is False
+
+
+def test_unit_api_rejects_bad_ids():
+    from app.api.v1.products import (
+        create_product_unit,
+        delete_product_unit,
+        get_product_unit_card,
+        save_product_unit,
+    )
+    from app.schemas.products import ProductUnitSaveRequest
+
+    payload = ProductUnitSaveRequest(unit_id=5, use_level_id=1)
+    for call, args in (
+        (get_product_unit_card, (0, 1)),
+        (create_product_unit, (0, payload)),
+        (save_product_unit, (1, 0, payload)),
+        (delete_product_unit, (1, 0)),
+    ):
+        with pytest.raises(HTTPException) as err:
+            call(*args)
+        assert err.value.status_code == 422

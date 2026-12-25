@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   createProduct,
   deleteProduct,
+  deleteProductUnit,
   fetchDictionaries,
   fetchProductDetail,
   saveProduct,
@@ -11,6 +12,7 @@ import {
   type ProductDetailExtra,
   type ProductDictionaries,
   type ProductSavePayload,
+  type ProductUnitRow,
 } from "./api";
 import {
   DeleteIcon,
@@ -20,6 +22,9 @@ import {
   PrintIcon,
   ResetIcon,
 } from "./ProductIcons";
+import { Field, Flag, SelectField, errorText, text, toInteger, toNumber } from "./CardFields";
+import ProductUnitForm from "./ProductUnitForm";
+import { Toast, ToastStack } from "./Toasts";
 
 type CardTab =
   | "general"
@@ -42,150 +47,17 @@ const CARD_TABS: Array<{ id: CardTab; label: string }> = [
   { id: "formula", label: "Формула" },
 ];
 
-function errorText(err: unknown, fallback: string): string {
-  return err instanceof Error ? err.message : fallback;
-}
-
-function text(value: string | number | null | undefined): string {
-  return value === null || value === undefined ? "" : String(value);
-}
-
-function toNumber(value: string): number | null {
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  const parsed = Number(trimmed.replace(",", "."));
-  return Number.isFinite(parsed) ? parsed : null;
+// pls_RetentionPercentage — numeric(6,3): границы типа, иначе ошибка БД.
+function toRetention(value: string): number | null {
+  const parsed = toNumber(value);
+  if (parsed === null) return null;
+  return Math.min(999.999, Math.max(-999.999, parsed));
 }
 
 // Поля карточки: статусы взяты из docs/…/AGENT-EDITABLE-vs-DISPLAY.md, глава 1.
 // edit / edit (FK) / edit (flag) / edit (таблица) — активные элементы ввода.
 // create-only, computed, readonly — только показ или disabled.
 // saving: PUT сохраняет карточку одной транзакцией (решение 2026-12-23).
-
-function Field({
-  label,
-  value,
-  onChange,
-  width,
-  disabled,
-  readOnly,
-  hint,
-}: {
-  label: string;
-  value: string | number | null | undefined;
-  onChange: (value: string) => void;
-  width?: number;
-  disabled?: boolean;
-  readOnly?: boolean;
-  hint?: string;
-}) {
-  return (
-    <label className="pc-field" style={width ? { width } : undefined} title={hint}>
-      <span className="ps-label">{label}</span>
-      <input
-        className="ps-input"
-        value={text(value)}
-        readOnly={readOnly}
-        disabled={disabled}
-        onChange={(event) => onChange(event.target.value)}
-      />
-    </label>
-  );
-}
-
-function NumberField({
-  label,
-  value,
-  onChange,
-  width,
-  disabled,
-  hint,
-}: {
-  label: string;
-  value: number | null | undefined;
-  onChange: (value: number | null) => void;
-  width?: number;
-  disabled?: boolean;
-  hint?: string;
-}) {
-  return (
-    <label className="pc-field" style={width ? { width } : undefined} title={hint}>
-      <span className="ps-label">{label}</span>
-      <input
-        className="ps-input"
-        type="number"
-        value={text(value)}
-        disabled={disabled}
-        onChange={(event) => onChange(toNumber(event.target.value))}
-      />
-    </label>
-  );
-}
-
-function SelectField({
-  label,
-  value,
-  options,
-  onChange,
-  width,
-  disabled,
-  emptyLabel = "—",
-  hint,
-}: {
-  label: string;
-  value: number | null | undefined;
-  options: DictionaryOption[];
-  onChange: (value: number | null) => void;
-  width?: number;
-  disabled?: boolean;
-  emptyLabel?: string;
-  hint?: string;
-}) {
-  return (
-    <label className="pc-field" style={width ? { width } : undefined} title={hint}>
-      <span className="ps-label">{label}</span>
-      <select
-        className="ps-input"
-        value={value === null || value === undefined ? "" : String(value)}
-        disabled={disabled}
-        onChange={(event) => onChange(event.target.value ? Number(event.target.value) : null)}
-      >
-        <option value="">{emptyLabel}</option>
-        {options.map((option) => (
-          <option key={option.id} value={option.id}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}
-
-function Flag({
-  label,
-  checked,
-  onChange,
-  disabled,
-  hint,
-}: {
-  label: string;
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-  disabled?: boolean;
-  hint?: string;
-}) {
-  return (
-    <label className="ps-check pc-flag" title={hint}>
-      <input
-        type="checkbox"
-        checked={checked}
-        disabled={disabled}
-        onChange={(event) => onChange(event.target.checked)}
-      />
-      <span>{label}</span>
-    </label>
-  );
-}
 
 function payloadFrom(detail: ProductDetail): ProductSavePayload {
   const g = detail.general;
@@ -195,7 +67,7 @@ function payloadFrom(detail: ProductDetail): ProductSavePayload {
     description: g.description,
     short_description: g.short_description,
     item_type_id: g.item_type_id,
-    template_id: g.template_id,
+    template_flag: g.template_flag,
     inactive: g.inactive,
     lot_controlled: g.lot_controlled,
     variant_controlled: g.variant_controlled,
@@ -213,11 +85,14 @@ function payloadFrom(detail: ProductDetail): ProductSavePayload {
     try_put_in_picking_sector: detail.extra.try_put_in_picking_sector,
     merge_dif_alt_qty: detail.extra.merge_dif_alt_qty,
     lot_formula: detail.formula.lot_formula,
+    lot_last_seq_ref_val: detail.formula.lot_last_seq_ref_val,
     validation: detail.validation.script,
     use_local_validation: detail.validation.use_local,
-    owners: detail.owners.map((owner) => owner.depositor_id),
+    // «—» у владельца даёт 0 — такой владелец не отправляется (FK на LV_Depositor).
+    owners: detail.owners.map((owner) => owner.depositor_id).filter((id) => id > 0),
     ls_rows: detail.ls_rows.map((row) => ({
       id: row.id,
+      logistic_site_id: row.logistic_site_id,
       track_serial: row.track_serial,
       sn_top_pack: row.sn_top_pack,
       sn_per_sscc: row.sn_per_sscc,
@@ -261,6 +136,58 @@ function payloadFrom(detail: ProductDetail): ProductSavePayload {
   };
 }
 
+// Пустая карточка для режима создания (productId <= 0): «Сохранить» создаёт
+// товар (POST), после успеха карточка становится обычной с настоящим prd_ID.
+function emptyDetail(): ProductDetail {
+  return {
+    general: {
+      prd_id: 0,
+      primary_code: null,
+      secondary_code: null,
+      description: null,
+      short_description: null,
+      inactive: false,
+      template_flag: false,
+      template_id: null,
+      product_template: null,
+      item_template: null,
+      item_type_id: null,
+      item_type: null,
+      packing_material: false,
+      bond: false,
+      allow_free_stock_attr: false,
+      lot_controlled: false,
+      variant_controlled: false,
+      var_code_generate: false,
+      variant_seq: null,
+      use_whole_unit: false,
+      use_ext_inv: false,
+      // Как в оригинале: у всех 15476 товаров базы prd_AllocateQCStockLED=1,
+      // default constraint в БД нет — отметка задаётся клиентом (2026-12-25).
+      allocate_qc_stock: true,
+      keep_kit_inv: false,
+      no_account_stock: false,
+    },
+    extra: {
+      keep_pick_tasks_in_su: false,
+      put_by_fifo: false,
+      try_put_in_picking_sector: false,
+      merge_dif_alt_qty: false,
+    },
+    formula: { lot_formula: null, lot_seq: null, lot_last_seq_ref_val: null },
+    validation: { script: null, use_local: false },
+    owners: [],
+    ls_rows: [],
+    units: [],
+    attributes: [],
+    stock_attributes: [],
+    barcodes: [],
+    suppliers: [],
+    bonds: [],
+    substitutes: [],
+  };
+}
+
 // Экран «Товар - Управление»: карточка товара с восемью вкладками.
 // Открывается двойным щелчком по строке поиска. Поля со статусом edit активны;
 // кнопка «Сохранить» пишет карточку одной транзакцией.
@@ -278,13 +205,24 @@ export default function ProductCardScreen({
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
+  const [noChangesAsk, setNoChangesAsk] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const [selectedUnitId, setSelectedUnitId] = useState<number | null>(null);
+  // unitDialog: null — формы нет; 0 — новая единица; >0 — редактирование itu_ID.
+  const [unitDialog, setUnitDialog] = useState<number | null>(null);
+  const [dirtyNotice, setDirtyNotice] = useState(false);
+
+  useEffect(() => {
+    setDirtyNotice(dirty);
+  }, [dirty]);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    Promise.all([fetchProductDetail(productId), fetchDictionaries()])
+    const cardPromise =
+      productId > 0 ? fetchProductDetail(productId) : Promise.resolve(emptyDetail());
+    Promise.all([cardPromise, fetchDictionaries()])
       .then(([card, dicts]) => {
         if (cancelled) return;
         setDetail(card);
@@ -384,17 +322,23 @@ export default function ProductCardScreen({
       setNotice("Справочник владельцев пуст");
       return;
     }
-    setDetail((current) => {
-      if (!current) return current;
-      const used = new Set(current.owners.map((owner) => owner.depositor_id));
-      const free = options.find((option) => !used.has(option.id)) ?? options[0];
-      const last = current.owners[current.owners.length - 1];
-      const nextId = (last?.id ?? 0) - 1;
-      return {
-        ...current,
-        owners: [...current.owners, { id: nextId, depositor_id: free.id, label: free.label }],
-      };
-    });
+    const used = new Set((detail?.owners ?? []).map((owner) => owner.depositor_id));
+    const free = options.find((option) => !used.has(option.id));
+    if (!free) {
+      setNotice("Все владельцы уже добавлены");
+      return;
+    }
+    setDetail((current) =>
+      current
+        ? {
+            ...current,
+            owners: [
+              ...current.owners,
+              { id: -Date.now(), depositor_id: free.id, label: free.label },
+            ],
+          }
+        : current
+    );
     setDirty(true);
   }
 
@@ -511,9 +455,30 @@ export default function ProductCardScreen({
 
   async function handleSave() {
     if (!detail) return;
+    if (!dirty) {
+      setNoChangesAsk(true);
+      return;
+    }
+    await performSave();
+  }
+
+  async function performSave() {
+    if (!detail) return;
     if (detail.general.prd_id <= 0) {
+      const code = (detail.general.primary_code ?? "").trim();
+      if (!code) {
+        setNotice("Укажите код товара — без него создание невозможно");
+        return;
+      }
       try {
-        await createProduct({ ...payloadFrom(detail), primary_code: detail.general.primary_code ?? "" });
+        const created = await createProduct({
+          ...payloadFrom(detail),
+          primary_code: code,
+          template_id: detail.general.template_id,
+        });
+        setDetail(created);
+        setNotice("Товар создан");
+        setDirty(false);
       } catch (err) {
         setNotice(errorText(err, "Не удалось создать товар"));
       }
@@ -531,9 +496,15 @@ export default function ProductCardScreen({
 
   async function handleDelete() {
     if (!detail) return;
+    if (detail.general.prd_id <= 0) {
+      onClose();
+      return;
+    }
+    const label = detail.general.primary_code ?? `#${detail.general.prd_id}`;
+    if (!window.confirm(`Удалить товар «${label}»?`)) return;
     try {
       await deleteProduct(detail.general.prd_id);
-      setNotice("Товар удалён");
+      onClose();
     } catch (err) {
       setNotice(errorText(err, "Не удалось удалить товар"));
     }
@@ -567,7 +538,7 @@ export default function ProductCardScreen({
             label="Шаблон товара"
             value={general.template_id}
             options={dictionaries?.templates ?? []}
-            disabled
+            disabled={general.prd_id > 0}
             hint="Используется только при создании записи"
             onChange={(value) => updateGeneral("template_id", value)}
           />
@@ -852,9 +823,12 @@ export default function ProductCardScreen({
                       <input
                         className="ps-input"
                         type="number"
+                        step={0.001}
+                        min={-999.999}
+                        max={999.999}
                         value={text(row.retention_percent)}
                         onChange={(event) =>
-                          updateLsRow(index, { retention_percent: toNumber(event.target.value) })
+                          updateLsRow(index, { retention_percent: toRetention(event.target.value) })
                         }
                       />
                     </td>
@@ -872,10 +846,11 @@ export default function ProductCardScreen({
                       <input
                         className="ps-input"
                         type="number"
+                        step={1}
                         value={text(row.reorder_review_period)}
                         onChange={(event) =>
                           updateLsRow(index, {
-                            reorder_review_period: toNumber(event.target.value),
+                            reorder_review_period: toInteger(event.target.value),
                           })
                         }
                       />
@@ -884,9 +859,10 @@ export default function ProductCardScreen({
                       <input
                         className="ps-input"
                         type="number"
+                        step={1}
                         value={text(row.po_lead_time)}
                         onChange={(event) =>
-                          updateLsRow(index, { po_lead_time: toNumber(event.target.value) })
+                          updateLsRow(index, { po_lead_time: toInteger(event.target.value) })
                         }
                       />
                     </td>
@@ -930,46 +906,156 @@ export default function ProductCardScreen({
     );
   }
 
+  function openUnitForm(unitId: number) {
+    if (!detail) return;
+    if (detail.general.prd_id <= 0) {
+      setNotice("Сначала сохраните товар — единицы добавляются к существующему товару");
+      return;
+    }
+    setUnitDialog(unitId);
+  }
+
+  function handleEditUnit() {
+    if (selectedUnitId === null) {
+      setNotice("Выберите единицу в таблице");
+      return;
+    }
+    openUnitForm(selectedUnitId);
+  }
+
+  async function handleDeleteUnit() {
+    if (!detail || detail.general.prd_id <= 0) return;
+    if (selectedUnitId === null) {
+      setNotice("Выберите единицу в таблице");
+      return;
+    }
+    const unit = detail.units.find((item) => item.id === selectedUnitId);
+    const label = unit?.code ?? unit?.label ?? `#${selectedUnitId}`;
+    if (!window.confirm(`Удалить единицу «${label}»?`)) return;
+    try {
+      await deleteProductUnit(detail.general.prd_id, selectedUnitId);
+      setSelectedUnitId(null);
+      setNotice(`Единица «${label}» удалена.`);
+      setReloadKey((key) => key + 1);
+    } catch (err) {
+      setNotice(errorText(err, "Не удалось удалить единицу товара"));
+    }
+  }
+
+  function handleUnitSaved(message: string) {
+    setUnitDialog(null);
+    setNotice(message);
+    setReloadKey((key) => key + 1);
+  }
+
   function renderUnits() {
     if (!detail) return null;
+    const byParent = new Map<number | null, ProductUnitRow[]>();
+    for (const unit of detail.units) {
+      const key = unit.parent_id ?? null;
+      const bucket = byParent.get(key);
+      if (bucket) bucket.push(unit);
+      else byParent.set(key, [unit]);
+    }
+    const treeRows: Array<{ unit: ProductUnitRow; depth: number }> = [];
+    const visited = new Set<number>();
+    const walk = (parentId: number | null, depth: number) => {
+      for (const unit of byParent.get(parentId) ?? []) {
+        if (visited.has(unit.id)) continue;
+        visited.add(unit.id);
+        treeRows.push({ unit, depth });
+        walk(unit.id, depth + 1);
+      }
+    };
+    walk(null, 0);
     return (
-      <div className="pc-tab-body pc-tab-body--split">
-        <div className="pc-tree">
-          <div className="pc-tree__title">Иерархия типов упаковки</div>
-          <div className="pc-tree__item">{detail.general.primary_code ?? `#${productId}`}</div>
+      <div className="pc-tab-body">
+        <div className="pc-inline pc-inline--gap" role="toolbar" aria-label="Команды единиц измерения">
+          <button type="button" className="pc-button" onClick={() => openUnitForm(0)}>
+            Новый
+          </button>
+          <button
+            type="button"
+            className="pc-button"
+            disabled={selectedUnitId === null}
+            onClick={handleEditUnit}
+          >
+            Изменить
+          </button>
+          <button
+            type="button"
+            className="pc-button"
+            disabled={selectedUnitId === null}
+            onClick={handleDeleteUnit}
+          >
+            Удалить
+          </button>
         </div>
-        <div className="pc-table-wrap pc-table-wrap--grow">
-          <table className="pc-table" aria-label="Единицы измерения товара">
-            <thead>
-              <tr>
-                <th>Код</th>
-                <th>Описание</th>
-                <th>Способ использования единицы</th>
-                <th>Минимальная единица</th>
-              </tr>
-            </thead>
-            <tbody>
-              {detail.units.length === 0 && (
+        <div className="pc-tab-body pc-tab-body--split">
+          <div className="pc-tree">
+            <div className="pc-tree__title">Иерархия типов упаковки</div>
+            <div className="pc-tree__item">
+              {detail.general.primary_code ??
+                (detail.general.prd_id > 0 ? `#${detail.general.prd_id}` : "Новый товар")}
+            </div>
+            {treeRows.map(({ unit, depth }) => (
+              <div
+                key={unit.id}
+                className={`pc-tree__item${
+                  unit.id === selectedUnitId ? " pc-tree__item--active" : ""
+                }`}
+                style={{ paddingLeft: 14 + depth * 14 }}
+                title={
+                  unit.parent_quantity !== null
+                    ? `Количество в упаковке: ${unit.parent_quantity}`
+                    : undefined
+                }
+                onClick={() => setSelectedUnitId(unit.id)}
+                onDoubleClick={() => openUnitForm(unit.id)}
+              >
+                {text(unit.code) || text(unit.label) || `#${unit.id}`}
+              </div>
+            ))}
+          </div>
+          <div className="pc-table-wrap pc-table-wrap--grow">
+            <table className="pc-table pc-table--select" aria-label="Единицы измерения товара">
+              <thead>
                 <tr>
-                  <td className="pc-table__empty" colSpan={4}>
-                    Нет записей
-                  </td>
+                  <th>Код</th>
+                  <th>Описание</th>
+                  <th>Способ использования единицы</th>
+                  <th>Минимальная единица</th>
                 </tr>
-              )}
-              {detail.units.map((unit) => (
-                <tr key={unit.id}>
-                  <td>{text(unit.code)}</td>
-                  <td>{text(unit.label)}</td>
-                  <td>{text(unit.use_level)}</td>
-                  <td>{unit.is_minimum ? "Минимальная единица" : ""}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <p className="pc-hint">
-            Дерево и сводные таблицы — только просмотр (раздел 013). Форма «Единицы измерения -
-            Управление» в эту задачу не входит.
-          </p>
+              </thead>
+              <tbody>
+                {detail.units.length === 0 && (
+                  <tr>
+                    <td className="pc-table__empty" colSpan={4}>
+                      Нет записей
+                    </td>
+                  </tr>
+                )}
+                {detail.units.map((unit) => (
+                  <tr
+                    key={unit.id}
+                    className={
+                      unit.id === selectedUnitId ? "pc-table__row--selected" : undefined
+                    }
+                    onClick={() => setSelectedUnitId(unit.id)}
+                    onDoubleClick={() => openUnitForm(unit.id)}
+                  >
+                    <td>{text(unit.code)}</td>
+                    <td>{text(unit.label)}</td>
+                    <td>{text(unit.use_level)}</td>
+                    <td>{unit.is_minimum ? "Минимальная единица" : ""}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="pc-hint">
+              Двойной щелчок по строке открывает форму «Единицы измерения - Управление» (013).
+            </p>
+          </div>
         </div>
       </div>
     );
@@ -1069,6 +1155,7 @@ export default function ProductCardScreen({
                         <input
                           className="ps-input"
                           type="number"
+                          step={1}
                           value={text(row.order)}
                           disabled={
                             row.attribute_id === null ||
@@ -1076,7 +1163,7 @@ export default function ProductCardScreen({
                           }
                           title="Приоритет задаётся, когда у атрибута больше одного значения"
                           onChange={(event) =>
-                            updateAttribute(index, { order: toNumber(event.target.value) })
+                            updateAttribute(index, { order: toInteger(event.target.value) })
                           }
                         />
                       </td>
@@ -1140,6 +1227,7 @@ export default function ProductCardScreen({
                   <th>Использовать в партиях</th>
                   <th>Использовать в учёте запаса</th>
                   <th>Использовать в расширенном учёте</th>
+                  <th>Только предпочтение в расходных заказах</th>
                   <th>Приоритеты</th>
                   <th>&nbsp;</th>
                 </tr>
@@ -1147,7 +1235,7 @@ export default function ProductCardScreen({
               <tbody>
                 {detail.stock_attributes.length === 0 && (
                   <tr>
-                    <td className="pc-table__empty" colSpan={10}>
+                    <td className="pc-table__empty" colSpan={11}>
                       Нет записей
                     </td>
                   </tr>
@@ -1215,8 +1303,12 @@ export default function ProductCardScreen({
                       <input
                         type="checkbox"
                         checked={row.use_in_inv}
+                        title="Взаимоисключает «Использовать в расширенном учёте» (014)"
                         onChange={(event) =>
-                          updateStockAttribute(index, { use_in_inv: event.target.checked })
+                          updateStockAttribute(index, {
+                            use_in_inv: event.target.checked,
+                            ...(event.target.checked ? { use_in_extra_inv: false } : {}),
+                          })
                         }
                       />
                     </td>
@@ -1224,8 +1316,21 @@ export default function ProductCardScreen({
                       <input
                         type="checkbox"
                         checked={row.use_in_extra_inv}
+                        title="Взаимоисключает «Использовать в учёте запаса» (014)"
                         onChange={(event) =>
-                          updateStockAttribute(index, { use_in_extra_inv: event.target.checked })
+                          updateStockAttribute(index, {
+                            use_in_extra_inv: event.target.checked,
+                            ...(event.target.checked ? { use_in_inv: false } : {}),
+                          })
+                        }
+                      />
+                    </td>
+                    <td className="pc-table__center">
+                      <input
+                        type="checkbox"
+                        checked={row.order_preference}
+                        onChange={(event) =>
+                          updateStockAttribute(index, { order_preference: event.target.checked })
                         }
                       />
                     </td>
@@ -1233,10 +1338,11 @@ export default function ProductCardScreen({
                       <input
                         className="ps-input"
                         type="number"
+                        step={1}
                         value={text(row.policy_priority)}
                         onChange={(event) =>
                           updateStockAttribute(index, {
-                            policy_priority: toNumber(event.target.value),
+                            policy_priority: toInteger(event.target.value),
                           })
                         }
                       />
@@ -1346,9 +1452,10 @@ export default function ProductCardScreen({
                       <input
                         className="ps-input"
                         type="number"
+                        step={1}
                         value={text(row.multiplier)}
                         onChange={(event) =>
-                          updateBarcode(index, { multiplier: toNumber(event.target.value) })
+                          updateBarcode(index, { multiplier: toInteger(event.target.value) })
                         }
                       />
                     </td>
@@ -1556,15 +1663,12 @@ export default function ProductCardScreen({
               setDirty(true);
             }}
           />
-          <NumberField
+          <Field
             label="Счетчик"
             value={detail.formula.lot_seq}
-            onChange={(value) => {
-              setDetail((current) =>
-                current ? { ...current, formula: { ...current.formula, lot_seq: value } } : current
-              );
-              setDirty(true);
-            }}
+            readOnly
+            hint="Системный счётчик последнего значения (018), только просмотр"
+            onChange={() => undefined}
           />
           <Field
             label="Справочное значение счетчика"
@@ -1648,25 +1752,15 @@ export default function ProductCardScreen({
         </button>
       </div>
 
-      {notice && (
-        <div className="ps-notice ps-notice--info" role="status">
-          <span className="ps-notice__text">{notice}</span>
-          <button
-            type="button"
-            className="ps-notice__close"
-            aria-label="Скрыть сообщение"
-            onClick={() => setNotice(null)}
-          >
-            ×
-          </button>
-        </div>
-      )}
-
-      {dirty && (
-        <div className="ps-notice ps-notice--info" role="status">
-          <span className="ps-notice__text">Есть несохранённые изменения.</span>
-        </div>
-      )}
+      <ToastStack>
+        {notice && <Toast text={notice} onClose={() => setNotice(null)} />}
+        {dirtyNotice && (
+          <Toast
+            text="Есть несохранённые изменения."
+            onClose={() => setDirtyNotice(false)}
+          />
+        )}
+      </ToastStack>
 
       <div className="ps-tabs-row">
         <div className="ps-filter-tabs" role="tablist" aria-label="Разделы карточки товара">
@@ -1698,6 +1792,65 @@ export default function ProductCardScreen({
       >
         {renderTab()}
       </div>
+
+      {unitDialog !== null && detail && dictionaries && (
+        <ProductUnitForm
+          productId={detail.general.prd_id}
+          unitId={unitDialog}
+          units={detail.units}
+          dictionaries={dictionaries}
+          onClose={() => setUnitDialog(null)}
+          onSaved={handleUnitSaved}
+        />
+      )}
+
+      {noChangesAsk && (
+        <div className="ps-modal">
+          <div
+            className="ps-modal__dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="pc-nochanges-title"
+          >
+            <div className="ps-modal__title" id="pc-nochanges-title">
+              Изменений не было
+            </div>
+            <p className="ps-modal__text">
+              Запись не менялась. Сохранить без изменений или выйти?
+            </p>
+            <div className="ps-modal__actions">
+              <button
+                type="button"
+                className="ps-modal__button ps-modal__button--yes"
+                onClick={() => {
+                  setNoChangesAsk(false);
+                  void performSave();
+                }}
+              >
+                Сохранить
+              </button>
+              <button
+                type="button"
+                className="ps-modal__button"
+                onClick={() => {
+                  setNoChangesAsk(false);
+                  onClose();
+                }}
+              >
+                Выйти
+              </button>
+              <button
+                type="button"
+                className="ps-modal__button"
+                autoFocus
+                onClick={() => setNoChangesAsk(false)}
+              >
+                Отмена
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

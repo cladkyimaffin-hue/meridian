@@ -100,6 +100,13 @@ export interface ProductDictionaries {
   product_attributes: ProductAttributeDictionary[];
   stock_attributes: DictionaryOption[];
   barcode_types: DictionaryOption[];
+  unit_types: DictionaryOption[];
+  dimensions: DictionaryOption[];
+  unit_use_levels: DictionaryOption[];
+  geometries: DictionaryOption[];
+  length_units: DictionaryOption[];
+  volume_units: DictionaryOption[];
+  weight_units: DictionaryOption[];
 }
 
 export interface SupplierOut {
@@ -116,6 +123,26 @@ export interface SupplierListResponse {
   limit: number;
   offset: number;
   total: number;
+}
+
+export interface SupplierAttribute {
+  id: number;
+  attribute_id: number;
+  code: string | null;
+  name: string | null;
+  value?: string | null;
+}
+
+export interface SupplierAttributeOption {
+  id: number;
+  code: string | null;
+  name: string | null;
+}
+
+export interface SupplierAttributeCode {
+  id: number;
+  code: string | null;
+  value: string | null;
 }
 
 export interface DepositorOut {
@@ -213,6 +240,8 @@ export interface ProductUnitRow {
   label: string | null;
   use_level: string | null;
   is_minimum: boolean;
+  parent_id: number | null;
+  parent_quantity: number | null;
 }
 
 export interface ProductAttributeRow {
@@ -299,6 +328,7 @@ export interface ProductDetail {
 // Строки таблиц карточки при сохранении; id <= 0 — новая строка.
 export interface ProductSaveLSRow {
   id: number;
+  logistic_site_id: number | null;
   track_serial: boolean;
   sn_top_pack: boolean;
   sn_per_sscc: boolean;
@@ -350,7 +380,9 @@ export interface ProductSavePayload {
   description: string | null;
   short_description: string | null;
   item_type_id: number | null;
-  template_id: number | null;
+  template_flag: boolean;
+  // create-only (011): отправляется только при создании товара.
+  template_id?: number | null;
   inactive: boolean;
   lot_controlled: boolean;
   variant_controlled: boolean;
@@ -368,6 +400,7 @@ export interface ProductSavePayload {
   try_put_in_picking_sector: boolean;
   merge_dif_alt_qty: boolean;
   lot_formula: string | null;
+  lot_last_seq_ref_val: string | null;
   validation: string | null;
   use_local_validation: boolean;
   owners: number[];
@@ -507,8 +540,7 @@ export async function fetchProductDetail(prd_id: number): Promise<ProductDetail>
   return response.json();
 }
 
-// Сохранение карточки. Запись в LV_MERIDIAN пока не разрешена: сервер отвечает
-// 501 с текстом причины, ошибка показывается в карточке.
+// Сохранение карточки — одной транзакцией (решение 2026-12-23, docs/DECISIONS.md).
 export async function saveProduct(
   prd_id: number,
   payload: ProductSavePayload,
@@ -523,7 +555,7 @@ export async function saveProduct(
   return response.json();
 }
 
-export async function createProduct(payload: ProductSavePayload): Promise<void> {
+export async function createProduct(payload: ProductSavePayload): Promise<ProductDetail> {
   const response = await fetch("/api/products", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -531,6 +563,7 @@ export async function createProduct(payload: ProductSavePayload): Promise<void> 
     body: JSON.stringify(payload),
   });
   if (!response.ok) throw new Error(await parseErrorDetail(response));
+  return response.json();
 }
 
 export async function deleteProduct(prd_id: number): Promise<void> {
@@ -541,16 +574,192 @@ export async function deleteProduct(prd_id: number): Promise<void> {
   if (!response.ok) throw new Error(await parseErrorDetail(response));
 }
 
+// --- «Единицы измерения - Управление» (013): карточка единицы товара ---
+
+export interface ProductUnitGeneral {
+  itu_id: number;
+  unit_id: number | null;
+  unit: string | null;
+  use_level_id: number | null;
+  use_level: string | null;
+  alternate_stock: boolean;
+  is_minimum: boolean;
+  is_ship: boolean;
+  is_order_default: boolean;
+  is_receiving_default: boolean;
+  is_balance: boolean;
+  is_porder_default: boolean;
+  is_min_receiving: boolean;
+  is_input: boolean;
+}
+
+export interface ProductUnitExtra {
+  pick_whole: boolean;
+  pick_from_stock: boolean;
+  qty_not_defaulted: boolean;
+  stock_control: boolean;
+  var_upper_limit: number | null;
+  var_lower_limit: number | null;
+  var_percent: boolean;
+  use_as_net_weight: boolean;
+  variable_dead_weight: boolean;
+  exceed_order_limit: number | null;
+}
+
+export interface ProductUnitPackType {
+  container: boolean;
+  sscc_code: number | null;
+  stowage_factor: number | null;
+  length: number | null;
+  width: number | null;
+  height: number | null;
+  length_unit_id: number | null;
+  volume: number | null;
+  volume_unit_id: number | null;
+  geometry_id: number | null;
+  empty_dimensions: boolean;
+  dead_weight: number | null;
+  net_weight: number | null;
+  weight_unit_id: number | null;
+}
+
+export interface ProductUnitHierarchyRow {
+  id: number;
+  child_item_unit_id: number | null;
+  child: string | null;
+  quantity: number | null;
+  layers: number | null;
+}
+
+export interface ProductUnitDetail {
+  general: ProductUnitGeneral;
+  extra: ProductUnitExtra;
+  pack_type: ProductUnitPackType;
+  hierarchy: ProductUnitHierarchyRow[];
+}
+
+export interface ProductUnitSavePayload {
+  unit_id: number;
+  use_level_id: number;
+  alternate_stock: boolean;
+  is_minimum: boolean;
+  is_ship: boolean;
+  is_order_default: boolean;
+  is_receiving_default: boolean;
+  is_balance: boolean;
+  is_porder_default: boolean;
+  is_min_receiving: boolean;
+  is_input: boolean;
+  pick_whole: boolean;
+  pick_from_stock: boolean;
+  qty_not_defaulted: boolean;
+  stock_control: boolean;
+  var_upper_limit: number | null;
+  var_lower_limit: number | null;
+  var_percent: boolean;
+  use_as_net_weight: boolean;
+  variable_dead_weight: boolean;
+  exceed_order_limit: number | null;
+  pack_type: ProductUnitPackType;
+  hierarchy: Array<{
+    child_item_unit_id: number;
+    quantity: number;
+    layers: number | null;
+  }>;
+}
+
+export async function fetchProductUnit(
+  prd_id: number,
+  itu_id: number,
+): Promise<ProductUnitDetail> {
+  const response = await fetch(`/api/products/${prd_id}/units/${itu_id}`, {
+    credentials: "include",
+  });
+  if (!response.ok) throw new Error(await parseErrorDetail(response));
+  return response.json();
+}
+
+export async function createProductUnit(
+  prd_id: number,
+  payload: ProductUnitSavePayload,
+): Promise<ProductUnitDetail> {
+  const response = await fetch(`/api/products/${prd_id}/units`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw new Error(await parseErrorDetail(response));
+  return response.json();
+}
+
+export async function saveProductUnit(
+  prd_id: number,
+  itu_id: number,
+  payload: ProductUnitSavePayload,
+): Promise<ProductUnitDetail> {
+  const response = await fetch(`/api/products/${prd_id}/units/${itu_id}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw new Error(await parseErrorDetail(response));
+  return response.json();
+}
+
+export async function deleteProductUnit(prd_id: number, itu_id: number): Promise<void> {
+  const response = await fetch(`/api/products/${prd_id}/units/${itu_id}`, {
+    method: "DELETE",
+    credentials: "include",
+  });
+  if (!response.ok) throw new Error(await parseErrorDetail(response));
+}
+
+export interface SupplierFilters {
+  q?: string;
+  code?: string;
+  description?: string;
+  depositor_id?: string;
+}
+
 export async function fetchSuppliers(
-  q: string,
+  filters: SupplierFilters = {},
   limit = 50,
   offset = 0,
-  depositorId?: number,
 ): Promise<SupplierListResponse> {
   const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
-  if (q.trim()) params.set("q", q.trim());
-  if (depositorId) params.set("depositor_id", String(depositorId));
+  for (const [key, value] of Object.entries(filters)) {
+    if (value && value.trim()) params.set(key, value.trim());
+  }
   const response = await fetch(`/api/products/suppliers?${params.toString()}`, {
+    credentials: "include",
+  });
+  if (!response.ok) throw new Error(await parseErrorDetail(response));
+  return response.json();
+}
+
+export async function fetchSupplierAttributes(id: number): Promise<SupplierAttribute[]> {
+  const response = await fetch(`/api/products/suppliers/${id}/attributes`, {
+    credentials: "include",
+  });
+  if (!response.ok) throw new Error(await parseErrorDetail(response));
+  return response.json();
+}
+
+export async function fetchSupplierAttributeOptions(): Promise<SupplierAttributeOption[]> {
+  const response = await fetch("/api/products/supplier-attribute-options", {
+    credentials: "include",
+  });
+  if (!response.ok) throw new Error(await parseErrorDetail(response));
+  return response.json();
+}
+
+export async function fetchSupplierAttributeCodes(
+  attributeId: number,
+): Promise<SupplierAttributeCode[]> {
+  const params = new URLSearchParams({ attribute_id: String(attributeId) });
+  const response = await fetch(`/api/products/supplier-attribute-codes?${params.toString()}`, {
     credentials: "include",
   });
   if (!response.ok) throw new Error(await parseErrorDetail(response));
@@ -571,12 +780,224 @@ export async function fetchDepositors(
   return response.json();
 }
 
-export async function fetchUnits(q: string, limit = 50, offset = 0): Promise<UnitListResponse> {
+export interface UnitFilters {
+  q?: string;
+  code?: string;
+  description?: string;
+  type_id?: number;
+  dimension_id?: number;
+}
+
+export async function fetchUnits(
+  filters: UnitFilters,
+  limit = 50,
+  offset = 0,
+): Promise<UnitListResponse> {
   const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
-  if (q.trim()) params.set("q", q.trim());
+  if (filters.q?.trim()) params.set("q", filters.q.trim());
+  if (filters.code?.trim()) params.set("code", filters.code.trim());
+  if (filters.description?.trim()) params.set("description", filters.description.trim());
+  if (filters.type_id) params.set("type_id", String(filters.type_id));
+  if (filters.dimension_id) params.set("dimension_id", String(filters.dimension_id));
   const response = await fetch(`/api/products/units?${params.toString()}`, {
     credentials: "include",
   });
   if (!response.ok) throw new Error(await parseErrorDetail(response));
   return response.json();
+}
+
+// --- Справочник единиц измерения (020/021, docs/modules/02-unit.md) ---
+
+export interface UnitSearchRow {
+  id: number;
+  code: string | null;
+  description: string | null;
+  short_description: string | null;
+  type_id: number | null;
+  type: string | null;
+  dimension_id: number | null;
+  dimension: string | null;
+  conversion: number | null;
+  conv_exponent: number | null;
+  rounding: number | null;
+  is_base: boolean;
+}
+
+export interface UnitSearchResponse {
+  items: UnitSearchRow[];
+  limit: number;
+  offset: number;
+  total: number;
+}
+
+export type UnitSortKey =
+  | "code"
+  | "description"
+  | "short_description"
+  | "type"
+  | "dimension"
+  | "conversion"
+  | "conv_exponent"
+  | "rounding"
+  | "is_base"
+  | "unt_id";
+
+export interface UnitMeasureOption {
+  id: number;
+  label: string;
+  conversion: number | null;
+  conv_exponent: number | null;
+  is_base: boolean;
+}
+
+export interface UnitDictionaries {
+  unit_types: DictionaryOption[];
+  dimensions: DictionaryOption[];
+  base_pack_types: DictionaryOption[];
+  geometries: DictionaryOption[];
+  length_units: UnitMeasureOption[];
+  volume_units: UnitMeasureOption[];
+  weight_units: UnitMeasureOption[];
+  units: UnitMeasureOption[];
+  product_attributes: ProductAttributeDictionary[];
+}
+
+export interface UnitGeneral {
+  unt_id: number;
+  code: string | null;
+  description: string | null;
+  short_description: string | null;
+  type_id: number | null;
+  dimension_id: number | null;
+  conversion: number | null;
+  conv_exponent: number | null;
+  rounding: number | null;
+  is_base: boolean;
+  variable_dead_weight: boolean;
+}
+
+export interface UnitPackType {
+  base_pack_type_id: number | null;
+  geometry_id: number | null;
+  length: number | null;
+  width: number | null;
+  height: number | null;
+  length_unit_id: number | null;
+  volume: number | null;
+  volume_unit_id: number | null;
+  dead_weight: number | null;
+  weight_unit_id: number | null;
+  max_weight: number | null;
+  packing_volume: number | null;
+  packing_height: number | null;
+  packing_height_margin: number | null;
+  sscc_code: number | null;
+  empty_dimensions: boolean;
+  container: boolean;
+  single_content: boolean;
+  retain_empty: boolean;
+  mixed: boolean;
+  packing_pack_type: boolean;
+  multiple_billing_packs: boolean;
+  transport_container: boolean;
+  single_item: boolean;
+}
+
+export interface UnitAttributeRow {
+  id: number;
+  attribute_id: number | null;
+  attribute: string | null;
+  value: string | null;
+}
+
+export interface UnitDetail {
+  general: UnitGeneral;
+  pack_type: UnitPackType;
+  attributes: UnitAttributeRow[];
+}
+
+export interface UnitAttributeSaveRow {
+  attribute_id: number;
+  value: string;
+}
+
+export interface UnitSavePayload {
+  code: string;
+  description: string | null;
+  short_description: string | null;
+  type_id: number;
+  dimension_id: number;
+  conversion: number | null;
+  conv_exponent: number | null;
+  rounding: number;
+  is_base: boolean;
+  variable_dead_weight: boolean;
+  pack_type: UnitPackType;
+  attributes: UnitAttributeSaveRow[];
+}
+
+export async function fetchUnitSearch(
+  filters: UnitFilters,
+  limit = 50,
+  offset = 0,
+  sort?: UnitSortKey | null,
+  direction?: SortDirection,
+): Promise<UnitSearchResponse> {
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  if (filters.q?.trim()) params.set("q", filters.q.trim());
+  if (filters.code?.trim()) params.set("code", filters.code.trim());
+  if (filters.description?.trim()) params.set("description", filters.description.trim());
+  if (filters.type_id) params.set("type_id", String(filters.type_id));
+  if (filters.dimension_id) params.set("dimension_id", String(filters.dimension_id));
+  if (sort) {
+    params.set("sort", sort);
+    params.set("direction", direction ?? "asc");
+  }
+  const response = await fetch(`/api/units?${params.toString()}`, {
+    credentials: "include",
+  });
+  if (!response.ok) throw new Error(await parseErrorDetail(response));
+  return response.json();
+}
+
+export async function fetchUnitDictionaries(): Promise<UnitDictionaries> {
+  const response = await fetch("/api/units/dictionaries", { credentials: "include" });
+  if (!response.ok) throw new Error(await parseErrorDetail(response));
+  return response.json();
+}
+
+export async function fetchUnitDetail(id: number): Promise<UnitDetail> {
+  const response = await fetch(`/api/units/${id}`, { credentials: "include" });
+  if (!response.ok) throw new Error(await parseErrorDetail(response));
+  return response.json();
+}
+
+export async function createUnit(payload: UnitSavePayload): Promise<UnitDetail> {
+  const response = await fetch("/api/units", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw new Error(await parseErrorDetail(response));
+  return response.json();
+}
+
+export async function saveUnit(id: number, payload: UnitSavePayload): Promise<UnitDetail> {
+  const response = await fetch(`/api/units/${id}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw new Error(await parseErrorDetail(response));
+  return response.json();
+}
+
+export async function deleteUnit(id: number): Promise<void> {
+  const response = await fetch(`/api/units/${id}`, {
+    method: "DELETE",
+    credentials: "include",
+  });
+  if (!response.ok) throw new Error(await parseErrorDetail(response));
 }

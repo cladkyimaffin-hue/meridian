@@ -299,18 +299,29 @@ def list_dictionaries(conn) -> dict:
         )
 
     units = []
-    for unit_id, code, description in cur.execute(
-        "SELECT u.unt_ID, u.unt_Code, ul.untl_Description "
+    length_units = []
+    volume_units = []
+    weight_units = []
+    # Размерности LV_Dimension: 1 — дистанция, 3 — объём, 4 — вес
+    # (VERIFIED 2026-12-24, данные тестовой базы).
+    by_dimension = {1: length_units, 3: volume_units, 4: weight_units}
+    for unit_id, code, description, dim_id in cur.execute(
+        "SELECT u.unt_ID, u.unt_Code, ul.untl_Description, u.unt_DimensionID "
         "FROM dbo.LV_Unit u "
         "LEFT JOIN dbo.LV_UnitLang ul ON ul.untl_UnitID = u.unt_ID AND ul.untl_LanguageID = 4 "
         "ORDER BY u.unt_ID"
     ).fetchall():
         label = (description or "").strip() or (code or "").strip() or f"#{unit_id}"
-        units.append({"id": unit_id, "label": label})
+        option = {"id": unit_id, "label": label}
+        units.append(option)
+        bucket = by_dimension.get(dim_id)
+        if bucket is not None:
+            bucket.append(option)
 
     templates = []
     for tpl_id, description in cur.execute(
-        "SELECT ptn_ID, ptn_Description FROM dbo.LV_ProductTemplate ORDER BY ptn_ID"
+        "SELECT ptn_ID, ptn_Description FROM dbo.LV_ProductTemplate "
+        "ORDER BY ptn_Description, ptn_ID"
     ).fetchall():
         templates.append(
             {"id": tpl_id, "label": (description or "").strip() or f"#{tpl_id}"}
@@ -399,6 +410,62 @@ def list_dictionaries(conn) -> dict:
         label = (message or "").strip() or (code or "").strip() or f"#{type_id}"
         barcode_types.append({"id": type_id, "label": label})
 
+    unit_types = []
+    for type_id, code, message in cur.execute(
+        "SELECT ut.utp_ID, ut.utp_Code, m.msg_Greek "
+        "FROM dbo.LV_UnitType ut "
+        "OUTER APPLY ("
+        "SELECT TOP 1 msg.msg_Greek FROM dbo.LV_Messages msg "
+        "WHERE msg.msg_code = ut.utp_MessageCode AND msg.msg_languageID = 4 "
+        "ORDER BY msg.msg_ID"
+        ") m "
+        "ORDER BY ut.utp_ID"
+    ).fetchall():
+        label = _text(message) or (str(code).strip() if code is not None else "") or f"#{type_id}"
+        unit_types.append({"id": type_id, "label": label})
+
+    dimensions = []
+    for dim_id, code, message in cur.execute(
+        "SELECT dm.dim_ID, dm.dim_Code, m.msg_Greek "
+        "FROM dbo.LV_Dimension dm "
+        "OUTER APPLY ("
+        "SELECT TOP 1 msg.msg_Greek FROM dbo.LV_Messages msg "
+        "WHERE msg.msg_code = dm.dim_MessageCode AND msg.msg_languageID = 4 "
+        "ORDER BY msg.msg_ID"
+        ") m "
+        "ORDER BY dm.dim_ID"
+    ).fetchall():
+        label = _text(message) or (str(code).strip() if code is not None else "") or f"#{dim_id}"
+        dimensions.append({"id": dim_id, "label": label})
+
+    unit_use_levels = []
+    for level_id, code, message in cur.execute(
+        "SELECT iuu.iuu_ID, iuu.iuu_Code, m.msg_Greek "
+        "FROM dbo.LV_ItemUnitUseLevel iuu "
+        "OUTER APPLY ("
+        "SELECT TOP 1 msg.msg_Greek FROM dbo.LV_Messages msg "
+        "WHERE msg.msg_code = iuu.iuu_Message_Code AND msg.msg_languageID = 4 "
+        "ORDER BY msg.msg_ID"
+        ") m "
+        "ORDER BY iuu.iuu_ID"
+    ).fetchall():
+        label = _text(message) or (str(code).strip() if code is not None else "") or f"#{level_id}"
+        unit_use_levels.append({"id": level_id, "label": label})
+
+    geometries = []
+    for geometry_id, code, message in cur.execute(
+        "SELECT g.gmt_ID, g.gmt_Code, m.msg_Greek "
+        "FROM dbo.LV_Geometry g "
+        "OUTER APPLY ("
+        "SELECT TOP 1 msg.msg_Greek FROM dbo.LV_Messages msg "
+        "WHERE msg.msg_code = g.gmt_MessageCode AND msg.msg_languageID = 4 "
+        "ORDER BY msg.msg_ID"
+        ") m "
+        "ORDER BY g.gmt_ID"
+    ).fetchall():
+        label = _text(message) or (str(code).strip() if code is not None else "") or f"#{geometry_id}"
+        geometries.append({"id": geometry_id, "label": label})
+
     return {
         "depositors": depositors,
         "logistic_sites": logistic_sites,
@@ -408,6 +475,13 @@ def list_dictionaries(conn) -> dict:
         "product_attributes": product_attributes,
         "stock_attributes": stock_attributes,
         "barcode_types": barcode_types,
+        "unit_types": unit_types,
+        "dimensions": dimensions,
+        "unit_use_levels": unit_use_levels,
+        "geometries": geometries,
+        "length_units": length_units,
+        "volume_units": volume_units,
+        "weight_units": weight_units,
     }
 
 
@@ -433,7 +507,12 @@ _SUPPLIER_DEPOSITOR = (
 )
 
 
-def _supplier_where(q: str | None, depositor_id: int | None = None) -> tuple[str, list]:
+def _supplier_where(
+    q: str | None = None,
+    depositor_id: int | None = None,
+    code: str | None = None,
+    description: str | None = None,
+) -> tuple[str, list]:
     conditions: list[str] = []
     params: list = []
     if q:
@@ -443,13 +522,26 @@ def _supplier_where(q: str | None, depositor_id: int | None = None) -> tuple[str
     if depositor_id is not None:
         conditions.append(_SUPPLIER_DEPOSITOR)
         params.extend([depositor_id, depositor_id])
+    if code:
+        conditions.append("s.spl_Code LIKE ?")
+        params.append(f"{code}%")
+    if description:
+        like = f"%{description}%"
+        conditions.append("(c.cmp_ShortName LIKE ? OR c.cmp_FullName LIKE ?)")
+        params.extend([like, like])
     if not conditions:
         return "", []
     return "WHERE " + " AND ".join(conditions) + " ", params
 
 
-def count_suppliers(conn, q: str | None = None, depositor_id: int | None = None) -> int:
-    where, params = _supplier_where(q, depositor_id)
+def count_suppliers(
+    conn,
+    q: str | None = None,
+    depositor_id: int | None = None,
+    code: str | None = None,
+    description: str | None = None,
+) -> int:
+    where, params = _supplier_where(q, depositor_id, code, description)
     row = conn.cursor().execute(
         "SELECT COUNT_BIG(*) " + _SUPPLIER_FROM + where, *params
     ).fetchone()
@@ -462,8 +554,10 @@ def list_suppliers(
     q: str | None = None,
     depositor_id: int | None = None,
     offset: int = 0,
+    code: str | None = None,
+    description: str | None = None,
 ) -> list[dict]:
-    where, params = _supplier_where(q, depositor_id)
+    where, params = _supplier_where(q, depositor_id, code, description)
     sql = (
         "SELECT s.spl_ID, s.spl_Code, "
         + _SUPPLIER_NAME
@@ -482,6 +576,69 @@ def list_suppliers(
             "area": _text(r[4]),
             "city": _text(r[5]),
         }
+        for r in rows
+    ]
+
+
+def list_supplier_attributes(conn, supplier_id: int) -> list[dict]:
+    """Вкладка «Атрибуты» окна «Поставщики - Поиск»: строки значений атрибутов
+    выбранного поставщика (LV_SupplierAttributesValues) с кодом и русским
+    названием атрибута (LV_AttributeLabel, язык 4, связь atl_SplAttrID)."""
+    rows = conn.cursor().execute(
+        "SELECT suv.suv_ID, suv.suv_AttributeID, sua.sua_Code, al.atl_Label, "
+        "suv.suv_value "
+        "FROM dbo.LV_SupplierAttributesValues suv "
+        "JOIN dbo.LV_SupplierAttributes sua ON sua.sua_ID = suv.suv_AttributeID "
+        "OUTER APPLY (SELECT TOP 1 a.atl_Label FROM dbo.LV_AttributeLabel a "
+        "WHERE a.atl_SplAttrID = sua.sua_ID AND a.atl_LanguageID = 4 "
+        "ORDER BY a.atl_ID) al "
+        "WHERE suv.suv_SupplierID = ? "
+        "ORDER BY suv.suv_ID",
+        supplier_id,
+    ).fetchall()
+    return [
+        {
+            "id": r[0],
+            "attribute_id": r[1],
+            "code": r[2],
+            "name": _text(r[3]) or _text(r[2]),
+            "value": _text(r[4]),
+        }
+        for r in rows
+    ]
+
+
+def list_supplier_attribute_options(conn) -> list[dict]:
+    """Словарь атрибутов поставщика для списка «Название атрибута»
+    (код - название, как в серверном клиенте)."""
+    rows = conn.cursor().execute(
+        "SELECT sua.sua_ID, sua.sua_Code, al.atl_Label "
+        "FROM dbo.LV_SupplierAttributes sua "
+        "OUTER APPLY (SELECT TOP 1 a.atl_Label FROM dbo.LV_AttributeLabel a "
+        "WHERE a.atl_SplAttrID = sua.sua_ID AND a.atl_LanguageID = 4 "
+        "ORDER BY a.atl_ID) al "
+        "ORDER BY sua.sua_DisplayPriority, sua.sua_ID"
+    ).fetchall()
+    return [
+        {"id": r[0], "code": r[1], "name": _text(r[2]) or _text(r[1])}
+        for r in rows
+    ]
+
+
+def list_supplier_attribute_codes(conn, attribute_id: int) -> list[dict]:
+    """Список «Код» выбранного атрибута поставщика: LV_SupplierAttributeList
+    с русскими значениями LV_AttributeListValue (язык 4)."""
+    rows = conn.cursor().execute(
+        "SELECT sul.sul_ID, sul.sul_Code, alv.all_Value "
+        "FROM dbo.LV_SupplierAttributeList sul "
+        "LEFT JOIN dbo.LV_AttributeListValue alv "
+        "ON alv.all_SplAttrListID = sul.sul_ID AND alv.all_LanguageID = 4 "
+        "WHERE sul.sul_AttributeID = ? "
+        "ORDER BY sul.sul_ID",
+        attribute_id,
+    ).fetchall()
+    return [
+        {"id": r[0], "code": r[1], "value": _text(r[2])}
         for r in rows
     ]
 
@@ -565,7 +722,13 @@ _UNIT_FROM = (
 )
 
 
-def _unit_where(q: str | None = None, code: str | None = None) -> tuple[str, list]:
+def _unit_where(
+    q: str | None = None,
+    code: str | None = None,
+    description: str | None = None,
+    type_id: int | None = None,
+    dimension_id: int | None = None,
+) -> tuple[str, list]:
     conditions: list[str] = []
     params: list = []
     if q:
@@ -575,13 +738,29 @@ def _unit_where(q: str | None = None, code: str | None = None) -> tuple[str, lis
     if code:
         conditions.append("u.unt_Code LIKE ?")
         params.append(f"{code}%")
+    if description:
+        conditions.append("ul.untl_Description LIKE ?")
+        params.append(f"%{description}%")
+    if type_id:
+        conditions.append("u.unt_TypeID = ?")
+        params.append(type_id)
+    if dimension_id:
+        conditions.append("u.unt_DimensionID = ?")
+        params.append(dimension_id)
     if not conditions:
         return "", []
     return "WHERE " + " AND ".join(conditions) + " ", params
 
 
-def count_units(conn, q: str | None = None, code: str | None = None) -> int:
-    where, params = _unit_where(q, code)
+def count_units(
+    conn,
+    q: str | None = None,
+    code: str | None = None,
+    description: str | None = None,
+    type_id: int | None = None,
+    dimension_id: int | None = None,
+) -> int:
+    where, params = _unit_where(q, code, description, type_id, dimension_id)
     row = conn.cursor().execute(
         "SELECT COUNT_BIG(*) " + _UNIT_FROM + where, *params
     ).fetchone()
@@ -594,8 +773,11 @@ def list_units(
     offset: int = 0,
     q: str | None = None,
     code: str | None = None,
+    description: str | None = None,
+    type_id: int | None = None,
+    dimension_id: int | None = None,
 ) -> list[dict]:
-    where, params = _unit_where(q, code)
+    where, params = _unit_where(q, code, description, type_id, dimension_id)
     sql = (
         "SELECT u.unt_ID, u.unt_Code, ul.untl_Description, ul.untl_ShortDescription, "
         "ut.utp_Code, m.msg_Greek, dm.dim_Code, m2.msg_Greek, "
@@ -764,10 +946,13 @@ def get_product_detail(conn, prd_id: int) -> dict | None:
             "label": _text(r[2]) or _text(r[3]) or _text(r[1]),
             "use_level": r[5] or r[4],
             "is_minimum": _flag(r[6]),
+            "parent_id": r[7],
+            "parent_quantity": r[8],
         }
         for r in cur.execute(
             "SELECT itu.itu_ID, u.unt_Code, ul.untl_Description, ul.untl_ShortDescription, "
-            "iuu.iuu_Message_Code, m.msg_Greek, itu.itu_ConsumerUnitLED "
+            "iuu.iuu_Message_Code, m.msg_Greek, itu.itu_ConsumerUnitLED, "
+            "h.iph_ParentItemUnitID, h.iph_Quantity "
             "FROM dbo.LV_ItemUnit itu "
             "LEFT JOIN dbo.LV_Unit u ON u.unt_ID = itu.itu_UnitID "
             + _UNIT_LABEL
@@ -775,6 +960,9 @@ def get_product_detail(conn, prd_id: int) -> dict | None:
             "OUTER APPLY (SELECT TOP 1 msg.msg_Greek FROM dbo.LV_Messages msg "
             "WHERE msg.msg_code = iuu.iuu_Message_Code AND msg.msg_languageID = 4 "
             "ORDER BY msg.msg_ID) m "
+            "OUTER APPLY (SELECT TOP 1 iph.iph_ParentItemUnitID, iph.iph_Quantity "
+            "FROM dbo.LV_ItemPackTypeHierarchy iph "
+            "WHERE iph.iph_ChildItemUnitID = itu.itu_ID ORDER BY iph.iph_ID) h "
             "WHERE itu.itu_ProductID = ? ORDER BY itu.itu_ID",
             prd_id,
         ).fetchall()
@@ -988,6 +1176,77 @@ def attribute_order(
     return order
 
 
+# Поля карточки со статусом edit (011). Общий список для UPDATE (save_product)
+# и INSERT (create_product), чтобы создание и сохранение не расходились.
+# prd_TemplateID сюда не входит: create-only (011) — пишется только в create_product.
+_PRODUCT_EDIT_COLUMNS = (
+    "prd_PrimaryCode",
+    "prd_SecondaryCode",
+    "prd_ItemTypeID",
+    "prd_TemplateLED",
+    "prd_InactiveLED",
+    "prd_LotControlledLED",
+    "prd_VariantControlledLED",
+    "prd_VarCodeGenerateLED",
+    "prd_AllowFreeStockAttrLED",
+    "prd_NoAccountStockLED",
+    "prd_PackingMaterialLED",
+    "prd_KeepKitInvLED",
+    "prd_AllocateQCStockLED",
+    "prd_UseExtInvLED",
+    "prd_UseWholeUnitLED",
+    "prd_BondLED",
+    "prd_KeepPickTasksInSULED",
+    "prd_PutByFIFOLED",
+    "prd_TryPutInPickingSectorLED",
+    "prd_MergeDifAltQtyLED",
+    "prd_LotFormula",
+    "prd_LotLastSeqRefVal",
+    "prd_Validation",
+    "prd_UseLocalValidationLED",
+)
+
+
+def _product_edit_values(data) -> tuple:
+    """Значения полей _PRODUCT_EDIT_COLUMNS в том же порядке."""
+    return (
+        data.primary_code,
+        data.secondary_code,
+        data.item_type_id,
+        _bit(data.template_flag),
+        _bit(data.inactive),
+        _bit(data.lot_controlled),
+        _bit(data.variant_controlled),
+        _bit(data.var_code_generate),
+        _bit(data.allow_free_stock_attr),
+        _bit(data.no_account_stock),
+        _bit(data.packing_material),
+        _bit(data.keep_kit_inv),
+        _bit(data.allocate_qc_stock),
+        _bit(data.use_ext_inv),
+        _bit(data.use_whole_unit),
+        _bit(data.bond),
+        _bit(data.keep_pick_tasks_in_su),
+        _bit(data.put_by_fifo),
+        _bit(data.try_put_in_picking_sector),
+        _bit(data.merge_dif_alt_qty),
+        data.lot_formula,
+        data.lot_last_seq_ref_val,
+        data.validation,
+        _bit(data.use_local_validation),
+    )
+
+
+def _check_stock_attribute_flags(data) -> None:
+    """Запрет 014: атрибут хранения не может быть в обоих учётах сразу."""
+    for item in data.stock_attributes:
+        if item.use_in_inv and item.use_in_extra_inv:
+            raise ProductSaveConflict(
+                "Атрибут хранения не может одновременно использоваться "
+                "в учёте запаса и в расширенном учёте"
+            )
+
+
 def save_product(conn, prd_id: int, data) -> bool:
     """Сохраняет карточку товара одной транзакцией.
 
@@ -1013,42 +1272,13 @@ def save_product(conn, prd_id: int, data) -> bool:
             ).fetchone()
             if duplicate is not None:
                 raise ProductSaveConflict("Код товара уже занят: " + data.primary_code)
+        _check_stock_attribute_flags(data)
 
         cur.execute(
-            "UPDATE dbo.LV_Product SET prd_PrimaryCode = ?, prd_SecondaryCode = ?, "
-            "prd_ItemTypeID = ?, prd_TemplateID = ?, prd_InactiveLED = ?, "
-            "prd_LotControlledLED = ?, prd_VariantControlledLED = ?, "
-            "prd_VarCodeGenerateLED = ?, prd_AllowFreeStockAttrLED = ?, "
-            "prd_NoAccountStockLED = ?, prd_PackingMaterialLED = ?, "
-            "prd_KeepKitInvLED = ?, prd_AllocateQCStockLED = ?, prd_UseExtInvLED = ?, "
-            "prd_UseWholeUnitLED = ?, prd_BondLED = ?, prd_KeepPickTasksInSULED = ?, "
-            "prd_PutByFIFOLED = ?, prd_TryPutInPickingSectorLED = ?, "
-            "prd_MergeDifAltQtyLED = ?, prd_LotFormula = ?, prd_Validation = ?, "
-            "prd_UseLocalValidationLED = ?, prd_LastUpdateTime = GETDATE() "
-            "WHERE prd_ID = ?",
-            data.primary_code,
-            data.secondary_code,
-            data.item_type_id,
-            data.template_id,
-            _bit(data.inactive),
-            _bit(data.lot_controlled),
-            _bit(data.variant_controlled),
-            _bit(data.var_code_generate),
-            _bit(data.allow_free_stock_attr),
-            _bit(data.no_account_stock),
-            _bit(data.packing_material),
-            _bit(data.keep_kit_inv),
-            _bit(data.allocate_qc_stock),
-            _bit(data.use_ext_inv),
-            _bit(data.use_whole_unit),
-            _bit(data.bond),
-            _bit(data.keep_pick_tasks_in_su),
-            _bit(data.put_by_fifo),
-            _bit(data.try_put_in_picking_sector),
-            _bit(data.merge_dif_alt_qty),
-            data.lot_formula,
-            data.validation,
-            _bit(data.use_local_validation),
+            "UPDATE dbo.LV_Product SET "
+            + ", ".join(column + " = ?" for column in _PRODUCT_EDIT_COLUMNS)
+            + ", prd_LastUpdateTime = GETDATE() WHERE prd_ID = ?",
+            *_product_edit_values(data),
             prd_id,
         )
 
@@ -1097,15 +1327,17 @@ def save_product(conn, prd_id: int, data) -> bool:
                     domain_id,
                 )
 
-        # Складские комплексы: строки задаёт сервер, меняются только поля.
+        # Складские комплексы: строки задаёт сервер, меняются поля, включая комплекс.
         for ls in data.ls_rows:
             cur.execute(
-                "UPDATE dbo.LV_ProductLS SET pls_SafetyStock = ?, pls_SNLED = ?, "
+                "UPDATE dbo.LV_ProductLS SET pls_LogisticSiteID = ?, "
+                "pls_SafetyStock = ?, pls_SNLED = ?, "
                 "pls_TopQtySNLED = ?, pls_SNPerSSCCLED = ?, "
                 "pls_RetentionPercentage = ?, pls_SUValue = ?, "
                 "pls_ReorderReviewPeriod = ?, pls_POLeadTime = ?, "
                 "pls_MinReplQty = ?, pls_ReplItemUnitID = ? "
                 "WHERE pls_ID = ? AND pls_ProductID = ?",
+                ls.logistic_site_id,
                 ls.safety_stock,
                 _bit(ls.track_serial),
                 _bit(ls.sn_top_pack),
@@ -1267,6 +1499,924 @@ def save_product(conn, prd_id: int, data) -> bool:
                 prd_id,
             )
 
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        raise
+
+
+# Ссылки на товар и его единицы из таблиц вне удаляемого набора — белый список
+# из docs/db/generated/foreign_keys.csv (выгрузка 2026-12-21). Удаление товара
+# возможно, только если ни одна из этих таблиц не ссылается на товар или его
+# единицы: остатки, документы и настройки склада не трогаем.
+_PRODUCT_REF_CHECKS = (
+    ("BI_ChargeItem", "chi_ProductID"),
+    ("COM_Inventory", "inv_ProductID"),
+    ("COM_InventoryExt", "invx_ProductID"),
+    ("COM_Lot", "lot_ProductID"),
+    ("COM_Variant", "var_ProductID"),
+    ("COM_VariantStockAttrValues", "vsv_ProductID"),
+    ("CT_CargoOrderProduct", "cou_ProductID"),
+    ("CT_CargoReceiptProduct", "crp_ProductID"),
+    ("FSM_ControlGroupProduct", "cgp_ItemID"),
+    ("FSM_ControlObject", "cob_ItemID"),
+    ("FSM_NutritionValues", "nbt_ItemID"),
+    ("FSM_PRP_JobObject", "joo_ItemID"),
+    ("FSM_TestOrderReference", "tor_ItemID"),
+    ("LV_ABCChangeLog", "abl_ProductID"),
+    ("LV_ABCRawData", "ard_ProductID"),
+    ("LV_ABCResult", "abr_ProductID"),
+    ("LV_BonusPolicyItem", "bpi_BonusItemID"),
+    ("LV_BonusPolicyItem", "bpi_OrderItemID"),
+    ("LV_ConsCargoItem", "cai_ProductID"),
+    ("LV_CountDetailStock", "cds_ProductID"),
+    ("LV_CountDtlStockDif", "cdd_ProductID"),
+    ("LV_CountPlanItem", "cpi_ProductID"),
+    ("LV_CountSN", "csn_ProductID"),
+    ("LV_CountStock", "csk_ProductID"),
+    ("LV_CountStockDif", "csd_ProductID"),
+    ("LV_CustomerQuota", "cqt_ProductID"),
+    ("LV_ERPInventory", "eri_ProductID"),
+    ("LV_ItemQuota", "iqt_ProductID"),
+    ("LV_LocAttrCoexist", "lac_ProductID"),
+    ("LV_LocAttrConstraint", "lco_ProductID"),
+    ("LV_LocProdConstraint", "lpc_ProductID"),
+    ("LV_MissingStockLog", "msl_ProductID"),
+    ("LV_OrderItem", "ori_ProductID"),
+    ("LV_OrderShipGroupItem", "ogi_ProductID"),
+    ("LV_OverridenLocationLog", "oll_ProductID"),
+    ("LV_ProdStockAttrValRetain", "psr_ProductID"),
+    ("LV_ProductBond", "pbd_BondProductID"),
+    ("LV_ProductBond", "pbd_ProductID"),
+    ("LV_ProductStoreSys", "pss_ProductID"),
+    ("LV_ProductSubstitute", "psu_ProductID"),
+    ("LV_ProductSubstitute", "psu_SubstProductID"),
+    ("LV_ProductSupplier", "prs_ProductID"),
+    ("LV_ProductTemp", "prdt_ProductID"),
+    ("LV_PurchaseOrderItem", "poi_ProductID"),
+    ("LV_ReceiptItem", "rci_ProductID"),
+    ("LV_ReceiptProductPlan", "rpp_ProductID"),
+    ("LV_ReceiptStatistics", "rst_ProductID"),
+    ("LV_ReplenishmentAdvice", "rpa_ProductID"),
+    ("LV_SN", "snr_ProductID"),
+    ("LV_SNSSCC", "sns_ProductID"),
+    ("LV_ShipContainerCheck", "sch_ProductID"),
+    ("LV_ShipStock", "shs_ProductID"),
+    ("LV_ShipStockDelivery", "ssd_ProductID"),
+    ("LV_StandardPackType", "sdp_BondItemID"),
+    ("LV_Stock", "stk_ProductID"),
+    ("LV_StoreSysAttrCoexist", "ssc_ProductID"),
+    ("LV_Task", "tsk_ProductID"),
+    ("PRO_IntItemsFlowByPS", "sif_ItemID"),
+    ("PRO_IntItemsFlowByProdOrder", "pif_ItemID"),
+    ("PRO_InventoryLogProduction", "ilp_ItemID"),
+    ("PRO_InventoryLogProduction", "ilp_RefItemID"),
+    ("PRO_MaterialsByPS", "bol_ItemID"),
+    ("PRO_MaterialsByProdOrder", "pol_ItemID"),
+    ("PRO_ProdItemsByPS", "spi_ItemID"),
+    ("PRO_ProdItemsByProdOrder", "ppi_ItemID"),
+    ("PRO_ProductionOrder", "pod_RefItemID"),
+    ("PRO_ProductionSpecification", "psp_RefItemID"),
+    ("ST_DocumentTransItem", "dti_ProductID"),
+    ("ST_DocumentTransParameters", "tpr_ContainerProductID"),
+    ("ST_DocumentTransTotalPeriod", "tpo_ProductID"),
+    ("ST_DocumentTransTotalProduct", "tot_ProductID"),
+    ("TestManageTable", "tst_ProductID"),
+)
+
+
+_UNIT_REF_CHECKS = (
+    ("COM_Inventory", "inv_ItemUnitID"),
+    ("COM_InventoryExt", "invx_ItemUnitID"),
+    ("COM_LotGenealogy", "lge_FromLotUnitID"),
+    ("CT_CargoOrderProduct", "cou_ItemUnitID"),
+    ("CT_CargoReceiptProduct", "crp_ItemUnitID"),
+    ("LV_BonusPolicyItem", "bpi_BonusItemUnitID"),
+    ("LV_BonusPolicyItem", "bpi_OrderItemUnitID"),
+    ("LV_ConsCargoItem", "cai_ItemUnitID"),
+    ("LV_CountDetailStock", "cds_AreaUnitID"),
+    ("LV_CountDetailStock", "cds_CUItemUnitID"),
+    ("LV_CountDetailStock", "cds_LengthUnitID"),
+    ("LV_CountDetailStock", "cds_VolumeUnitID"),
+    ("LV_CountDetailStock", "cds_WeightUnitID"),
+    ("LV_CountDtlStockDif", "cdd_CUItemUnitID"),
+    ("LV_CountDtlStockDif", "cdd_ItemUnitID"),
+    ("LV_CountDtlStockPackType", "cpt_ItemUnitID"),
+    ("LV_CountStock", "csk_ItemUnitID"),
+    ("LV_CountStockDif", "csd_ItemUnitID"),
+    ("LV_CustomerQuota", "cqt_MaxOrderItemUnitID"),
+    ("LV_CustomerQuota", "cqt_MinOrderItemUnitID"),
+    ("LV_CustomerQuota", "cqt_OrderGrainItemUnitID"),
+    ("LV_ERPInventory", "eri_ItemUnitID"),
+    ("LV_ExpStock", "Esk_CUItemUnitID"),
+    ("LV_ExpStockPackType", "Ept_ItemUnitID"),
+    ("LV_ItemQuota", "iqt_MaxOrderItemUnitID"),
+    ("LV_ItemQuota", "iqt_MinOrderItemUnitID"),
+    ("LV_ItemQuota", "iqt_OrderGrainItemUnitID"),
+    ("LV_MissingStockLog", "msl_ItemUnitID"),
+    ("LV_OrderItem", "ori_ItemUnitID"),
+    ("LV_OrderItem", "ori_SUItemUnitID"),
+    ("LV_OrderShipGroupItem", "ogi_SUItemUnitID"),
+    ("LV_OrderShipGroupItemAnalysis", "oga_ItemUnitID"),
+    ("LV_OrderShipItemAnalysis", "oia_ItemUnitID"),
+    ("LV_OrderShipItemProdItem", "opi_ItemUnitID"),
+    ("LV_OrderShipItemShipStock", "osk_SUItemUnitID"),
+    ("LV_OrderShipItemStock", "oss_SUItemUnitID"),
+    ("LV_OverridenLocationLog", "oll_ItemUnitID"),
+    ("LV_ProductBond", "pbd_ItemUnitID"),
+    ("LV_PurchaseOrderItem", "poi_ExpectedItemUnitID"),
+    ("LV_PurchaseOrderItem", "poi_ReceiptItemUnitID"),
+    ("LV_ReceiptItem", "rci_ActItemUnitID"),
+    ("LV_ReceiptItem", "rci_DocItemUnitID"),
+    ("LV_ReceiptItem", "rci_InputItemUnitID"),
+    ("LV_ReceiptItemAllocation", "ria_ItemUnitID"),
+    ("LV_ReceiptProductPlan", "rpp_ItemUnitID"),
+    ("LV_ReceiptStatistics", "rst_InputItemUnitID"),
+    ("LV_ReceiptStatistics", "rst_ReceiptItemUnitID"),
+    ("LV_ReplenishmentAdvice", "rpa_CUItemUnitID"),
+    ("LV_ReplenishmentAdvice", "rpa_POItemUnitID"),
+    ("LV_ReturnItem", "rei_DocItemUnitID"),
+    ("LV_ReturnItem", "rei_InputItemUnitID"),
+    ("LV_ReturnItem", "rei_ItemUnitID"),
+    ("LV_ShipContainerCheck", "sch_ItemUnitID"),
+    ("LV_ShipStock", "shs_AreaUnitID"),
+    ("LV_ShipStock", "shs_CUItemUnitID"),
+    ("LV_ShipStock", "shs_LengthUnitID"),
+    ("LV_ShipStock", "shs_VolumeUnitID"),
+    ("LV_ShipStock", "shs_WeightUnitID"),
+    ("LV_ShipStockDelivery", "ssd_ItemUnitID"),
+    ("LV_ShipStockPackType", "ssp_ItemUnitID"),
+    ("LV_Stock", "stk_AreaUnitID"),
+    ("LV_Stock", "stk_CUItemUnitID"),
+    ("LV_Stock", "stk_LengthUnitID"),
+    ("LV_Stock", "stk_VolumeUnitID"),
+    ("LV_Stock", "stk_WeightUnitID"),
+    ("LV_StockPackType", "spt_ItemUnitID"),
+    ("LV_Task", "tsk_ItemUnitID"),
+    ("LV_TaskPackType", "tpt_ItemUnitID"),
+    ("PRO_IntItemsFlowByPS", "sif_ItemCUnitID"),
+    ("PRO_IntItemsFlowByPS", "sif_ItemUnitID"),
+    ("PRO_IntItemsFlowByProdOrder", "pif_ItemCUnitID"),
+    ("PRO_IntItemsFlowByProdOrder", "pif_ItemUnitID"),
+    ("PRO_InventoryLogProduction", "ilp_CUUnitID"),
+    ("PRO_InventoryLogProduction", "ilp_IssueItemUnitID"),
+    ("PRO_InventoryLogProduction", "ilp_ReceiptItemUnitID"),
+    ("PRO_MaterialsByPS", "bol_ReqNetQtyItemCUnitID"),
+    ("PRO_MaterialsByPS", "bol_ReqNetQtyItemUnitID"),
+    ("PRO_MaterialsByProdOrder", "pol_ItemCUnitID"),
+    ("PRO_MaterialsByProdOrder", "pol_ItemUnitID"),
+    ("PRO_ProdItemsByPS", "spi_ItemCUnitID"),
+    ("PRO_ProdItemsByPS", "spi_ItemUnitID"),
+    ("PRO_ProdItemsByProdOrder", "ppi_ItemCUnitID"),
+    ("PRO_ProdItemsByProdOrder", "ppi_ItemUnitID"),
+    ("PRO_ProductionOrder", "pod_RefItemCUnitID"),
+    ("PRO_ProductionOrder", "pod_RefItemUnitID"),
+    ("PRO_ProductionSpecification", "psp_RefItemCUnitID"),
+    ("PRO_ProductionSpecification", "psp_RefItemUnitID"),
+    ("ST_DocumentTransItem", "dti_AUItemUnitID"),
+    ("ST_DocumentTransItemQTY", "Dtq_ItemUnitID"),
+)
+
+_DELETE_IN_USE = (
+    "Товар нельзя удалить: на него ссылаются остатки, документы или настройки "
+    "склада. Удаление возможно только для товара без следов использования."
+)
+
+_UNIT_IDS_SUBQUERY = "(SELECT itu_ID FROM dbo.LV_ItemUnit WHERE itu_ProductID = ?)"
+
+
+def create_product(conn, data) -> int:
+    """Создаёт товар одной транзакцией, возвращает новый prd_ID.
+
+    data — app.schemas.products.ProductCreateRequest. Строки складских
+    комплексов создаются по одной на каждый COM_LogisticSite (как у
+    существующих товаров, проверено 2026-12-24); ls_rows из тела не используются.
+    Единицы измерения создаются отдельно: create_product_unit (форма 013).
+    При нарушении проверок — ProductSaveConflict.
+    """
+    cur = conn.cursor()
+    try:
+        duplicate = cur.execute(
+            "SELECT 1 FROM dbo.LV_Product WHERE prd_PrimaryCode = ?",
+            data.primary_code,
+        ).fetchone()
+        if duplicate is not None:
+            raise ProductSaveConflict("Код товара уже занят: " + data.primary_code)
+        _check_stock_attribute_flags(data)
+        if data.template_id is not None:
+            tpl = cur.execute(
+                "SELECT 1 FROM dbo.LV_ProductTemplate WHERE ptn_ID = ?",
+                data.template_id,
+            ).fetchone()
+            if tpl is None:
+                raise ProductSaveConflict("Шаблон товара не найден")
+
+        new_id = _next_id(cur, "LV_Product", "prd_ID")
+        # Домен 0 — как у подавляющего большинства товаров базы (2026-12-24).
+        domain_id = 0
+        cur.execute(
+            "INSERT INTO dbo.LV_Product (prd_ID, "
+            + ", ".join(_PRODUCT_EDIT_COLUMNS)
+            + ", prd_TemplateID, prd_DomainID, prd_LastUpdateTime) VALUES (?, "
+            + ", ".join("?" for _ in _PRODUCT_EDIT_COLUMNS)
+            + ", ?, ?, GETDATE())",
+            new_id,
+            *_product_edit_values(data),
+            data.template_id,
+            domain_id,
+        )
+        cur.execute(
+            "INSERT INTO dbo.LV_ProductLang (prdl_ID, prdl_ProductID, "
+            "prdl_Description, prdl_ShortDescription, prdl_LanguageID, "
+            "prdl_DomainID) VALUES (?, ?, ?, ?, 4, ?)",
+            _next_id(cur, "LV_ProductLang", "prdl_ID"),
+            new_id,
+            data.description,
+            data.short_description,
+            domain_id,
+        )
+        for depositor_id in dict.fromkeys(data.owners):
+            cur.execute(
+                "INSERT INTO dbo.LV_ProductDepositor (pdp_ID, pdp_ProductID, "
+                "pdp_DepositorID, pdp_DomainID) VALUES (?, ?, ?, ?)",
+                _next_id(cur, "LV_ProductDepositor", "pdp_ID"),
+                new_id,
+                depositor_id,
+                domain_id,
+            )
+        for (site_id,) in cur.execute(
+            "SELECT los_ID FROM dbo.COM_LogisticSite ORDER BY los_ID"
+        ).fetchall():
+            cur.execute(
+                "INSERT INTO dbo.LV_ProductLS (pls_ID, pls_ProductID, "
+                "pls_LogisticSiteID, pls_SNLED, pls_TopQtySNLED, pls_SNPerSSCCLED, "
+                "pls_DomainID) VALUES (?, ?, ?, 0, 0, 0, ?)",
+                _next_id(cur, "LV_ProductLS", "pls_ID"),
+                new_id,
+                site_id,
+                domain_id,
+            )
+
+        attr_counts: dict[int, int] = {}
+        for item in data.attributes:
+            if item.attribute_id is not None:
+                attr_counts[item.attribute_id] = attr_counts.get(item.attribute_id, 0) + 1
+        for item in data.attributes:
+            if item.attribute_id is None:
+                continue
+            cur.execute(
+                "INSERT INTO dbo.LV_ProductAttributesValues (pav_ID, "
+                "pav_ProductID, pav_attributeID, pav_Value, pav_Order, "
+                "pav_RequiredForStorageLed, pav_NotForPuttingLED, pav_DomainID) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                _next_id(cur, "LV_ProductAttributesValues", "pav_ID"),
+                new_id,
+                item.attribute_id,
+                item.value,
+                attribute_order(attr_counts, item.attribute_id, item.order),
+                _bit(item.required_for_storage),
+                _bit(item.not_for_putting),
+                domain_id,
+            )
+        for item in data.stock_attributes:
+            if item.attribute_id is None:
+                continue
+            cur.execute(
+                "INSERT INTO dbo.LV_ProductStockAttributes (psa_ID, "
+                "psa_ProductID, psa_AttributeID, psa_MultipleValuesLED, "
+                "psa_UniquePerCULED, psa_UseInVariantLED, psa_UseInLotLED, "
+                "psa_UseInInvLED, psa_UseInInvExtLED, psa_OrderPreferenceLED, "
+                "psa_PolicyPriority, psa_DomainID) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                _next_id(cur, "LV_ProductStockAttributes", "psa_ID"),
+                new_id,
+                item.attribute_id,
+                _bit(item.multiple_values),
+                _bit(item.unique_per_cu),
+                _bit(item.use_in_variant),
+                _bit(item.use_in_lot),
+                _bit(item.use_in_inv),
+                _bit(item.use_in_extra_inv),
+                _bit(item.order_preference),
+                item.policy_priority,
+                domain_id,
+            )
+        for item in data.barcodes:
+            cur.execute(
+                "INSERT INTO dbo.LV_ProductBarcode (pbc_ID, pbc_ProductID, "
+                "pbc_String, pbc_ItemUnitID, pbc_BarcodeTypeID, pbc_Multiplier, "
+                "pbc_Memo, pbc_UseInContLabelLED, pbc_DomainID) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                _next_id(cur, "LV_ProductBarcode", "pbc_ID"),
+                new_id,
+                item.barcode,
+                item.unit_id,
+                item.barcode_type_id,
+                item.multiplier,
+                item.memo,
+                _bit(item.use_in_cont_label),
+                domain_id,
+            )
+        conn.commit()
+        return new_id
+    except Exception:
+        conn.rollback()
+        raise
+
+
+def delete_product(conn, prd_id: int) -> bool:
+    """Удаляет товар одной транзакцией вместе со строками карточки и единицами.
+
+    Возвращает False, если товара нет. Если на товар или его единицы ссылаются
+    таблицы вне удаляемого набора (остатки, документы, настройки) —
+    ProductSaveConflict, ничего не удаляется.
+    """
+    cur = conn.cursor()
+    try:
+        row = cur.execute(
+            "SELECT prd_ID FROM dbo.LV_Product WITH (UPDLOCK, ROWLOCK) "
+            "WHERE prd_ID = ?",
+            prd_id,
+        ).fetchone()
+        if row is None:
+            conn.rollback()
+            return False
+        for table, column in _PRODUCT_REF_CHECKS:
+            used = cur.execute(
+                "SELECT TOP 1 1 FROM dbo." + table + " WHERE " + column + " = ?",
+                prd_id,
+            ).fetchone()
+            if used is not None:
+                raise ProductSaveConflict(_DELETE_IN_USE)
+        for table, column in _UNIT_REF_CHECKS:
+            used = cur.execute(
+                "SELECT TOP 1 1 FROM dbo." + table + " WHERE " + column
+                + " IN " + _UNIT_IDS_SUBQUERY,
+                prd_id,
+            ).fetchone()
+            if used is not None:
+                raise ProductSaveConflict(_DELETE_IN_USE)
+
+        cur.execute("DELETE FROM dbo.LV_ProductBarcode WHERE pbc_ProductID = ?", prd_id)
+        cur.execute("DELETE FROM dbo.LV_ProductLS WHERE pls_ProductID = ?", prd_id)
+        cur.execute(
+            "DELETE FROM dbo.LV_ProductAttributesValues WHERE pav_ProductID = ?", prd_id
+        )
+        cur.execute(
+            "DELETE FROM dbo.LV_ProductStockAttributes WHERE psa_ProductID = ?", prd_id
+        )
+        cur.execute("DELETE FROM dbo.LV_ProductDepositor WHERE pdp_ProductID = ?", prd_id)
+        cur.execute("DELETE FROM dbo.LV_ProductLang WHERE prdl_ProductID = ?", prd_id)
+        cur.execute(
+            "DELETE FROM dbo.LV_ItemPackTypeHierarchy WHERE iph_ChildItemUnitID IN "
+            + _UNIT_IDS_SUBQUERY + " OR iph_ParentItemUnitID IN " + _UNIT_IDS_SUBQUERY,
+            prd_id,
+            prd_id,
+        )
+        cur.execute(
+            "DELETE FROM dbo.LV_ItemPackType WHERE ipt_ItemUnitID IN " + _UNIT_IDS_SUBQUERY,
+            prd_id,
+        )
+        cur.execute(
+            "DELETE FROM dbo.LV_ItemUnitPacking WHERE iup_ItemUnitID IN " + _UNIT_IDS_SUBQUERY,
+            prd_id,
+        )
+        cur.execute("DELETE FROM dbo.LV_ItemUnitConversion WHERE iuc_ProductID = ?", prd_id)
+        cur.execute("DELETE FROM dbo.LV_ItemUnit WHERE itu_ProductID = ?", prd_id)
+        cur.execute("DELETE FROM dbo.LV_Product WHERE prd_ID = ?", prd_id)
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        raise
+
+
+# --- «Единицы измерения - Управление» (013): CRUD единицы товара ---
+
+# Поля единицы со статусом edit (013). Общий список для INSERT и UPDATE.
+_UNIT_EDIT_COLUMNS = (
+    "itu_UnitID",
+    "itu_UseLevelID",
+    "itu_AlternateStockUnitLED",
+    "itu_ConsumerUnitLED",
+    "itu_SaleUnitLED",
+    "itu_OrderUnitLED",
+    "itu_ReceivingUnitLED",
+    "itu_BalanceLED",
+    "itu_POrderUnitLED",
+    "itu_MinReceivingUnitLED",
+    "itu_InputUnitLED",
+    "itu_PickWholeLED",
+    "itu_PickFromStockLED",
+    "itu_QtyNotDefaultedLED",
+    "itu_StockControlLED",
+    "itu_VarUpperLimit",
+    "itu_VarLowerLimit",
+    "itu_VarPercentLED",
+    "itu_UseAsNetWeightLED",
+    "itu_VariableDeadWeightLED",
+    "itu_ExceedOrderLimit",
+)
+
+_PACK_EDIT_COLUMNS = (
+    "ipt_ContainerLED",
+    "ipt_SSCCCode",
+    "ipt_StowageFactor",
+    "ipt_Length",
+    "ipt_Width",
+    "ipt_Height",
+    "ipt_LengthUnitID",
+    "ipt_Volume",
+    "ipt_VolumeUnitID",
+    "ipt_GeometryID",
+    "ipt_EmptyDimensionsLED",
+    "ipt_DeadWeight",
+    "ipt_NetWeight",
+    "ipt_WeightUnitID",
+)
+
+# Ссылки на ОДНУ единицу из таблиц вне удаляемого набора. К _UNIT_REF_CHECKS
+# добавлены штрихкоды и строки складских комплексов: при удалении товара они
+# удаляются раньше единиц, а при удалении одной единицы остаются и запрещают
+# удаление (foreign_keys.csv, VERIFIED 2026-12-24).
+_UNIT_DELETE_REF_CHECKS = _UNIT_REF_CHECKS + (
+    ("LV_ProductBarcode", "pbc_ItemUnitID"),
+    ("LV_ProductLS", "pls_ReplItemUnitID"),
+    ("LV_ProductLS", "pls_CustValueItemUnitID"),
+    ("LV_ProductLS", "pls_PrimCustItemUnitID"),
+)
+
+_UNIT_DELETE_IN_USE = (
+    "Единицу нельзя удалить: на неё ссылаются остатки, документы, штрихкоды "
+    "или настройки склада."
+)
+
+
+def _unit_edit_values(data) -> tuple:
+    """Значения _UNIT_EDIT_COLUMNS. «Держать на складе» недоступно при способе
+    использования 1 «Иерархия типов упаковки» (013) — флаг гасится."""
+    alternate = data.alternate_stock and data.use_level_id != 1
+    return (
+        data.unit_id,
+        data.use_level_id,
+        _bit(alternate),
+        _bit(data.is_minimum),
+        _bit(data.is_ship),
+        _bit(data.is_order_default),
+        _bit(data.is_receiving_default),
+        _bit(data.is_balance),
+        _bit(data.is_porder_default),
+        _bit(data.is_min_receiving),
+        _bit(data.is_input),
+        _bit(data.pick_whole),
+        _bit(data.pick_from_stock),
+        _bit(data.qty_not_defaulted),
+        _bit(data.stock_control),
+        data.var_upper_limit,
+        data.var_lower_limit,
+        _bit(data.var_percent),
+        _bit(data.use_as_net_weight),
+        _bit(data.variable_dead_weight),
+        data.exceed_order_limit,
+    )
+
+
+def _pack_edit_values(pack) -> tuple:
+    """Значения _PACK_EDIT_COLUMNS. SSCC и коэффициент укладки доступны только
+    при признаке «Единица хранения» (013)."""
+    return (
+        _bit(pack.container),
+        pack.sscc_code if pack.container else None,
+        pack.stowage_factor if pack.container else None,
+        pack.length,
+        pack.width,
+        pack.height,
+        pack.length_unit_id,
+        pack.volume,
+        pack.volume_unit_id,
+        pack.geometry_id,
+        _bit(pack.empty_dimensions),
+        pack.dead_weight,
+        pack.net_weight,
+        pack.weight_unit_id,
+    )
+
+
+def _check_unit_dictionaries(cur, prd_id: int, itu_id: int | None, data) -> None:
+    """Справочники и запрет второй строки с той же единицей у товара."""
+    if cur.execute(
+        "SELECT 1 FROM dbo.LV_Unit WHERE unt_ID = ?", data.unit_id
+    ).fetchone() is None:
+        raise ProductSaveConflict("Выбранная единица отсутствует в справочнике")
+    if cur.execute(
+        "SELECT 1 FROM dbo.LV_ItemUnitUseLevel WHERE iuu_ID = ?", data.use_level_id
+    ).fetchone() is None:
+        raise ProductSaveConflict("Неизвестный способ использования единицы")
+    duplicate_sql = (
+        "SELECT 1 FROM dbo.LV_ItemUnit WHERE itu_ProductID = ? AND itu_UnitID = ?"
+    )
+    params: tuple = (prd_id, data.unit_id)
+    if itu_id is not None:
+        duplicate_sql += " AND itu_ID <> ?"
+        params = (prd_id, data.unit_id, itu_id)
+    if cur.execute(duplicate_sql, *params).fetchone() is not None:
+        raise ProductSaveConflict("Такая единица у товара уже есть")
+
+
+def _check_unit_hierarchy(cur, prd_id: int, itu_id: int, rows) -> None:
+    """Иерархия: коробка — единица того же товара, не сама эта единица,
+    без повторов, один родитель на единицу, без циклов."""
+    ancestors: set[int] = set()
+    current: int | None = itu_id
+    while current is not None and current not in ancestors:
+        ancestors.add(current)
+        row = cur.execute(
+            "SELECT TOP 1 iph_ParentItemUnitID FROM dbo.LV_ItemPackTypeHierarchy "
+            "WHERE iph_ChildItemUnitID = ? ORDER BY iph_ID",
+            current,
+        ).fetchone()
+        current = row[0] if row is not None else None
+
+    seen: set[int] = set()
+    for item in rows:
+        child = item.child_item_unit_id
+        if child == itu_id:
+            raise ProductSaveConflict("Единица не может быть вложенной в саму себя")
+        if child in seen:
+            raise ProductSaveConflict("Единица повторяется в иерархии упаковки")
+        seen.add(child)
+        if cur.execute(
+            "SELECT 1 FROM dbo.LV_ItemUnit WHERE itu_ID = ? AND itu_ProductID = ?",
+            child,
+            prd_id,
+        ).fetchone() is None:
+            raise ProductSaveConflict("Коробка должна быть единицей этого же товара")
+        if child in ancestors:
+            raise ProductSaveConflict("Иерархия упаковки образует цикл")
+        if cur.execute(
+            "SELECT 1 FROM dbo.LV_ItemPackTypeHierarchy "
+            "WHERE iph_ChildItemUnitID = ? AND iph_ParentItemUnitID <> ?",
+            child,
+            itu_id,
+        ).fetchone() is not None:
+            raise ProductSaveConflict(
+                "Коробка уже подчинена другой единице товара"
+            )
+
+
+def _write_unit_pack_type(cur, itu_id: int, pack, domain_id: int) -> None:
+    """У каждой единицы товара есть строка типа упаковки (проверено по данным
+    2026-12-24): обновляем существующую или создаём."""
+    values = _pack_edit_values(pack)
+    row = cur.execute(
+        "SELECT TOP 1 ipt_ID FROM dbo.LV_ItemPackType WHERE ipt_ItemUnitID = ? "
+        "ORDER BY ipt_ID",
+        itu_id,
+    ).fetchone()
+    if row is None:
+        cur.execute(
+            "INSERT INTO dbo.LV_ItemPackType (ipt_ID, ipt_ItemUnitID, "
+            + ", ".join(_PACK_EDIT_COLUMNS)
+            + ", ipt_DomainID) VALUES (?, ?, "
+            + ", ".join("?" for _ in _PACK_EDIT_COLUMNS)
+            + ", ?)",
+            _next_id(cur, "LV_ItemPackType", "ipt_ID"),
+            itu_id,
+            *values,
+            domain_id,
+        )
+    else:
+        cur.execute(
+            "UPDATE dbo.LV_ItemPackType SET "
+            + ", ".join(column + " = ?" for column in _PACK_EDIT_COLUMNS)
+            + " WHERE ipt_ID = ?",
+            *values,
+            row[0],
+        )
+
+
+def _replace_unit_hierarchy(cur, itu_id: int, rows, domain_id: int) -> None:
+    cur.execute(
+        "DELETE FROM dbo.LV_ItemPackTypeHierarchy WHERE iph_ParentItemUnitID = ?",
+        itu_id,
+    )
+    for item in rows:
+        cur.execute(
+            "INSERT INTO dbo.LV_ItemPackTypeHierarchy (iph_ID, iph_ParentItemUnitID, "
+            "iph_ChildItemUnitID, iph_Quantity, iph_Layers, iph_DomainID) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            _next_id(cur, "LV_ItemPackTypeHierarchy", "iph_ID"),
+            itu_id,
+            item.child_item_unit_id,
+            item.quantity,
+            item.layers,
+            domain_id,
+        )
+
+
+def get_product_unit(conn, prd_id: int, itu_id: int) -> dict | None:
+    """Карточка единицы товара: три вкладки формы 013 + иерархия упаковки."""
+    cur = conn.cursor()
+    row = cur.execute(
+        "SELECT itu.itu_ID, itu.itu_UnitID, u.unt_Code, ul.untl_Description, "
+        "itu.itu_UseLevelID, iuu.iuu_Message_Code, m.msg_Greek, "
+        "itu.itu_AlternateStockUnitLED, itu.itu_ConsumerUnitLED, itu.itu_SaleUnitLED, "
+        "itu.itu_OrderUnitLED, itu.itu_ReceivingUnitLED, itu.itu_BalanceLED, "
+        "itu.itu_POrderUnitLED, itu.itu_MinReceivingUnitLED, itu.itu_InputUnitLED, "
+        "itu.itu_PickWholeLED, itu.itu_PickFromStockLED, itu.itu_QtyNotDefaultedLED, "
+        "itu.itu_StockControlLED, itu.itu_VarUpperLimit, itu.itu_VarLowerLimit, "
+        "itu.itu_VarPercentLED, itu.itu_UseAsNetWeightLED, itu.itu_VariableDeadWeightLED, "
+        "itu.itu_ExceedOrderLimit "
+        "FROM dbo.LV_ItemUnit itu "
+        "LEFT JOIN dbo.LV_Unit u ON u.unt_ID = itu.itu_UnitID "
+        + _UNIT_LABEL
+        + "LEFT JOIN dbo.LV_ItemUnitUseLevel iuu ON iuu.iuu_ID = itu.itu_UseLevelID "
+        "OUTER APPLY (SELECT TOP 1 msg.msg_Greek FROM dbo.LV_Messages msg "
+        "WHERE msg.msg_code = iuu.iuu_Message_Code AND msg.msg_languageID = 4 "
+        "ORDER BY msg.msg_ID) m "
+        "WHERE itu.itu_ID = ? AND itu.itu_ProductID = ?",
+        itu_id,
+        prd_id,
+    ).fetchone()
+    if row is None:
+        return None
+
+    general = {
+        "itu_id": row[0],
+        "unit_id": row[1],
+        "unit": format_label(row[2], row[3]) or _text(row[2]),
+        "use_level_id": row[4],
+        "use_level": _text(row[6]) or _text(row[5]),
+        "alternate_stock": _flag(row[7]),
+        "is_minimum": _flag(row[8]),
+        "is_ship": _flag(row[9]),
+        "is_order_default": _flag(row[10]),
+        "is_receiving_default": _flag(row[11]),
+        "is_balance": _flag(row[12]),
+        "is_porder_default": _flag(row[13]),
+        "is_min_receiving": _flag(row[14]),
+        "is_input": _flag(row[15]),
+    }
+    extra = {
+        "pick_whole": _flag(row[16]),
+        "pick_from_stock": _flag(row[17]),
+        "qty_not_defaulted": _flag(row[18]),
+        "stock_control": _flag(row[19]),
+        "var_upper_limit": row[20],
+        "var_lower_limit": row[21],
+        "var_percent": _flag(row[22]),
+        "use_as_net_weight": _flag(row[23]),
+        "variable_dead_weight": _flag(row[24]),
+        "exceed_order_limit": row[25],
+    }
+
+    pack_row = cur.execute(
+        "SELECT TOP 1 ipt_ContainerLED, ipt_SSCCCode, ipt_StowageFactor, "
+        "ipt_Length, ipt_Width, ipt_Height, ipt_LengthUnitID, ipt_Volume, "
+        "ipt_VolumeUnitID, ipt_GeometryID, ipt_EmptyDimensionsLED, ipt_DeadWeight, "
+        "ipt_NetWeight, ipt_WeightUnitID "
+        "FROM dbo.LV_ItemPackType WHERE ipt_ItemUnitID = ? ORDER BY ipt_ID",
+        itu_id,
+    ).fetchone()
+    if pack_row is None:
+        pack_type = {
+            "container": False,
+            "sscc_code": None,
+            "stowage_factor": None,
+            "length": None,
+            "width": None,
+            "height": None,
+            "length_unit_id": None,
+            "volume": None,
+            "volume_unit_id": None,
+            "geometry_id": None,
+            "empty_dimensions": False,
+            "dead_weight": None,
+            "net_weight": None,
+            "weight_unit_id": None,
+        }
+    else:
+        pack_type = {
+            "container": _flag(pack_row[0]),
+            "sscc_code": pack_row[1],
+            "stowage_factor": pack_row[2],
+            "length": pack_row[3],
+            "width": pack_row[4],
+            "height": pack_row[5],
+            "length_unit_id": pack_row[6],
+            "volume": pack_row[7],
+            "volume_unit_id": pack_row[8],
+            "geometry_id": pack_row[9],
+            "empty_dimensions": _flag(pack_row[10]),
+            "dead_weight": pack_row[11],
+            "net_weight": pack_row[12],
+            "weight_unit_id": pack_row[13],
+        }
+
+    hierarchy = [
+        {
+            "id": r[0],
+            "child_item_unit_id": r[1],
+            "child": format_label(r[2], r[3]) or f"#{r[1]}",
+            "quantity": r[4],
+            "layers": r[5],
+        }
+        for r in cur.execute(
+            "SELECT h.iph_ID, h.iph_ChildItemUnitID, cu.unt_Code, cul.untl_Description, "
+            "h.iph_Quantity, h.iph_Layers "
+            "FROM dbo.LV_ItemPackTypeHierarchy h "
+            "LEFT JOIN dbo.LV_ItemUnit ciu ON ciu.itu_ID = h.iph_ChildItemUnitID "
+            "LEFT JOIN dbo.LV_Unit cu ON cu.unt_ID = ciu.itu_UnitID "
+            "LEFT JOIN dbo.LV_UnitLang cul ON cul.untl_UnitID = cu.unt_ID "
+            "AND cul.untl_LanguageID = 4 "
+            "WHERE h.iph_ParentItemUnitID = ? ORDER BY h.iph_ID",
+            itu_id,
+        ).fetchall()
+    ]
+
+    return {
+        "general": general,
+        "extra": extra,
+        "pack_type": pack_type,
+        "hierarchy": hierarchy,
+    }
+
+
+def create_product_unit(conn, prd_id: int, data) -> int | None:
+    """Создаёт единицу товара одной транзакцией, возвращает новый itu_ID.
+
+    data — app.schemas.products.ProductUnitSaveRequest. None — товара нет.
+    Первая единица товара автоматически становится минимальной; установка
+    признака снимает его с остальных единиц в той же транзакции.
+    """
+    cur = conn.cursor()
+    try:
+        product = cur.execute(
+            "SELECT prd_DomainID FROM dbo.LV_Product WITH (UPDLOCK, ROWLOCK) "
+            "WHERE prd_ID = ?",
+            prd_id,
+        ).fetchone()
+        if product is None:
+            conn.rollback()
+            return None
+        domain_id = product[0]
+        _check_unit_dictionaries(cur, prd_id, None, data)
+
+        count = cur.execute(
+            "SELECT COUNT(*) FROM dbo.LV_ItemUnit WHERE itu_ProductID = ?", prd_id
+        ).fetchone()[0]
+        if count == 0 and not data.is_minimum:
+            data = data.model_copy(update={"is_minimum": True})
+        if not data.is_minimum:
+            has_minimum = cur.execute(
+                "SELECT TOP 1 1 FROM dbo.LV_ItemUnit "
+                "WHERE itu_ProductID = ? AND itu_ConsumerUnitLED = 1",
+                prd_id,
+            ).fetchone()
+            if has_minimum is None:
+                raise ProductSaveConflict("У товара должна быть минимальная единица")
+        if data.is_minimum:
+            cur.execute(
+                "UPDATE dbo.LV_ItemUnit SET itu_ConsumerUnitLED = 0 "
+                "WHERE itu_ProductID = ? AND itu_ConsumerUnitLED = 1",
+                prd_id,
+            )
+
+        new_id = _next_id(cur, "LV_ItemUnit", "itu_ID")
+        _check_unit_hierarchy(cur, prd_id, new_id, data.hierarchy)
+        cur.execute(
+            "INSERT INTO dbo.LV_ItemUnit (itu_ID, itu_ProductID, "
+            + ", ".join(_UNIT_EDIT_COLUMNS)
+            + ", itu_DomainID) VALUES (?, ?, "
+            + ", ".join("?" for _ in _UNIT_EDIT_COLUMNS)
+            + ", ?)",
+            new_id,
+            prd_id,
+            *_unit_edit_values(data),
+            domain_id,
+        )
+        _write_unit_pack_type(cur, new_id, data.pack_type, domain_id)
+        _replace_unit_hierarchy(cur, new_id, data.hierarchy, domain_id)
+        conn.commit()
+        return new_id
+    except Exception:
+        conn.rollback()
+        raise
+
+
+def save_product_unit(conn, prd_id: int, itu_id: int, data) -> bool:
+    """Сохраняет единицу товара одной транзакцией (UPDATE + тип упаковки +
+    иерархия). False — единицы нет. Проверки — ProductSaveConflict."""
+    cur = conn.cursor()
+    try:
+        row = cur.execute(
+            "SELECT itu_DomainID FROM dbo.LV_ItemUnit WITH (UPDLOCK, ROWLOCK) "
+            "WHERE itu_ID = ? AND itu_ProductID = ?",
+            itu_id,
+            prd_id,
+        ).fetchone()
+        if row is None:
+            conn.rollback()
+            return False
+        domain_id = row[0]
+        _check_unit_dictionaries(cur, prd_id, itu_id, data)
+
+        if not data.is_minimum:
+            others = cur.execute(
+                "SELECT COUNT(*) FROM dbo.LV_ItemUnit "
+                "WHERE itu_ProductID = ? AND itu_ID <> ?",
+                prd_id,
+                itu_id,
+            ).fetchone()[0]
+            if others == 0:
+                data = data.model_copy(update={"is_minimum": True})
+            else:
+                other_minimum = cur.execute(
+                    "SELECT TOP 1 1 FROM dbo.LV_ItemUnit "
+                    "WHERE itu_ProductID = ? AND itu_ID <> ? AND itu_ConsumerUnitLED = 1",
+                    prd_id,
+                    itu_id,
+                ).fetchone()
+                if other_minimum is None:
+                    raise ProductSaveConflict(
+                        "У товара должна быть минимальная единица: "
+                        "сначала назначьте минимальной другую единицу"
+                    )
+        if data.is_minimum:
+            cur.execute(
+                "UPDATE dbo.LV_ItemUnit SET itu_ConsumerUnitLED = 0 "
+                "WHERE itu_ProductID = ? AND itu_ID <> ? AND itu_ConsumerUnitLED = 1",
+                prd_id,
+                itu_id,
+            )
+
+        _check_unit_hierarchy(cur, prd_id, itu_id, data.hierarchy)
+        cur.execute(
+            "UPDATE dbo.LV_ItemUnit SET "
+            + ", ".join(column + " = ?" for column in _UNIT_EDIT_COLUMNS)
+            + " WHERE itu_ID = ? AND itu_ProductID = ?",
+            *_unit_edit_values(data),
+            itu_id,
+            prd_id,
+        )
+        _write_unit_pack_type(cur, itu_id, data.pack_type, domain_id)
+        _replace_unit_hierarchy(cur, itu_id, data.hierarchy, domain_id)
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        raise
+
+
+def delete_product_unit(conn, prd_id: int, itu_id: int) -> bool:
+    """Удаляет единицу товара одной транзакцией вместе с типом упаковки и
+    строками иерархии. False — единицы нет; ссылки или минимальная единица
+    при других единицах — ProductSaveConflict."""
+    cur = conn.cursor()
+    try:
+        row = cur.execute(
+            "SELECT itu_ConsumerUnitLED FROM dbo.LV_ItemUnit WITH (UPDLOCK, ROWLOCK) "
+            "WHERE itu_ID = ? AND itu_ProductID = ?",
+            itu_id,
+            prd_id,
+        ).fetchone()
+        if row is None:
+            conn.rollback()
+            return False
+        for table, column in _UNIT_DELETE_REF_CHECKS:
+            used = cur.execute(
+                "SELECT TOP 1 1 FROM dbo." + table + " WHERE " + column + " = ?",
+                itu_id,
+            ).fetchone()
+            if used is not None:
+                raise ProductSaveConflict(_UNIT_DELETE_IN_USE)
+        if _flag(row[0]):
+            others = cur.execute(
+                "SELECT COUNT(*) FROM dbo.LV_ItemUnit "
+                "WHERE itu_ProductID = ? AND itu_ID <> ?",
+                prd_id,
+                itu_id,
+            ).fetchone()[0]
+            if others > 0:
+                raise ProductSaveConflict(
+                    "Нельзя удалить минимальную единицу: "
+                    "сначала назначьте минимальной другую единицу"
+                )
+
+        cur.execute(
+            "DELETE FROM dbo.LV_ItemPackTypeHierarchy "
+            "WHERE iph_ParentItemUnitID = ? OR iph_ChildItemUnitID = ?",
+            itu_id,
+            itu_id,
+        )
+        cur.execute("DELETE FROM dbo.LV_ItemPackType WHERE ipt_ItemUnitID = ?", itu_id)
+        cur.execute("DELETE FROM dbo.LV_ItemUnitPacking WHERE iup_ItemUnitID = ?", itu_id)
+        cur.execute(
+            "DELETE FROM dbo.LV_ItemUnit WHERE itu_ID = ? AND itu_ProductID = ?",
+            itu_id,
+            prd_id,
+        )
         conn.commit()
         return True
     except Exception:

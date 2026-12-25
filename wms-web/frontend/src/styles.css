@@ -2668,3 +2668,203 @@ body.ps-resizing {
 .pc-tree__item--active {
   background: #cce4f7;
 }
+
+/* ---------- Малое окно «Товар - Поиск» по кнопке-биноклю (2026-12-25) ---------- */
+
+.plk-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 64px 16px 24px;
+  background: rgba(24, 36, 48, 0.25);
+}
+
+.plk-window {
+  display: flex;
+  flex-direction: column;
+  width: min(640px, 100%);
+  border: 1px solid #5d7ea6;
+  background: #e9eef5;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+}
+
+.plk-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 6px;
+  border-bottom: 1px solid #8ba3c0;
+  background: linear-gradient(180deg, #dbe7f5 0%, #b9cde4 100%);
+  font-size: 12px;
+}
+
+.plk-filters {
+  display: flex;
+  gap: 12px;
+  padding: 10px 10px 6px;
+}
+
+.plk-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 216px;
+  min-width: 0;
+}
+
+.plk-field--grow {
+  flex: 1 1 auto;
+}
+
+.plk-body {
+  display: flex;
+  gap: 8px;
+  padding: 4px 10px 8px;
+  min-height: 290px;
+}
+
+.plk-tree {
+  flex: none;
+  width: 176px;
+  max-height: 290px;
+  overflow: auto;
+  padding: 2px 0;
+  border: 1px solid #a9b7c6;
+  background: #fff;
+}
+
+.plk-tree__row {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 4px;
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.plk-tree__row:hover {
+  background: #e6f0fb;
+}
+
+.plk-tree__toggle {
+  width: 10px;
+  color: #0a4f9e;
+  font-weight: bold;
+  text-align: center;
+}
+
+.plk-tree__label {
+  color: #0a4f9e;
+  text-decoration: underline;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.plk-tree__icon {
+  margin-left: auto;
+  color: #4d6f96;
+  font-size: 10px;
+}
+
+.plk-tree__row--child {
+  padding-left: 22px;
+  color: #1f2d3d;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+}
+
+.plk-tree__row--active {
+  background: #cfe2f7;
+}
+
+.plk-grid-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-height: 290px;
+  overflow: auto;
+  border: 1px solid #a9b7c6;
+  background: #fff;
+}
+
+.plk-grid {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.plk-grid th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 3px 6px;
+  border: 1px solid #b9c8d8;
+  background: #eef2f8;
+  font-weight: normal;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.plk-grid td {
+  padding: 2px 6px;
+  border: 1px solid #dde5ee;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.plk-grid tbody tr {
+  cursor: default;
+  user-select: none;
+}
+
+.plk-grid tbody tr:hover td {
+  background: #eef5fd;
+}
+
+.plk-grid tbody .plk-grid__row--selected td {
+  background: #b9d9f8;
+}
+
+.plk-msg {
+  padding: 12px 6px;
+  color: #5c6b7b;
+  text-align: center;
+}
+
+.plk-hint {
+  padding: 0 10px 6px;
+  color: #5c6b7b;
+  font-size: 11px;
+}
+
+.plk-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 0 10px 10px;
+}
+
+.plk-button {
+  min-width: 88px;
+  padding: 3px 12px;
+  border: 1px solid #7f93ab;
+  background: #eef2f8;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.plk-button--ok {
+  border-color: #4f7099;
+}
+
+.plk-button:disabled {
+  color: #9aa7b5;
+  cursor: default;
+}

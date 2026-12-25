@@ -28,6 +28,7 @@ import LookupDialog, {
   type LookupPage,
   type LookupRecord,
 } from "./LookupDialog";
+import ProductLookupWindow from "./ProductLookupWindow";
 import {
   DeleteIcon,
   EditIcon,
@@ -223,19 +224,6 @@ const UNIT_COLUMNS: LookupColumn[] = [
   { key: "type_code", label: "utp_Code", width: 90 },
   { key: "dimension_code", label: "dim_Code", width: 90 },
   { key: "id", label: "unt_ID", width: 90 },
-];
-
-const PRODUCT_LOOKUP_FIELDS = [
-  { key: "code", label: "Код", width: 216 },
-  { key: "description", label: "Описание", width: 300 },
-];
-
-const PRODUCT_LOOKUP_COLUMNS: LookupColumn[] = [
-  { key: "code", label: "Код", width: 140 },
-  { key: "description", label: "Описание", width: 380 },
-  { key: "short_description", label: "Краткое описание", width: 200 },
-  { key: "template", label: "Шаблон товара", width: 220 },
-  { key: "prd_id", label: "prd_ID", width: 90 },
 ];
 
 // Загрузчики строк окон подбора: отдают записи окну LookupDialog.
@@ -437,6 +425,7 @@ export default function ProductsScreen({
   // «Грязная» форма: условия меняли, но «Поиск» или «Сброс» не нажимали.
   const [dirty, setDirty] = useState(saved?.dirty ?? false);
   const [exitAsk, setExitAsk] = useState(false);
+  const [productLookupOpen, setProductLookupOpen] = useState(false);
   // Перезагрузка списка после удаления товара.
   const [refreshKey, setRefreshKey] = useState(0);
   const nextKeyRef = useRef(1);
@@ -1473,20 +1462,9 @@ export default function ProductsScreen({
       ));
       return;
     }
-    onOpenLookup("Товар - Поиск", (close) => (
-      <LookupDialog
-        inTab
-        title="Товар - Поиск"
-        fields={PRODUCT_LOOKUP_FIELDS}
-        columns={PRODUCT_LOOKUP_COLUMNS}
-        load={loadProductRows}
-        onChoose={(row) => {
-          setField("code", row.code ? String(row.code) : "");
-          close();
-        }}
-        onClose={close}
-      />
-    ));
+    // Кнопка-бинокль открывает малое окно поверх таблицы, а не вкладку
+    // рабочей области (эталон вендора, 2026-12-25).
+    setProductLookupOpen(true);
   }
 
   function renderTab() {
@@ -1794,6 +1772,18 @@ export default function ProductsScreen({
           </label>
         </div>
       </div>
+
+      {productLookupOpen && (
+        <ProductLookupWindow
+          depositors={dictionaries?.depositors ?? []}
+          attributes={dictionaries?.product_attributes ?? []}
+          onChoose={(row) => {
+            setField("code", row.code);
+            setProductLookupOpen(false);
+          }}
+          onClose={() => setProductLookupOpen(false)}
+        />
+      )}
 
       {exitAsk && (
         <div className="ps-modal">

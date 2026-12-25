@@ -15,6 +15,7 @@ import {
 } from "./api";
 import { Field, Flag, SelectField, errorText, text, toInteger, toNumber } from "./CardFields";
 import { ExitIcon, NewIcon } from "./ProductIcons";
+import { Toast, ToastStack } from "./Toasts";
 
 type UnitTab = "general" | "extra" | "pack";
 
@@ -654,19 +655,9 @@ export default function ProductUnitForm({
             <span>Выход</span>
           </button>
         </div>
-        {notice && (
-          <div className="ps-notice ps-notice--info" role="status">
-            <span className="ps-notice__text">{notice}</span>
-            <button
-              type="button"
-              className="ps-notice__close"
-              aria-label="Скрыть сообщение"
-              onClick={() => setNotice(null)}
-            >
-              ×
-            </button>
-          </div>
-        )}
+        <ToastStack>
+          {notice && <Toast text={notice} onClose={() => setNotice(null)} />}
+        </ToastStack>
         <div className="ps-tabs-row">
           <div className="ps-filter-tabs" role="tablist" aria-label="Разделы единицы товара">
             {UNIT_TABS.map((tab) => {

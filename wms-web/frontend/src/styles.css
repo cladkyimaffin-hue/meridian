@@ -905,17 +905,30 @@ select {
   line-height: 21px;
 }
 
-/* Уведомления о командах-заглушках */
+/* Уведомления: стопка друг под другом, у каждого крестик и автоскрытие 3 с */
 
-.ps-notice {
+.ps-notices {
   position: absolute;
   top: 37px;
   right: 14px;
   z-index: 20;
   display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: min(640px, calc(100% - 28px));
+  pointer-events: none;
+}
+
+.ps-notices > * {
+  pointer-events: auto;
+}
+
+.ps-notice {
+  display: flex;
   align-items: flex-start;
   gap: 8px;
-  max-width: min(640px, calc(100% - 28px));
+  max-width: 100%;
   padding: 6px 8px 6px 10px;
   border: 1px solid #5b86bd;
   background: #f1f7ff;

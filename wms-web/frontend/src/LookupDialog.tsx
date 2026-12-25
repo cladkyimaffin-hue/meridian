@@ -16,6 +16,7 @@ import {
   ResetIcon,
   SearchIcon,
 } from "./ProductIcons";
+import { useAutoDismiss } from "./Toasts";
 
 // Окно подбора записи из справочника по образцу серверного клиента:
 // «Владельцы товара - Поиск», «Поставщики - Поиск», «Единица - Поиск»,
@@ -133,6 +134,7 @@ export default function LookupDialog({
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  useAutoDismiss(notice, () => setNotice(null));
   // Разделы окна подбора: «Общие сведения» с полями записи и «Атрибуты».
   const [view, setView] = useState<"general" | "attributes">("general");
   const [attributesLoading, setAttributesLoading] = useState(false);

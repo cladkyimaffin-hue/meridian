@@ -22,6 +22,7 @@ import {
   PrintIcon,
   ResetIcon,
 } from "./ProductIcons";
+import { Toast, ToastStack } from "./Toasts";
 
 // «Единица - Управление» (021): карточка единицы измерения, три вкладки.
 // Спецификация: docs/modules/02-unit.md.
@@ -154,6 +155,11 @@ export default function UnitCardScreen({
   const [dirty, setDirty] = useState(false);
   const [noChangesAsk, setNoChangesAsk] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const [dirtyNotice, setDirtyNotice] = useState(false);
+
+  useEffect(() => {
+    setDirtyNotice(dirty);
+  }, [dirty]);
 
   useEffect(() => {
     let cancelled = false;
@@ -688,25 +694,15 @@ export default function UnitCardScreen({
         </button>
       </div>
 
-      {notice && (
-        <div className="ps-notice ps-notice--info" role="status">
-          <span className="ps-notice__text">{notice}</span>
-          <button
-            type="button"
-            className="ps-notice__close"
-            aria-label="Скрыть сообщение"
-            onClick={() => setNotice(null)}
-          >
-            ×
-          </button>
-        </div>
-      )}
-
-      {dirty && (
-        <div className="ps-notice ps-notice--info" role="status">
-          <span className="ps-notice__text">Есть несохранённые изменения.</span>
-        </div>
-      )}
+      <ToastStack>
+        {notice && <Toast text={notice} onClose={() => setNotice(null)} />}
+        {dirtyNotice && (
+          <Toast
+            text="Есть несохранённые изменения."
+            onClose={() => setDirtyNotice(false)}
+          />
+        )}
+      </ToastStack>
 
       <div className="ps-tabs-row">
         <div className="ps-filter-tabs" role="tablist" aria-label="Разделы карточки единицы">

@@ -24,6 +24,7 @@ import {
 } from "./ProductIcons";
 import { Field, Flag, SelectField, errorText, text, toInteger, toNumber } from "./CardFields";
 import ProductUnitForm from "./ProductUnitForm";
+import { Toast, ToastStack } from "./Toasts";
 
 type CardTab =
   | "general"
@@ -209,6 +210,11 @@ export default function ProductCardScreen({
   const [selectedUnitId, setSelectedUnitId] = useState<number | null>(null);
   // unitDialog: null — формы нет; 0 — новая единица; >0 — редактирование itu_ID.
   const [unitDialog, setUnitDialog] = useState<number | null>(null);
+  const [dirtyNotice, setDirtyNotice] = useState(false);
+
+  useEffect(() => {
+    setDirtyNotice(dirty);
+  }, [dirty]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1746,25 +1752,15 @@ export default function ProductCardScreen({
         </button>
       </div>
 
-      {notice && (
-        <div className="ps-notice ps-notice--info" role="status">
-          <span className="ps-notice__text">{notice}</span>
-          <button
-            type="button"
-            className="ps-notice__close"
-            aria-label="Скрыть сообщение"
-            onClick={() => setNotice(null)}
-          >
-            ×
-          </button>
-        </div>
-      )}
-
-      {dirty && (
-        <div className="ps-notice ps-notice--info" role="status">
-          <span className="ps-notice__text">Есть несохранённые изменения.</span>
-        </div>
-      )}
+      <ToastStack>
+        {notice && <Toast text={notice} onClose={() => setNotice(null)} />}
+        {dirtyNotice && (
+          <Toast
+            text="Есть несохранённые изменения."
+            onClose={() => setDirtyNotice(false)}
+          />
+        )}
+      </ToastStack>
 
       <div className="ps-tabs-row">
         <div className="ps-filter-tabs" role="tablist" aria-label="Разделы карточки товара">

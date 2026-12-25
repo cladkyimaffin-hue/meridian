@@ -39,6 +39,7 @@ import {
   SearchIcon,
   WindowViewIcon,
 } from "./ProductIcons";
+import { Toast, ToastStack } from "./Toasts";
 
 type FilterTab = "general" | "extra" | "attributes" | "stock";
 type ColumnKey =
@@ -1649,19 +1650,15 @@ export default function ProductsScreen({
         </div>
       </div>
 
-      {notice && (
-        <div className={`ps-notice ps-notice--${notice.tone}`} role="status">
-          <span className="ps-notice__text">{notice.text}</span>
-          <button
-            type="button"
-            className="ps-notice__close"
-            aria-label="Скрыть сообщение"
-            onClick={() => setNotice(null)}
-          >
-            ×
-          </button>
-        </div>
-      )}
+      <ToastStack>
+        {notice && (
+          <Toast
+            text={notice.text}
+            tone={notice.tone}
+            onClose={() => setNotice(null)}
+          />
+        )}
+      </ToastStack>
 
       <div
         className="ps-filter-panel"

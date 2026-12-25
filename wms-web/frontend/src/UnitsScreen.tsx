@@ -20,6 +20,7 @@ import {
   ResetIcon,
   SearchIcon,
 } from "./ProductIcons";
+import { Toast, ToastStack } from "./Toasts";
 
 // «Единица - Поиск» (020): справочник единиц измерения.
 // Спецификация: docs/modules/02-unit.md.
@@ -356,19 +357,15 @@ export default function UnitsScreen({
         </div>
       </div>
 
-      {notice && (
-        <div className={`ps-notice ps-notice--${notice.tone}`} role="status">
-          <span className="ps-notice__text">{notice.text}</span>
-          <button
-            type="button"
-            className="ps-notice__close"
-            aria-label="Скрыть сообщение"
-            onClick={() => setNotice(null)}
-          >
-            ×
-          </button>
-        </div>
-      )}
+      <ToastStack>
+        {notice && (
+          <Toast
+            text={notice.text}
+            tone={notice.tone}
+            onClose={() => setNotice(null)}
+          />
+        )}
+      </ToastStack>
 
       <div className="ps-filter-panel" role="tabpanel" aria-label="Общие сведения">
         <form className="ps-form ps-form--general" onSubmit={handleSubmit} noValidate autoComplete="off">

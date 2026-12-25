@@ -26,7 +26,7 @@
 | Описание | edit | `LV_ProductLang.prdl_Description` (`LanguageID=4`) |
 | Краткое описание | edit | `LV_ProductLang.prdl_ShortDescription` |
 | Тип товара | FK | `LV_Product.prd_ItemTypeID` → `SYS_ItemType` |
-| Шаблон товара | create-only | `LV_Product.prd_TemplateID` → `LV_ProductTemplate` |
+| Шаблон товара | create-only | `LV_Product.prd_TemplateID` → `LV_ProductTemplate` (select активен при создании, пишет POST; при UPDATE не пишется) |
 | Товарный шаблон | flag | `LV_Product.prd_TemplateLED` (`INFERRED`) |
 | Неактивный | flag | `prd_InactiveLED` |
 | Контроль номеров партий | flag | `prd_LotControlledLED` |
@@ -37,7 +37,7 @@
 | Упаковочный материал | flag | `prd_PackingMaterialLED` |
 | Разрешить свободные атрибуты | flag | `prd_AllowFreeStockAttrLED` |
 | Комплекты товаров (наборы) | flag | `prd_KeepKitInvLED` (`INFERRED`) |
-| Не резервировать на контроль качества | flag | `prd_AllocateQCStockLED` (`INFERRED`, полярность) |
+| Не резервировать на контроль качества | flag | `prd_AllocateQCStockLED` (`VERIFIED 2026-12-25`: 1 = отмечен, без инверсии; на новой карточке отмечен по умолчанию) |
 | Детальный уровень запаса | flag | `prd_UseWholeUnitLED` |
 | Контроль по аналитическому представлению | flag | `prd_UseExtInvLED` |
 | Возвращаемый | flag | `prd_BondLED` (`INFERRED`) |
@@ -115,15 +115,15 @@
 
 ### Создание (`POST /api/products`, решение 2026-12-24)
 
-Тело — `ProductCreateRequest` (= `ProductSaveRequest` + обязательный `primary_code`). Право `insert` на форму `Product`. Одной транзакцией:
+Тело — `ProductCreateRequest` (= `ProductSaveRequest` + обязательный `primary_code` + `template_id` create-only + `allocate_qc_stock` по умолчанию `true`, как в оригинальном клиенте и во всех строках базы, VERIFIED 2026-12-25). Право `insert` на форму `Product`. Одной транзакцией:
 
-1. Проверка повтора `prd_PrimaryCode` — 409; запрет 014 (`use_in_inv`+`use_in_extra_inv`) — 409.
-2. `INSERT LV_Product`: `prd_ID = MAX+1` (`UPDLOCK, HOLDLOCK`), 24 поля edit, `prd_DomainID = 0` (как у 15423 из 15476 товаров, VERIFIED 2026-12-24), `prd_LastUpdateTime = GETDATE()`. `prd_TemplateID` не пишется (create-only 011, выбор шаблона в UI выключен).
+1. Проверка повтора `prd_PrimaryCode` — 409; запрет 014 (`use_in_inv`+`use_in_extra_inv`) — 409; выбранный шаблон должен существовать в `LV_ProductTemplate` — иначе 409.
+2. `INSERT LV_Product`: `prd_ID = MAX+1` (`UPDLOCK, HOLDLOCK`), 24 поля edit, `prd_TemplateID` из `template_id` (NULL, если не выбран; create-only 011 — при UPDATE не пишется), `prd_DomainID = 0` (как у 15423 из 15476 товаров, VERIFIED 2026-12-24), `prd_LastUpdateTime = GETDATE()`.
 3. `INSERT LV_ProductLang` (язык 4), владельцы (дубли схлопываются), по одной строке `LV_ProductLS` на каждый `COM_LogisticSite` (флаги серийников 0); `ls_rows` из тела игнорируются.
 4. Атрибуты (`pav_Order` по правилу >1 значения), атрибуты хранения, штрихкоды — `INSERT` по строкам тела.
 5. Единицы измерения создаются отдельно — `POST /api/products/{id}/units` (013, см. ниже).
 
-Ответ 201 — карточка (`ProductDetailResponse`). Пустой код — 422, повтор кода — 409, нет права — 403, нет учётки записи — 503. В UI: кнопка «Новый» открывает вкладку «Товар - Управление : новый», «Сохранить» создаёт товар и продолжает редактирование уже созданной карточки.
+Ответ 201 — карточка (`ProductDetailResponse`). Пустой код — 422, повтор кода — 409, нет права — 403, нет учётки записи — 503. В UI: кнопка «Новый» открывает вкладку «Товар - Управление : новый», «Сохранить» создаёт товар и продолжает редактирование уже созданной карточки. На новой карточке select «Шаблон товара» активен (список `LV_ProductTemplate.ptn_Description` по алфавиту, как в оригинале, 15 строк, VERIFIED 2026-12-25), «Не резервировать товар на контроль качества» отмечен по умолчанию; после создания select блокируется (create-only). Копирование полей из товара-шаблона (`ptn_ProductID`) не реализовано: все 15 `ptn_ProductID` ссылаются на отсутствующие в копии товары (VERIFIED 2026-12-25).
 
 ### Удаление (`DELETE /api/products/{id}`, решение 2026-12-24)
 
@@ -147,7 +147,7 @@
 
 1. Запись напрямую в `LV_*` разрешена 2026-12-23 для тестовой базы (см. `DECISIONS.md`); хранимой процедуры вендора для товара нет. Закрыто.
 2. «Товарный шаблон» — это `prd_TemplateLED`?
-3. Полярность `prd_AllocateQCStockLED` (1 = «не резервировать»?).
+3. Полярность `prd_AllocateQCStockLED` — закрыто 2026-12-25: 1 = «не резервировать», чекбокс отмечен, без инверсии. Источники: скриншот оригинального клиента (новая карточка — отмечен), все 15476 товаров базы имеют 1, default constraint в БД нет (отметка задаётся клиентом), Playwright — снятая отметка сохраняется и читается обратно.
 4. «Подразделение» и «Приоритеты типов ячеек» вкладки «Дополнительно»: колонок в `LV_ProductLS` нет, таблицы не найдены.
 5. «Условие» для `pav_Order`: поле отключено, когда у атрибута одно значение; сервер в этом случае пишет `NULL`. Закрыто.
 6. Связь полей вкладок «Скрипт проверки» и «Формула» со столбцами — `INFERRED`.

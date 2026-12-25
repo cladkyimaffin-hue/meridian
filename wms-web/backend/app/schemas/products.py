@@ -408,6 +408,11 @@ class ProductCreateRequest(ProductSaveRequest):
     """
 
     primary_code: str = Field(min_length=1, max_length=40)
+    # create-only (011): шаблон задаётся только при создании, в UPDATE не пишется.
+    template_id: int | None = Field(default=None, ge=1)
+    # Как в оригинальном клиенте и во всех строках базы (VERIFIED 2026-12-25):
+    # «Не резервировать на контроль качества» по умолчанию отмечен.
+    allocate_qc_stock: bool = True
 
 
 class ProductDetailResponse(BaseModel):

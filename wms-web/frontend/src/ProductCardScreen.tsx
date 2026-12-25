@@ -161,7 +161,9 @@ function emptyDetail(): ProductDetail {
       variant_seq: null,
       use_whole_unit: false,
       use_ext_inv: false,
-      allocate_qc_stock: false,
+      // Как в оригинале: у всех 15476 товаров базы prd_AllocateQCStockLED=1,
+      // default constraint в БД нет — отметка задаётся клиентом (2026-12-25).
+      allocate_qc_stock: true,
       keep_kit_inv: false,
       no_account_stock: false,
     },
@@ -463,7 +465,11 @@ export default function ProductCardScreen({
         return;
       }
       try {
-        const created = await createProduct({ ...payloadFrom(detail), primary_code: code });
+        const created = await createProduct({
+          ...payloadFrom(detail),
+          primary_code: code,
+          template_id: detail.general.template_id,
+        });
         setDetail(created);
         setNotice("Товар создан");
         setDirty(false);
@@ -526,7 +532,7 @@ export default function ProductCardScreen({
             label="Шаблон товара"
             value={general.template_id}
             options={dictionaries?.templates ?? []}
-            disabled
+            disabled={general.prd_id > 0}
             hint="Используется только при создании записи"
             onChange={(value) => updateGeneral("template_id", value)}
           />

@@ -320,7 +320,8 @@ def list_dictionaries(conn) -> dict:
 
     templates = []
     for tpl_id, description in cur.execute(
-        "SELECT ptn_ID, ptn_Description FROM dbo.LV_ProductTemplate ORDER BY ptn_ID"
+        "SELECT ptn_ID, ptn_Description FROM dbo.LV_ProductTemplate "
+        "ORDER BY ptn_Description, ptn_ID"
     ).fetchall():
         templates.append(
             {"id": tpl_id, "label": (description or "").strip() or f"#{tpl_id}"}
@@ -1177,7 +1178,7 @@ def attribute_order(
 
 # Поля карточки со статусом edit (011). Общий список для UPDATE (save_product)
 # и INSERT (create_product), чтобы создание и сохранение не расходились.
-# prd_TemplateID сюда не входит: create-only (011), шаблон задаётся при создании.
+# prd_TemplateID сюда не входит: create-only (011) — пишется только в create_product.
 _PRODUCT_EDIT_COLUMNS = (
     "prd_PrimaryCode",
     "prd_SecondaryCode",
@@ -1703,6 +1704,13 @@ def create_product(conn, data) -> int:
         if duplicate is not None:
             raise ProductSaveConflict("Код товара уже занят: " + data.primary_code)
         _check_stock_attribute_flags(data)
+        if data.template_id is not None:
+            tpl = cur.execute(
+                "SELECT 1 FROM dbo.LV_ProductTemplate WHERE ptn_ID = ?",
+                data.template_id,
+            ).fetchone()
+            if tpl is None:
+                raise ProductSaveConflict("Шаблон товара не найден")
 
         new_id = _next_id(cur, "LV_Product", "prd_ID")
         # Домен 0 — как у подавляющего большинства товаров базы (2026-12-24).
@@ -1710,11 +1718,12 @@ def create_product(conn, data) -> int:
         cur.execute(
             "INSERT INTO dbo.LV_Product (prd_ID, "
             + ", ".join(_PRODUCT_EDIT_COLUMNS)
-            + ", prd_DomainID, prd_LastUpdateTime) VALUES (?, "
+            + ", prd_TemplateID, prd_DomainID, prd_LastUpdateTime) VALUES (?, "
             + ", ".join("?" for _ in _PRODUCT_EDIT_COLUMNS)
-            + ", ?, GETDATE())",
+            + ", ?, ?, GETDATE())",
             new_id,
             *_product_edit_values(data),
+            data.template_id,
             domain_id,
         )
         cur.execute(

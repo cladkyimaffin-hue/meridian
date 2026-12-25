@@ -420,6 +420,8 @@ def test_list_dictionaries_includes_unit_types_and_dimensions():
                 self.rows = [(1, "GEO_RECTANGLE", "Прямоугольный")]
             elif "FROM dbo.LV_Unit u" in sql:
                 self.rows = [(1, "mm", "Миллиметр", 1), (5, "PCS", "Штука", 6)]
+            elif "LV_ProductTemplate" in sql:
+                self.rows = [(2, "1"), (1, "AGRO")]
             else:
                 self.rows = []
             return self
@@ -451,6 +453,9 @@ def test_list_dictionaries_includes_unit_types_and_dimensions():
     assert result["length_units"] == [{"id": 1, "label": "Миллиметр"}]
     assert result["volume_units"] == [] and result["weight_units"] == []
     assert [entry["id"] for entry in result["units"]] == [1, 5]
+    assert result["templates"] == [{"id": 2, "label": "1"}, {"id": 1, "label": "AGRO"}]
+    tpl_sql = next(sql for sql in cur.calls if "LV_ProductTemplate" in sql)
+    assert "ORDER BY ptn_Description, ptn_ID" in tpl_sql  # алфавит как в оригинале
 
 
 class _DetailCursor:
@@ -560,7 +565,13 @@ def test_create_product_inserts_card_and_commits():
     assert "INSERT INTO dbo.LV_Product (" in sql_text
     assert "INSERT INTO dbo.LV_ProductLang" in sql_text
     assert "INSERT INTO dbo.LV_ProductLS" in sql_text
-    assert "prd_TemplateID" not in sql_text  # create-only, шаблон в UI выключен
+    card_insert = next(
+        params
+        for sql, params in conn.cur.statements
+        if sql.startswith("INSERT INTO dbo.LV_Product (")
+    )
+    assert card_insert[-2] is None  # шаблон не выбран — prd_TemplateID NULL
+    assert payload.allocate_qc_stock is True  # default как в оригинале (2026-12-25)
     owner_inserts = [
         params
         for sql, params in conn.cur.statements
@@ -587,6 +598,45 @@ def test_create_product_rejects_duplicate_code():
     conn.cur = _DupCursor((0,))
     with pytest.raises(ProductSaveConflict):
         create_product(conn, ProductCreateRequest(primary_code="DUP"))
+    assert conn.rolled_back is True
+    assert conn.committed is False
+
+
+def test_create_product_writes_template_id():
+    """Выбранный шаблон пишется в prd_TemplateID при создании (create-only 011)."""
+    from app.repositories.products_repo import create_product
+    from app.schemas.products import ProductCreateRequest
+
+    conn = _SaveConn((0,))
+    payload = ProductCreateRequest(primary_code="NEW-T", template_id=3)
+    assert create_product(conn, payload) == 1
+    assert any(
+        "FROM dbo.LV_ProductTemplate WHERE ptn_ID" in sql and params == (3,)
+        for sql, params in conn.cur.statements
+    )
+    card_insert = next(
+        params
+        for sql, params in conn.cur.statements
+        if sql.startswith("INSERT INTO dbo.LV_Product (")
+    )
+    assert card_insert[-2] == 3
+    assert conn.committed is True
+
+
+def test_create_product_rejects_unknown_template():
+    from app.repositories.products_repo import ProductSaveConflict, create_product
+    from app.schemas.products import ProductCreateRequest
+
+    class _NoTplCursor(_SaveCursor):
+        def fetchone(self):
+            if "FROM dbo.LV_ProductTemplate WHERE ptn_ID" in self.last_sql:
+                return None
+            return super().fetchone()
+
+    conn = _SaveConn((0,))
+    conn.cur = _NoTplCursor((0,))
+    with pytest.raises(ProductSaveConflict):
+        create_product(conn, ProductCreateRequest(primary_code="NEW-X", template_id=999))
     assert conn.rolled_back is True
     assert conn.committed is False
 
@@ -658,6 +708,8 @@ class _SaveCursor:
             return (1,)
         if "FROM dbo.LV_Product WITH" in self.last_sql:
             return self.product_row
+        if "FROM dbo.LV_ProductTemplate WHERE ptn_ID" in self.last_sql:
+            return (1,)
         return None
 
     def fetchall(self):
@@ -698,6 +750,7 @@ def test_save_product_commits_one_transaction():
     assert "UPDATE dbo.LV_Product SET" in sql_text
     assert "UPDATE dbo.LV_ProductLang" in sql_text
     assert "INSERT INTO dbo.LV_ProductDepositor" in sql_text
+    assert "prd_TemplateID" not in sql_text  # create-only: UPDATE шаблон не трогает
 
 
 def test_save_product_missing_returns_false():

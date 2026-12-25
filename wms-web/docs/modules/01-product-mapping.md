@@ -1,6 +1,6 @@
 # 01. Товар — полное соответствие фронтенд ↔ backend ↔ БД
 
-Дата: 2026-12-23, ред. 2026-12-24 (исправлены расхождения E1–E8, §11). Источники: руководство LV wms 2025, глава 1 (`010`–`018`), `AGENT-EDITABLE-vs-DISPLAY.md` §1, схема `docs/db/generated/` (выгрузка 2026-12-21), код `ProductCardScreen.tsx`, `api.ts`, `app/api/v1/products.py`, `app/schemas/products.py`, `app/repositories/products_repo.py`. Данные проверены запросами только на чтение к `LV_MERIDIAN` 2026-12-23.
+Дата: 2026-12-23, ред. 2026-12-25 (шаблон товара при создании, полярность и default QC-флага; до этого ред. 2026-12-24 — расхождения E1–E8, §11). Источники: руководство LV wms 2025, глава 1 (`010`–`018`), `AGENT-EDITABLE-vs-DISPLAY.md` §1, схема `docs/db/generated/` (выгрузка 2026-12-21), код `ProductCardScreen.tsx`, `api.ts`, `app/api/v1/products.py`, `app/schemas/products.py`, `app/repositories/products_repo.py`. Данные проверены запросами только на чтение к `LV_MERIDIAN` 2026-12-23.
 
 Цепочка каждого элемента: **элемент UI → состояние фронтенда → поле API → таблица.колонка БД**. Чтение карточки — `GET /api/products/{id}` (`get_product_detail`, products_repo.py:781). Запись — `PUT /api/products/{id}` (`save_product`, products_repo.py:1129), одна транзакция учётной записью `MSSQL_WRITE_USER` (решение 2026-12-23). Фронтенд собирает тело в `payloadFrom` (ProductCardScreen.tsx:190).
 
@@ -12,7 +12,7 @@
 |---|---|---|---|---|---|
 | Код (input) | `primary_code` | `primary_code` | `LV_Product.prd_PrimaryCode` varchar(40) | UPDATE | Проверка повтора кода → 409 |
 | Альтернативный код (input) | `secondary_code` | `secondary_code` | `LV_Product.prd_SecondaryCode` varchar(50) | UPDATE | |
-| Шаблон товара (select, disabled) | `template_id` (только GET) | — (в сохранение не входит) | `LV_Product.prd_TemplateID` → `LV_ProductTemplate.ptn_ID` | не пишется при UPDATE — create-only по 011 (E8) | FK есть |
+| Шаблон товара (select; активен при создании, disabled у существующей карточки) | `template_id` | GET; POST `template_id` (create-only, `ProductCreateRequest`) | `LV_Product.prd_TemplateID` → `LV_ProductTemplate.ptn_ID` | INSERT при создании (с 2026-12-25, проверка существования шаблона → 409); при UPDATE не пишется — create-only по 011 (E8) | FK есть; список — `ptn_Description` по алфавиту (`ORDER BY ptn_Description, ptn_ID`), 15 строк, совпадает с оригиналом (VERIFIED 2026-12-25); копирование полей из товара-шаблона не реализовано — все `ptn_ProductID` ссылаются на отсутствующие товары |
 | Описание (input) | `description` | `description` | `LV_ProductLang.prdl_Description` nvarchar(256), язык 4 | UPDATE, при отсутствии строки INSERT | В оригинале — дочерняя форма по языкам; у нас только язык 4 |
 | Краткое описание (input) | `short_description` | `short_description` | `LV_ProductLang.prdl_ShortDescription` nvarchar(50), язык 4 | то же | |
 | Товарный шаблон (checkbox) | `template_flag` | `template_flag` | `LV_Product.prd_TemplateLED` | UPDATE (с 2026-12-24, E1) | semantics INFERRED |
@@ -20,7 +20,7 @@
 | Тип товара (select) | `item_type_id` | `item_type_id` | `LV_Product.prd_ItemTypeID` → `SYS_ItemType.itt_ID` | UPDATE | подписи: `LV_Messages.msg_Greek` по `itt_MessageCode`, язык 4; в БД 4 типа (в руководстве 3) |
 | Детальный уровень запаса (checkbox) | `use_whole_unit` | `use_whole_unit` | `LV_Product.prd_UseWholeUnitLED` | UPDATE | в 011 «Только детальное представление» |
 | Контроль по аналитическому представлению (checkbox) | `use_ext_inv` | `use_ext_inv` | `LV_Product.prd_UseExtInvLED` | UPDATE | |
-| Не резервировать товар на контроль качества (checkbox) | `allocate_qc_stock` | `allocate_qc_stock` | `LV_Product.prd_AllocateQCStockLED` | UPDATE | полярность INFERRED (1 = не резервировать?) |
+| Не резервировать товар на контроль качества (checkbox) | `allocate_qc_stock` | `allocate_qc_stock` | `LV_Product.prd_AllocateQCStockLED` | UPDATE; при создании default `true` | полярность VERIFIED 2026-12-25: 1 = отмечен, без инверсии (скриншот оригинала, все 15476 строк = 1, default constraint в БД нет — отметку задаёт клиент; Playwright: снятая отметка сохраняется и читается обратно) |
 | Комплекты товаров (наборы) (checkbox) | `keep_kit_inv` | `keep_kit_inv` | `LV_Product.prd_KeepKitInvLED` | UPDATE | INFERRED |
 | Исключить из учтенного запаса (checkbox) | `no_account_stock` | `no_account_stock` | `LV_Product.prd_NoAccountStockLED` | UPDATE | |
 | Упаковочный материал (checkbox) | `packing_material` | `packing_material` | `LV_Product.prd_PackingMaterialLED` | UPDATE | |
@@ -209,7 +209,7 @@
 | depositors (владельцы) | `LV_Depositor` + `LV_Company` | `dep_Code - cmp_ShortName` |
 | logistic_sites | `COM_LogisticSite` | `los_Code - los_Description` |
 | units (фильтр поиска) | `LV_Unit` + `LV_UnitLang` (язык 4) | `untl_Description` |
-| templates | `LV_ProductTemplate` | `ptn_Description` (15 строк, ни один товар не ссылается) |
+| templates | `LV_ProductTemplate` | `ptn_Description`, `ORDER BY ptn_Description, ptn_ID` — алфавит как в оригинале (15 строк, VERIFIED 2026-12-25); используется при создании товара |
 | item_types | `SYS_ItemType` + `LV_Messages` (язык 4) | `msg_Greek` по `itt_MessageCode` |
 | product_attributes | `LV_ProductAttributes` + `LV_AttributeLabel` (язык 4); options — `LV_ProductAttributeList` + `LV_AttributeListValue` (язык 4) | `atl_Label`; option value = `pal_Code` |
 | stock_attributes | `LV_StockAttributes` + `LV_AttributeLabel` (язык 4) | `atl_Label` |
@@ -252,7 +252,7 @@
 * **E5 (исправлен).** Владелец «—» (id 0) не отправляется: фильтр в `payloadFrom` + схема `owners: list[int ≥ 1]` (422 вместо 500 от FK).
 * **E6 (исправлен).** Взаимоисключение «в учёте запаса» / «в расширенном учёте» (014): в UI включение одного снимает другой; сервер отклоняет оба одновременно — `ProductSaveConflict` → 409 с русским сообщением.
 * **E7 (исправлен).** Границы числовых колонок: `retention_percent` ±999.999 (numeric(6,3)) — в схеме (422) и в UI (обрезка, step 0.001); целые колонки (`pbc_Multiplier`, `pav_Order`, `psa_PolicyPriority`, `pls_ReorderReviewPeriod`, `pls_POLeadTime`) — дробный ввод отбрасывается в UI, step 1.
-* **E8 (исправлен 2026-12-24, кроме заглушек).** «Добавить владельца»: если все владельцы справочника уже добавлены, показывается «Все владельцы уже добавлены», строка не добавляется (раньше добавлялся дубликат с конфликтующим React-ключом); id новой строки — `-Date.now()`. `prd_TemplateID` убран из UPDATE, схемы `ProductSaveRequest` и payload — create-only по 011, при UPDATE не пишется (в GET-детали остаётся). «Удалить» и создание товара — заглушки 501 остаются намеренно: вне главы 1, отдельная задача по решению администратора. **Обновление 2026-12-24:** создание и удаление реализованы по запросу администратора (POST 201 / DELETE 204, страж ссылок 409), заглушек 501 в модуле «Товар» не осталось — см. [01-product.md](01-product.md) §3 и решение 2026-12-24 в `DECISIONS.md`.
+* **E8 (исправлен 2026-12-24, кроме заглушек).** «Добавить владельца»: если все владельцы справочника уже добавлены, показывается «Все владельцы уже добавлены», строка не добавляется (раньше добавлялся дубликат с конфликтующим React-ключом); id новой строки — `-Date.now()`. `prd_TemplateID` убран из UPDATE, схемы `ProductSaveRequest` и payload — create-only по 011, при UPDATE не пишется (в GET-детали остаётся). «Удалить» и создание товара — заглушки 501 остаются намеренно: вне главы 1, отдельная задача по решению администратора. **Обновление 2026-12-24:** создание и удаление реализованы по запросу администратора (POST 201 / DELETE 204, страж ссылок 409), заглушек 501 в модуле «Товар» не осталось — см. [01-product.md](01-product.md) §3 и решение 2026-12-24 в `DECISIONS.md`. **Обновление 2026-12-25:** select «Шаблон товара» активен на новой карточке, POST пишет `prd_TemplateID` (проверка существования шаблона → 409); при UPDATE по-прежнему не пишется.
 
 Проверено 2026-12-24: `pytest` — 76 passed (3 новых теста: запись `prd_TemplateLED`/`prd_LotLastSeqRefVal`/`pls_LogisticSiteID` и отсутствие `prd_TemplateID` в UPDATE, отказ 409 при обоих флагах учёта, отказ схемы при владельце 0 и проценте 1000); браузер (Playwright, 22/22 по E1–E7 + 9/9 по E8): каждое исправление сохранением с перечитыванием из БД и возвратом исходных значений товара prd_ID=1; API: owners=[0] → 422, retention 1000 → 422, оба флага учёта → 409, PUT с лишним `template_id` → 200 и `prd_TemplateID` не меняется.
 

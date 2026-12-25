@@ -381,6 +381,8 @@ export interface ProductSavePayload {
   short_description: string | null;
   item_type_id: number | null;
   template_flag: boolean;
+  // create-only (011): отправляется только при создании товара.
+  template_id?: number | null;
   inactive: boolean;
   lot_controlled: boolean;
   variant_controlled: boolean;

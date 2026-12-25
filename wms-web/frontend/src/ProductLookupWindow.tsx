@@ -30,7 +30,7 @@ export default function ProductLookupWindow({
   const [treeFilter, setTreeFilter] = useState<{ attributeId: number; value: string } | null>(null);
   const [items, setItems] = useState<Array<{ id: number; code: string; description: string }>>([]);
   const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
 
@@ -46,8 +46,20 @@ export default function ProductLookupWindow({
     return () => document.removeEventListener("keydown", handleKey);
   }, [onClose]);
 
+  // Правая таблица показывает только результат условий: пока не выбрано
+  // значение в левом дереве и не задан код или владелец, список пуст
+  // (запрос: не показывать здесь полный список товаров, 2026-12-25).
+  const hasCondition = Boolean(code.trim() || depositorId || treeFilter);
+
   // Список обновляется с задержкой: пока набирают код, лишние запросы не идут.
   useEffect(() => {
+    if (!hasCondition) {
+      setItems([]);
+      setTotal(0);
+      setLoading(false);
+      setError(null);
+      return;
+    }
     let cancelled = false;
     const timer = window.setTimeout(() => {
       setLoading(true);
@@ -88,7 +100,7 @@ export default function ProductLookupWindow({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [code, depositorId, treeFilter]);
+  }, [code, depositorId, treeFilter, hasCondition]);
 
   const selected = items.find((row) => row.id === selectedId) ?? null;
 
@@ -240,7 +252,9 @@ export default function ProductLookupWindow({
                 {!loading && !error && items.length === 0 && (
                   <tr>
                     <td className="plk-msg" colSpan={2}>
-                      Записей нет
+                      {hasCondition
+                        ? "Записей нет"
+                        : "Выберите значение в левом списке или задайте код."}
                     </td>
                   </tr>
                 )}

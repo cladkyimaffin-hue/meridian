@@ -2957,6 +2957,11 @@ body.ps-resizing {
   min-width: 0;
 }
 
+/* Детальный уровень: левая таблица занимает треть ширины, как у вендора */
+.dc-level__tables > *:first-child:not(:only-child) {
+  flex: 0 0 32%;
+}
+
 .dc-locations {
   margin-top: 6px;
   overflow: auto;
@@ -2964,6 +2969,67 @@ body.ps-resizing {
 
 .dc-level .dc-locations {
   margin-top: 0;
+}
+
+/* Колонки вкладки «Атрибуты расходного заказа» как у вендора */
+.dc-level .pc-table {
+  width: auto;
+  table-layout: fixed;
+}
+
+.dc-level .dc-locations__select {
+  width: 100%;
+  min-width: 0;
+}
+
+.dc-level .pc-table thead th:nth-child(1),
+.dc-level .pc-table tbody td:nth-child(1) {
+  width: 20px;
+}
+
+.dc-level .pc-table[aria-label$="Атрибуты хранения, детальный уровень"] thead th:nth-child(2),
+.dc-level .pc-table[aria-label$="Атрибуты хранения, детальный уровень"] tbody td:nth-child(2) {
+  width: 212px;
+}
+
+.dc-level .pc-table[aria-label$="Атрибуты хранения, детальный уровень"] thead th:nth-child(3),
+.dc-level .pc-table[aria-label$="Атрибуты хранения, детальный уровень"] tbody td:nth-child(3) {
+  width: 26px;
+}
+
+.dc-level .pc-table[aria-label$="Атрибуты расходного заказа, уровень заголовка"] thead th:nth-child(2),
+.dc-level .pc-table[aria-label$="Атрибуты расходного заказа, уровень заголовка"] tbody td:nth-child(2) {
+  width: 232px;
+}
+
+.dc-level .pc-table[aria-label$="Атрибуты расходного заказа, уровень заголовка"] thead th:nth-child(3),
+.dc-level .pc-table[aria-label$="Атрибуты расходного заказа, уровень заголовка"] tbody td:nth-child(3) {
+  width: 96px;
+}
+
+.dc-level .pc-table[aria-label$="Атрибуты расходного заказа, уровень заголовка"] thead th:nth-child(4),
+.dc-level .pc-table[aria-label$="Атрибуты расходного заказа, уровень заголовка"] tbody td:nth-child(4) {
+  width: 26px;
+}
+
+.dc-level .pc-table[aria-label$="Атрибуты расходного заказа, детальный уровень"] thead th:nth-child(2),
+.dc-level .pc-table[aria-label$="Атрибуты расходного заказа, детальный уровень"] tbody td:nth-child(2) {
+  width: 232px;
+}
+
+.dc-level .pc-table[aria-label$="Атрибуты расходного заказа, детальный уровень"] thead th:nth-child(3),
+.dc-level .pc-table[aria-label$="Атрибуты расходного заказа, детальный уровень"] tbody td:nth-child(3) {
+  width: 96px;
+}
+
+.dc-level .pc-table[aria-label$="Атрибуты расходного заказа, детальный уровень"] thead th:nth-child(4),
+.dc-level .pc-table[aria-label$="Атрибуты расходного заказа, детальный уровень"] tbody td:nth-child(4) {
+  width: 116px;
+}
+
+.dc-level .pc-table[aria-label$="Атрибуты расходного заказа, детальный уровень"] thead th:nth-child(5),
+.dc-level .pc-table[aria-label$="Атрибуты расходного заказа, детальный уровень"] tbody td:nth-child(5) {
+  width: 26px;
 }
 
 .dc-locations__marker {

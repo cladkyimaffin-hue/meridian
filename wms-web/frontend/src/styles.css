@@ -2932,9 +2932,38 @@ body.ps-resizing {
   line-height: 1;
 }
 
+.dc-level {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dc-level__title {
+  padding: 2px 6px;
+  background: #eef3fa;
+  border: 1px solid #b6c8e0;
+  color: #22364e;
+  font-weight: 600;
+}
+
+.dc-level__tables {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.dc-level__tables > * {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
 .dc-locations {
   margin-top: 6px;
   overflow: auto;
+}
+
+.dc-level .dc-locations {
+  margin-top: 0;
 }
 
 .dc-locations__marker {

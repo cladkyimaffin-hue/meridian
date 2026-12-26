@@ -577,115 +577,272 @@ export default function DepositorCardScreen({
     if (!detail) return null;
     const options = detail.stock_attributes ?? [];
     const orderRows = detail.order_attribute_rows ?? [];
+    const stockRows = detail.stock_attribute_rows ?? [];
+    const updateOrder = (
+      index: number,
+      patch: Partial<DepositorOrderAttributeRow>,
+    ) =>
+      setOrderAttributeRows(
+        orderRows.map((item, itemIndex) =>
+          itemIndex === index ? { ...item, ...patch } : item,
+        ),
+      );
     return (
       <div className="dc-page">
-        <div className="dc-locations">
-          <table className="pc-table" aria-label="Атрибуты расходного заказа владельца">
-            <thead>
-              <tr>
-                <th className="dc-locations__marker" aria-label="Строка" />
-                <th>Атрибут хранения</th>
-                <th>Обязательный</th>
-                <th>Использовать значение по умолчанию</th>
-                <th className="dc-locations__marker" aria-label="Удаление строки" />
-              </tr>
-            </thead>
-            <tbody>
-              {orderRows.map((row, index) => (
-                <tr key={row.id > 0 ? `id-${row.id}` : `new-${index}`}>
-                  <td className="dc-locations__marker" />
-                  <td>
-                    <select
-                      className="ps-input dc-locations__select"
-                      aria-label="Атрибут расходного заказа"
-                      value={row.attribute_id === null ? "" : String(row.attribute_id)}
-                      onChange={(event) => {
-                        const id = event.target.value ? Number(event.target.value) : null;
-                        const found = options.find((option) => option.id === id);
-                        setOrderAttributeRows(
-                          orderRows.map((item, itemIndex) =>
-                            itemIndex === index
-                              ? { ...item, attribute_id: id, label: found?.label ?? null }
-                              : item,
-                          ),
-                        );
-                      }}
-                    >
-                      <option value="">—</option>
-                      {options.map((option) => (
-                        <option key={option.id} value={option.id}>
-                          {option.label}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td className="dc-locations__marker">
-                    <input
-                      type="checkbox"
-                      aria-label="Обязательный"
-                      checked={row.required}
-                      onChange={(event) =>
-                        setOrderAttributeRows(
-                          orderRows.map((item, itemIndex) =>
-                            itemIndex === index
-                              ? { ...item, required: event.target.checked }
-                              : item,
-                          ),
-                        )
-                      }
-                    />
-                  </td>
-                  <td className="dc-locations__marker">
-                    <input
-                      type="checkbox"
-                      aria-label="Использовать значение по умолчанию"
-                      checked={row.use_default_value}
-                      onChange={(event) =>
-                        setOrderAttributeRows(
-                          orderRows.map((item, itemIndex) =>
-                            itemIndex === index
-                              ? { ...item, use_default_value: event.target.checked }
-                              : item,
-                          ),
-                        )
-                      }
-                    />
-                  </td>
-                  <td className="dc-locations__marker">
-                    <button
-                      type="button"
-                      className="dc-locations__add"
-                      aria-label="Удалить атрибут расходного заказа"
-                      title="Удалить строку"
-                      onClick={() =>
-                        setOrderAttributeRows(orderRows.filter((_, itemIndex) => itemIndex !== index))
-                      }
-                    >
-                      ×
-                    </button>
-                  </td>
-                </tr>
-              ))}
-              <tr>
-                <td className="dc-locations__marker">
-                  <button
-                    type="button"
-                    className="dc-locations__add"
-                    aria-label="Добавить атрибут расходного заказа"
-                    title="Добавить строку"
-                    onClick={addOrderAttributeRow}
-                  >
-                    *
-                  </button>
-                </td>
-                <td />
-                <td />
-                <td />
-                <td className="dc-locations__marker" />
-              </tr>
-            </tbody>
-          </table>
-        </div>
+        <section className="dc-level" aria-label="Уровень заголовка">
+          <div className="dc-level__title">Уровень заголовка</div>
+          <div className="dc-level__tables">
+            <div className="dc-locations">
+              <table
+                className="pc-table"
+                aria-label="Атрибуты расходного заказа, уровень заголовка"
+              >
+                <thead>
+                  <tr>
+                    <th className="dc-locations__marker" aria-label="Строка" />
+                    <th>Атрибуты расходного заказа</th>
+                    <th>Обязательный для заказа</th>
+                    <th className="dc-locations__marker" aria-label="Удаление строки" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {orderRows.map((row, index) => (
+                    <tr key={row.id > 0 ? `h-${row.id}` : `h-new-${index}`}>
+                      <td className="dc-locations__marker" />
+                      <td>
+                        <select
+                          className="ps-input dc-locations__select"
+                          aria-label="Атрибут расходного заказа"
+                          value={row.attribute_id === null ? "" : String(row.attribute_id)}
+                          onChange={(event) => {
+                            const id = event.target.value ? Number(event.target.value) : null;
+                            const found = options.find((option) => option.id === id);
+                            updateOrder(index, { attribute_id: id, label: found?.label ?? null });
+                          }}
+                        >
+                          <option value="">—</option>
+                          {options.map((option) => (
+                            <option key={option.id} value={option.id}>
+                              {option.label}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="dc-locations__marker">
+                        <input
+                          type="checkbox"
+                          aria-label="Обязательный для заказа"
+                          checked={row.required}
+                          onChange={(event) => updateOrder(index, { required: event.target.checked })}
+                        />
+                      </td>
+                      <td className="dc-locations__marker">
+                        <button
+                          type="button"
+                          className="dc-locations__add"
+                          aria-label="Удалить атрибут расходного заказа"
+                          title="Удалить строку"
+                          onClick={() =>
+                            setOrderAttributeRows(orderRows.filter((_, itemIndex) => itemIndex !== index))
+                          }
+                        >
+                          ×
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  <tr>
+                    <td className="dc-locations__marker">
+                      <button
+                        type="button"
+                        className="dc-locations__add"
+                        aria-label="Добавить атрибут расходного заказа"
+                        title="Добавить строку"
+                        onClick={addOrderAttributeRow}
+                      >
+                        *
+                      </button>
+                    </td>
+                    <td />
+                    <td />
+                    <td className="dc-locations__marker" />
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section className="dc-level" aria-label="Детальный уровень">
+          <div className="dc-level__title">Детальный уровень</div>
+          <div className="dc-level__tables">
+            <div className="dc-locations">
+              <table
+                className="pc-table"
+                aria-label="Атрибуты хранения, детальный уровень"
+              >
+                <thead>
+                  <tr>
+                    <th className="dc-locations__marker" aria-label="Строка" />
+                    <th>Атрибуты хранения</th>
+                    <th className="dc-locations__marker" aria-label="Удаление строки" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {stockRows.map((row, index) => (
+                    <tr key={row.id > 0 ? `d-${row.id}` : `d-new-${index}`}>
+                      <td className="dc-locations__marker" />
+                      <td>
+                        <select
+                          className="ps-input dc-locations__select"
+                          aria-label="Атрибут хранения"
+                          value={row.attribute_id === null ? "" : String(row.attribute_id)}
+                          onChange={(event) => {
+                            const id = event.target.value ? Number(event.target.value) : null;
+                            const found = options.find((option) => option.id === id);
+                            setStockAttributeRows(
+                              stockRows.map((item, itemIndex) =>
+                                itemIndex === index
+                                  ? { ...item, attribute_id: id, label: found?.label ?? null }
+                                  : item,
+                              ),
+                            );
+                          }}
+                        >
+                          <option value="">—</option>
+                          {options.map((option) => (
+                            <option key={option.id} value={option.id}>
+                              {option.label}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="dc-locations__marker">
+                        <button
+                          type="button"
+                          className="dc-locations__add"
+                          aria-label="Удалить атрибут хранения"
+                          title="Удалить строку"
+                          onClick={() =>
+                            setStockAttributeRows(stockRows.filter((_, itemIndex) => itemIndex !== index))
+                          }
+                        >
+                          ×
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  <tr>
+                    <td className="dc-locations__marker">
+                      <button
+                        type="button"
+                        className="dc-locations__add"
+                        aria-label="Добавить атрибут хранения"
+                        title="Добавить строку"
+                        onClick={addStockAttributeRow}
+                      >
+                        *
+                      </button>
+                    </td>
+                    <td />
+                    <td className="dc-locations__marker" />
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div className="dc-locations">
+              <table
+                className="pc-table"
+                aria-label="Атрибуты расходного заказа, детальный уровень"
+              >
+                <thead>
+                  <tr>
+                    <th className="dc-locations__marker" aria-label="Строка" />
+                    <th>Атрибуты расходного заказа</th>
+                    <th>Обязательный для заказа</th>
+                    <th>Значение по умолчанию</th>
+                    <th className="dc-locations__marker" aria-label="Удаление строки" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {orderRows.map((row, index) => (
+                    <tr key={row.id > 0 ? `d-${row.id}` : `d-new-${index}`}>
+                      <td className="dc-locations__marker" />
+                      <td>
+                        <select
+                          className="ps-input dc-locations__select"
+                          aria-label="Атрибут расходного заказа"
+                          value={row.attribute_id === null ? "" : String(row.attribute_id)}
+                          onChange={(event) => {
+                            const id = event.target.value ? Number(event.target.value) : null;
+                            const found = options.find((option) => option.id === id);
+                            updateOrder(index, { attribute_id: id, label: found?.label ?? null });
+                          }}
+                        >
+                          <option value="">—</option>
+                          {options.map((option) => (
+                            <option key={option.id} value={option.id}>
+                              {option.label}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="dc-locations__marker">
+                        <input
+                          type="checkbox"
+                          aria-label="Обязательный для заказа"
+                          checked={row.required}
+                          onChange={(event) => updateOrder(index, { required: event.target.checked })}
+                        />
+                      </td>
+                      <td className="dc-locations__marker">
+                        <input
+                          type="checkbox"
+                          aria-label="Значение по умолчанию"
+                          checked={row.use_default_value}
+                          onChange={(event) =>
+                            updateOrder(index, { use_default_value: event.target.checked })
+                          }
+                        />
+                      </td>
+                      <td className="dc-locations__marker">
+                        <button
+                          type="button"
+                          className="dc-locations__add"
+                          aria-label="Удалить атрибут расходного заказа"
+                          title="Удалить строку"
+                          onClick={() =>
+                            setOrderAttributeRows(orderRows.filter((_, itemIndex) => itemIndex !== index))
+                          }
+                        >
+                          ×
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  <tr>
+                    <td className="dc-locations__marker">
+                      <button
+                        type="button"
+                        className="dc-locations__add"
+                        aria-label="Добавить атрибут расходного заказа"
+                        title="Добавить строку"
+                        onClick={addOrderAttributeRow}
+                      >
+                        *
+                      </button>
+                    </td>
+                    <td />
+                    <td />
+                    <td />
+                    <td className="dc-locations__marker" />
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
       </div>
     );
   }

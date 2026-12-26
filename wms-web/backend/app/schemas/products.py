@@ -157,6 +157,14 @@ class DepositorLocationRow(BaseModel):
     leave_picking_priority: bool
 
 
+class DepositorStockAttributeRow(BaseModel):
+    """Строка вкладки «Атрибуты хранения» (LV_DepositorStockAttribute)."""
+
+    id: int
+    attribute_id: int | None
+    label: str | None
+
+
 class DepositorDetail(BaseModel):
     """Карточка «Владельцы товара - Управление»."""
 
@@ -172,6 +180,8 @@ class DepositorDetail(BaseModel):
     companies: list[DictionaryOption]
     order_types: list[DictionaryOption]
     location_rows: list[DepositorLocationRow]
+    stock_attribute_rows: list[DepositorStockAttributeRow]
+    stock_attributes: list[DictionaryOption]
     logistic_sites: list[DictionaryOption]
     receipt_locations: list[DictionaryOption]
     return_locations: list[DictionaryOption]
@@ -194,6 +204,13 @@ class DepositorSaveLocationRow(BaseModel):
     leave_picking_priority: bool = False
 
 
+class DepositorSaveStockAttributeRow(BaseModel):
+    """Строка вкладки «Атрибуты хранения» при сохранении; id <= 0 — новая."""
+
+    id: int | None = None
+    attribute_id: int | None = Field(default=None, ge=1)
+
+
 class DepositorSaveRequest(BaseModel):
     """Тело сохранения карточки владельца товара.
 
@@ -207,6 +224,9 @@ class DepositorSaveRequest(BaseModel):
     validation: str | None = Field(default=None, max_length=4000)
     flags: dict[str, bool] = Field(default_factory=dict)
     location_rows: list[DepositorSaveLocationRow] = Field(default_factory=list)
+    stock_attribute_rows: list[DepositorSaveStockAttributeRow] = Field(
+        default_factory=list
+    )
 
 
 class DepositorCreateRequest(DepositorSaveRequest):

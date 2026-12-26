@@ -7,6 +7,7 @@ import {
   type DepositorDetail,
   type DepositorLocationRow,
   type DepositorSavePayload,
+  type DepositorStockAttributeRow,
   type DictionaryOption,
 } from "./api";
 import { Field, Flag, SelectField, errorText } from "./CardFields";
@@ -24,8 +25,10 @@ import { Toast, ToastStack } from "./Toasts";
 // серверного клиента (скриншот LVision). Верхний ряд вкладок — группы
 // атрибутов владельца, второй — вкладки раздела «Расход». Заполнена только
 // вкладка «Общие сведения»: код, компания, тип расходного заказа, признаки,
-// памятка и таблица размещения. «Сохранить» пишет LV_Depositor и строки
-// размещения LV_DepositorParameterLS одной транзакцией.
+// памятка и таблица размещения. Вкладка «Атрибуты хранения» — список
+// атрибутов хранения владельца (LV_DepositorStockAttribute). «Сохранить»
+// пишет LV_Depositor, строки размещения LV_DepositorParameterLS и строки
+// атрибутов хранения одной транзакцией.
 
 const VARIANTS = [
   "Общие сведения",
@@ -96,6 +99,8 @@ function emptyDetail(): DepositorDetail {
     companies: [],
     order_types: [],
     location_rows: [],
+    stock_attribute_rows: [],
+    stock_attributes: [],
     logistic_sites: [],
     receipt_locations: [],
     return_locations: [],
@@ -203,6 +208,10 @@ export default function DepositorCardScreen({
         putaway_scenario_id: row.putaway_scenario_id,
         leave_picking_priority: row.leave_picking_priority,
       })),
+      stock_attribute_rows: (card.stock_attribute_rows ?? []).map((row) => ({
+        id: row.id > 0 ? row.id : null,
+        attribute_id: row.attribute_id,
+      })),
     };
   }
 
@@ -256,6 +265,22 @@ export default function DepositorCardScreen({
     } finally {
       setSaving(false);
     }
+  }
+
+  // Вкладка «Атрибуты хранения»: строки списка и звёздочка для новой строки.
+  function setStockAttributeRows(next: DepositorStockAttributeRow[]) {
+    setDetail((current) =>
+      current ? { ...current, stock_attribute_rows: next } : current,
+    );
+    setDirty(true);
+  }
+
+  function addStockAttributeRow() {
+    if (!detail) return;
+    setStockAttributeRows([
+      ...detail.stock_attribute_rows,
+      { id: 0, attribute_id: null, label: null },
+    ]);
   }
 
   function locationSelect(
@@ -436,7 +461,89 @@ export default function DepositorCardScreen({
     );
   }
 
+  function renderStockAttributes() {
+    if (!detail) return null;
+    const options = detail.stock_attributes ?? [];
+    const stockRows = detail.stock_attribute_rows ?? [];
+    return (
+      <div className="dc-page">
+        <div className="dc-locations">
+          <table className="pc-table" aria-label="Атрибуты хранения владельца">
+            <thead>
+              <tr>
+                <th className="dc-locations__marker" aria-label="Строка" />
+                <th>Атрибут хранения</th>
+                <th className="dc-locations__marker" aria-label="Удаление строки" />
+              </tr>
+            </thead>
+            <tbody>
+              {stockRows.map((row, index) => (
+                <tr key={row.id > 0 ? `id-${row.id}` : `new-${index}`}>
+                  <td className="dc-locations__marker" />
+                  <td>
+                    <select
+                      className="ps-input dc-locations__select"
+                      aria-label="Атрибут хранения"
+                      value={row.attribute_id === null ? "" : String(row.attribute_id)}
+                      onChange={(event) => {
+                        const id = event.target.value ? Number(event.target.value) : null;
+                        const found = options.find((option) => option.id === id);
+                        setStockAttributeRows(
+                          stockRows.map((item, itemIndex) =>
+                            itemIndex === index
+                              ? { ...item, attribute_id: id, label: found?.label ?? null }
+                              : item,
+                          ),
+                        );
+                      }}
+                    >
+                      <option value="">—</option>
+                      {options.map((option) => (
+                        <option key={option.id} value={option.id}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td className="dc-locations__marker">
+                    <button
+                      type="button"
+                      className="dc-locations__add"
+                      aria-label="Удалить атрибут хранения"
+                      title="Удалить строку"
+                      onClick={() =>
+                        setStockAttributeRows(stockRows.filter((_, itemIndex) => itemIndex !== index))
+                      }
+                    >
+                      ×
+                    </button>
+                  </td>
+                </tr>
+              ))}
+              <tr>
+                <td className="dc-locations__marker">
+                  <button
+                    type="button"
+                    className="dc-locations__add"
+                    aria-label="Добавить атрибут хранения"
+                    title="Добавить строку"
+                    onClick={addStockAttributeRow}
+                  >
+                    *
+                  </button>
+                </td>
+                <td />
+                <td className="dc-locations__marker" />
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
+  }
+
   const general = activeTab === VARIANTS[0];
+  const stockAttributes = activeTab === VARIANTS[1];
 
   return (
     <section className="product-card dc-screen" aria-label="Владельцы товара - Управление">
@@ -526,7 +633,8 @@ export default function DepositorCardScreen({
         {loading && <p className="dc-empty">Загрузка…</p>}
         {!loading && error && <p className="dc-empty dc-empty--error">{error}</p>}
         {!loading && !error && general && renderGeneral()}
-        {!loading && !error && !general && (
+        {!loading && !error && stockAttributes && renderStockAttributes()}
+        {!loading && !error && !general && !stockAttributes && (
           <p className="dc-empty">Раздел в разработке.</p>
         )}
       </div>

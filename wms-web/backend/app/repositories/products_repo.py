@@ -853,6 +853,45 @@ def get_depositor_detail(conn, dep_id: int) -> dict | None:
                 }
             )
 
+    stock_attributes = [
+        {
+            "id": r[0],
+            "label": (r[2] or "").strip() or (r[1] or "").strip() or f"#{r[0]}",
+        }
+        for r in cur.execute(
+            "SELECT sa.sat_ID, sa.sat_Code, al.atl_Label "
+            "FROM dbo.LV_StockAttributes sa "
+            "OUTER APPLY ("
+            "SELECT TOP 1 a.atl_Label FROM dbo.LV_AttributeLabel a "
+            "WHERE a.atl_StkAttrID = sa.sat_ID AND a.atl_LanguageID = 4 "
+            "ORDER BY a.atl_ID"
+            ") al ORDER BY sa.sat_ID"
+        ).fetchall()
+    ]
+
+    stock_attribute_rows = []
+    if dep_id > 0:
+        for r in cur.execute(
+            "SELECT dsa.dsa_ID, dsa.dsa_StockAttributeID, "
+            "COALESCE(al.atl_Label, sa.sat_Code) "
+            "FROM dbo.LV_DepositorStockAttribute dsa "
+            "LEFT JOIN dbo.LV_StockAttributes sa "
+            "ON sa.sat_ID = dsa.dsa_StockAttributeID "
+            "OUTER APPLY ("
+            "SELECT TOP 1 a.atl_Label FROM dbo.LV_AttributeLabel a "
+            "WHERE a.atl_StkAttrID = dsa.dsa_StockAttributeID "
+            "AND a.atl_LanguageID = 4 ORDER BY a.atl_ID"
+            ") al WHERE dsa.dsa_DepositorID = ? ORDER BY dsa.dsa_ID",
+            dep_id,
+        ).fetchall():
+            stock_attribute_rows.append(
+                {
+                    "id": r[0],
+                    "attribute_id": r[1],
+                    "label": _text(r[2]),
+                }
+            )
+
     return {
         "id": row[0] if row is not None else 0,
         "code": row[1] if row is not None else None,
@@ -868,6 +907,8 @@ def get_depositor_detail(conn, dep_id: int) -> dict | None:
         "companies": companies,
         "order_types": order_types,
         "location_rows": location_rows,
+        "stock_attribute_rows": stock_attribute_rows,
+        "stock_attributes": stock_attributes,
         "logistic_sites": logistic_sites,
         "receipt_locations": receipt_locations,
         "return_locations": return_locations,
@@ -897,8 +938,9 @@ _DEPOSITOR_EDIT_COLUMNS = (
 ) + tuple(column for _, column in _DEPOSITOR_FLAGS)
 
 # Таблицы вне удаляемого набора, которые ссылаются на владельца товара
-# (foreign_keys.csv: 88 пар). Собственная таблица LV_DepositorParameterLS
-# удаляется вместе с владельцем и в список не входит.
+# (foreign_keys.csv: 88 пар). Собственные таблицы LV_DepositorParameterLS и
+# LV_DepositorStockAttribute (2 пары) в список не входят: их строки удаляются
+# вместе с владельцем, остальные 86 пар проверяются перед удалением.
 _DEPOSITOR_REF_CHECKS = (
     ("LV_AgencyTemp", "agyt_DepositorID"),
     ("LV_BonusPolicy", "bop_DepositorID"),
@@ -931,7 +973,6 @@ _DEPOSITOR_REF_CHECKS = (
     ("LV_DepReturnRctAttr", "drc_DepositorID"),
     ("LV_DepositorSNPattern", "dsn_DepositorID"),
     ("LV_DepositorSSCCBarcode", "dsb_DepositorID"),
-    ("LV_DepositorStockAttribute", "dsa_DepositorID"),
     ("ST_DocumentDepBridgeSort", "ddb_DepositorID"),
     ("ST_DocumentDepParameters", "tdp_DepositorID"),
     ("ST_DocumentFixedColumnsDep", "dfc_DepositorID"),
@@ -1075,6 +1116,47 @@ def _save_depositor_rows(cur, dep_id: int, rows) -> None:
         )
 
 
+def _save_depositor_stock_attributes(cur, dep_id: int, rows) -> None:
+    """Синхронизирует строки LV_DepositorStockAttribute с телом карточки."""
+    existing = {
+        r[0]
+        for r in cur.execute(
+            "SELECT dsa_ID FROM dbo.LV_DepositorStockAttribute "
+            "WHERE dsa_DepositorID = ?",
+            dep_id,
+        ).fetchall()
+    }
+    kept: set[int] = set()
+    for row in rows:
+        if row.attribute_id is None and row.id not in existing:
+            continue
+        if row.id is not None and row.id in existing and row.id not in kept:
+            cur.execute(
+                "UPDATE dbo.LV_DepositorStockAttribute SET dsa_StockAttributeID = ? "
+                "WHERE dsa_ID = ? AND dsa_DepositorID = ?",
+                row.attribute_id,
+                row.id,
+                dep_id,
+            )
+            kept.add(row.id)
+        elif row.attribute_id is not None:
+            cur.execute(
+                "INSERT INTO dbo.LV_DepositorStockAttribute (dsa_ID, "
+                "dsa_DepositorID, dsa_StockAttributeID, dsa_DomainID) "
+                "VALUES (?, ?, ?, 0)",
+                _next_id(cur, "LV_DepositorStockAttribute", "dsa_ID"),
+                dep_id,
+                row.attribute_id,
+            )
+    for row_id in existing - kept:
+        cur.execute(
+            "DELETE FROM dbo.LV_DepositorStockAttribute "
+            "WHERE dsa_ID = ? AND dsa_DepositorID = ?",
+            row_id,
+            dep_id,
+        )
+
+
 def save_depositor(conn, dep_id: int, data) -> bool:
     """Сохраняет карточку владельца товара одной транзакцией.
 
@@ -1100,6 +1182,7 @@ def save_depositor(conn, dep_id: int, data) -> bool:
             dep_id,
         )
         _save_depositor_rows(cur, dep_id, data.location_rows)
+        _save_depositor_stock_attributes(cur, dep_id, data.stock_attribute_rows)
         conn.commit()
         return True
     except Exception:
@@ -1124,6 +1207,7 @@ def create_depositor(conn, data) -> int:
             *_depositor_values(data),
         )
         _save_depositor_rows(cur, new_id, data.location_rows)
+        _save_depositor_stock_attributes(cur, new_id, data.stock_attribute_rows)
         conn.commit()
         return new_id
     except Exception:
@@ -1156,6 +1240,10 @@ def delete_depositor(conn, dep_id: int) -> bool:
                 raise DepositorSaveConflict(_DEPOSITOR_DELETE_IN_USE)
         cur.execute(
             "DELETE FROM dbo.LV_DepositorParameterLS WHERE dpl_DepositorID = ?",
+            dep_id,
+        )
+        cur.execute(
+            "DELETE FROM dbo.LV_DepositorStockAttribute WHERE dsa_DepositorID = ?",
             dep_id,
         )
         cur.execute("DELETE FROM dbo.LV_Depositor WHERE dep_ID = ?", dep_id)

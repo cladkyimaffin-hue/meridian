@@ -96,8 +96,8 @@ export default function DepositorCardScreen({
   depositorId: number;
   onClose: () => void;
 }) {
-  const [group, setGroup] = useState(GROUPS[7]);
-  const [variant, setVariant] = useState(VARIANTS[0]);
+  // Активна ровно одна вкладка: верхний и нижний ряды не связаны друг с другом.
+  const [activeTab, setActiveTab] = useState<string>(VARIANTS[0]);
   const [detail, setDetail] = useState<DepositorDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -250,7 +250,7 @@ export default function DepositorCardScreen({
     );
   }
 
-  const general = group === GROUPS[7] && variant === VARIANTS[0];
+  const general = activeTab === VARIANTS[0];
 
   return (
     <section className="product-card dc-screen" aria-label="Владельцы товара - Управление">
@@ -318,9 +318,9 @@ export default function DepositorCardScreen({
             key={label}
             type="button"
             role="tab"
-            aria-selected={label === group}
-            className={`ps-filter-tab${label === group ? " ps-filter-tab--active" : ""}`}
-            onClick={() => setGroup(label)}
+            aria-selected={label === activeTab}
+            className={`ps-filter-tab${label === activeTab ? " ps-filter-tab--active" : ""}`}
+            onClick={() => setActiveTab(label)}
           >
             {label}
           </button>
@@ -333,9 +333,9 @@ export default function DepositorCardScreen({
             key={label}
             type="button"
             role="tab"
-            aria-selected={label === variant}
-            className={`ps-filter-tab${label === variant ? " ps-filter-tab--active" : ""}`}
-            onClick={() => setVariant(label)}
+            aria-selected={label === activeTab}
+            className={`ps-filter-tab${label === activeTab ? " ps-filter-tab--active" : ""}`}
+            onClick={() => setActiveTab(label)}
           >
             {label}
           </button>

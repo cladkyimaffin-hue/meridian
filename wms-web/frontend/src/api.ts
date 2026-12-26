@@ -214,6 +214,26 @@ export interface DepositorDetail {
   putaway_scenarios: DictionaryOption[];
 }
 
+export interface DepositorSaveLocationRow {
+  id: number | null;
+  logistic_site_id: number | null;
+  receipt_location_id: number | null;
+  return_location_id: number | null;
+  picking_location_id: number | null;
+  putaway_scenario_id: number | null;
+  leave_picking_priority: boolean;
+}
+
+export interface DepositorSavePayload {
+  code: string | null;
+  company_id: number | null;
+  order_type_id: number | null;
+  memo: string | null;
+  validation: string | null;
+  flags: Record<string, boolean>;
+  location_rows: DepositorSaveLocationRow[];
+}
+
 export interface UnitOut {
   id: number;
   code: string | null;
@@ -863,6 +883,41 @@ export async function fetchDepositorDetail(id: number): Promise<DepositorDetail>
   const response = await fetch(`/api/products/depositors/${id}`, { credentials: "include" });
   if (!response.ok) throw new Error(await parseErrorDetail(response));
   return response.json();
+}
+
+export async function createDepositor(
+  payload: DepositorSavePayload,
+): Promise<DepositorDetail> {
+  const response = await fetch("/api/products/depositors", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw new Error(await parseErrorDetail(response));
+  return response.json();
+}
+
+export async function saveDepositor(
+  id: number,
+  payload: DepositorSavePayload,
+): Promise<DepositorDetail> {
+  const response = await fetch(`/api/products/depositors/${id}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw new Error(await parseErrorDetail(response));
+  return response.json();
+}
+
+export async function deleteDepositor(id: number): Promise<void> {
+  const response = await fetch(`/api/products/depositors/${id}`, {
+    method: "DELETE",
+    credentials: "include",
+  });
+  if (!response.ok) throw new Error(await parseErrorDetail(response));
 }
 
 export interface UnitFilters {

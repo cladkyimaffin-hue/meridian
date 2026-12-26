@@ -1,8 +1,12 @@
 import { useEffect, useState } from "react";
 import {
+  createDepositor,
+  deleteDepositor,
   fetchDepositorDetail,
+  saveDepositor,
   type DepositorDetail,
   type DepositorLocationRow,
+  type DepositorSavePayload,
   type DictionaryOption,
 } from "./api";
 import { Field, Flag, SelectField, errorText } from "./CardFields";
@@ -20,8 +24,8 @@ import { Toast, ToastStack } from "./Toasts";
 // серверного клиента (скриншот LVision). Верхний ряд вкладок — группы
 // атрибутов владельца, второй — вкладки раздела «Расход». Заполнена только
 // вкладка «Общие сведения»: код, компания, тип расходного заказа, признаки,
-// памятка и таблица размещения. База LV_MERIDIAN читается, поэтому
-// «Сохранить» пока только сообщает об этом.
+// памятка и таблица размещения. «Сохранить» пишет LV_Depositor и строки
+// размещения LV_DepositorParameterLS одной транзакцией.
 
 const VARIANTS = [
   "Общие сведения",
@@ -115,6 +119,8 @@ export default function DepositorCardScreen({
   const [notice, setNotice] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
   const [rows, setRows] = useState<LocationRow[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -136,7 +142,7 @@ export default function DepositorCardScreen({
     return () => {
       cancelled = true;
     };
-  }, [depositorId]);
+  }, [depositorId, reloadKey]);
 
   function update<K extends keyof DepositorDetail>(key: K, value: DepositorDetail[K]) {
     setDetail((current) => (current ? { ...current, [key]: value } : current));
@@ -178,6 +184,78 @@ export default function DepositorCardScreen({
       current.map((row) => (row.key === key ? { ...row, ...patch } : row)),
     );
     setDirty(true);
+  }
+
+  function payloadFrom(card: DepositorDetail): DepositorSavePayload {
+    return {
+      code: card.code,
+      company_id: card.company_id,
+      order_type_id: card.order_type_id,
+      memo: card.memo,
+      validation: card.validation,
+      flags: card.flags,
+      location_rows: rows.map((row) => ({
+        id: row.id > 0 ? row.id : null,
+        logistic_site_id: row.logistic_site_id,
+        receipt_location_id: row.receipt_location_id,
+        return_location_id: row.return_location_id,
+        picking_location_id: row.picking_location_id,
+        putaway_scenario_id: row.putaway_scenario_id,
+        leave_picking_priority: row.leave_picking_priority,
+      })),
+    };
+  }
+
+  function applyCard(card: DepositorDetail) {
+    setDetail(card);
+    setRows((card.location_rows ?? []).map((row) => ({ ...row, key: ++locationRowKey })));
+  }
+
+  async function handleSave() {
+    if (!detail || saving) return;
+    if (!dirty) {
+      setNotice("Изменений нет — сохранять нечего.");
+      return;
+    }
+    const code = (detail.code ?? "").trim();
+    if (!code) {
+      setNotice("Укажите код владельца товара — без него сохранение невозможно.");
+      return;
+    }
+    setSaving(true);
+    try {
+      if (detail.id > 0) {
+        applyCard(await saveDepositor(detail.id, payloadFrom(detail)));
+        setNotice("Карточка сохранена.");
+      } else {
+        applyCard(await createDepositor(payloadFrom(detail)));
+        setNotice("Владелец товара создан.");
+      }
+      setDirty(false);
+    } catch (err) {
+      setNotice(errorText(err, "Не удалось сохранить владельца товара"));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDelete() {
+    if (!detail || saving) return;
+    if (detail.id <= 0) {
+      onClose();
+      return;
+    }
+    const label = detail.code ?? `#${detail.id}`;
+    if (!window.confirm(`Удалить владельца товара «${label}»?`)) return;
+    setSaving(true);
+    try {
+      await deleteDepositor(detail.id);
+      onClose();
+    } catch (err) {
+      setNotice(errorText(err, "Не удалось удалить владельца товара"));
+    } finally {
+      setSaving(false);
+    }
   }
 
   function locationSelect(
@@ -366,13 +444,7 @@ export default function DepositorCardScreen({
         <button
           type="button"
           className="ps-tool"
-          onClick={() => {
-            if (!dirty) {
-              setNotice("Изменений нет — сохранять нечего.");
-              return;
-            }
-            setNotice("Сохранение владельца товара пока не реализовано: база справочника доступна только на чтение.");
-          }}
+          onClick={handleSave}
         >
           <SaveIcon />
           <span>Сохранить</span>
@@ -381,7 +453,7 @@ export default function DepositorCardScreen({
         <button
           type="button"
           className="ps-tool"
-          onClick={() => setNotice("Удаление записи пока не реализовано: база справочника доступна только на чтение.")}
+          onClick={handleDelete}
         >
           <DeleteIcon />
           <span>Удалить</span>
@@ -390,7 +462,7 @@ export default function DepositorCardScreen({
           type="button"
           className="ps-tool"
           onClick={() => {
-            setDirty(false);
+            setReloadKey((key) => key + 1);
             setNotice("Изменения сброшены.");
           }}
         >

@@ -158,7 +158,7 @@ class DepositorLocationRow(BaseModel):
 
 
 class DepositorDetail(BaseModel):
-    """Карточка «Владельцы товара - Управление» (только чтение)."""
+    """Карточка «Владельцы товара - Управление»."""
 
     id: int
     code: str | None
@@ -177,6 +177,42 @@ class DepositorDetail(BaseModel):
     return_locations: list[DictionaryOption]
     picking_locations: list[DictionaryOption]
     putaway_scenarios: list[DictionaryOption]
+
+
+class DepositorSaveLocationRow(BaseModel):
+    """Строка таблицы размещения при сохранении (LV_DepositorParameterLS).
+
+    id <= 0 или None — новая строка.
+    """
+
+    id: int | None = None
+    logistic_site_id: int | None = Field(default=None, ge=1)
+    receipt_location_id: int | None = Field(default=None, ge=1)
+    return_location_id: int | None = Field(default=None, ge=1)
+    picking_location_id: int | None = Field(default=None, ge=1)
+    putaway_scenario_id: int | None = Field(default=None, ge=1)
+    leave_picking_priority: bool = False
+
+
+class DepositorSaveRequest(BaseModel):
+    """Тело сохранения карточки владельца товара.
+
+    Пишутся LV_Depositor и строки LV_DepositorParameterLS одной транзакцией.
+    """
+
+    code: str | None = Field(default=None, max_length=10)
+    company_id: int | None = Field(default=None, ge=1)
+    order_type_id: int | None = Field(default=None, ge=1)
+    memo: str | None = Field(default=None, max_length=255)
+    validation: str | None = Field(default=None, max_length=4000)
+    flags: dict[str, bool] = Field(default_factory=dict)
+    location_rows: list[DepositorSaveLocationRow] = Field(default_factory=list)
+
+
+class DepositorCreateRequest(DepositorSaveRequest):
+    """Создание владельца товара: код обязателен."""
+
+    code: str = Field(min_length=1, max_length=10)
 
 
 class UnitOut(BaseModel):

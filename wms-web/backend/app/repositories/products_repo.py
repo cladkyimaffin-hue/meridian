@@ -876,6 +876,296 @@ def get_depositor_detail(conn, dep_id: int) -> dict | None:
     }
 
 
+# --- Сохранение карточки «Владельцы товара - Управление» ---
+#
+# 2026-12-26 администратор разрешил запись справочника владельцев товара в
+# тестовую LV_MERIDIAN. Пишем LV_Depositor и строки размещения
+# LV_DepositorParameterLS одной транзакцией учётной записью MSSQL_WRITE_USER
+# (wms_web_rw, db_datawriter). Домен новой записи — 0, как у товаров.
+
+
+class DepositorSaveConflict(ValueError):
+    """Сохранение отклонено проверкой данных (например, повтор кода)."""
+
+
+_DEPOSITOR_EDIT_COLUMNS = (
+    "dep_Code",
+    "dep_CompanyID",
+    "dep_DefaultOrderTypeID",
+    "dep_Memo",
+    "dep_Validation",
+) + tuple(column for _, column in _DEPOSITOR_FLAGS)
+
+# Таблицы вне удаляемого набора, которые ссылаются на владельца товара
+# (foreign_keys.csv: 88 пар). Собственная таблица LV_DepositorParameterLS
+# удаляется вместе с владельцем и в список не входит.
+_DEPOSITOR_REF_CHECKS = (
+    ("LV_AgencyTemp", "agyt_DepositorID"),
+    ("LV_BonusPolicy", "bop_DepositorID"),
+    ("LV_BonusStrategy", "bos_DepositorID"),
+    ("CT_CargoOrder", "cor_DepositorID"),
+    ("CT_CargoReceipt", "cro_DepositorID"),
+    ("FSM_ControlGroupProduct", "cgp_DepositorID"),
+    ("CT_Container", "con_DepositorID"),
+    ("LV_CountDetailStock", "cds_DepositorID"),
+    ("LV_Customer", "cus_DepositorID"),
+    ("LV_CustomerTemp", "cust_DepositorID"),
+    ("LV_DepositorAttributeValues", "dev_DepositorID"),
+    ("LV_DepContainerAttribute", "daa_DepositorID"),
+    ("LV_DepositorFSAttribute", "dfa_DepositorID"),
+    ("LV_DepositorOrderAttribute", "doa_DepositorID"),
+    ("LV_DepositorOrderExecute", "doe_DepositorID"),
+    ("LV_DepOrderMasterAttr", "dom_DepositorID"),
+    ("LV_DepOrderOrdAttr", "doo_DepositorID"),
+    ("LV_DepositorAgency", "dag_DepositorID"),
+    ("LV_DepositorBarcodeLayout", "dbl_DepositorID"),
+    ("LV_DepositorPack", "dpk_DepositorID"),
+    ("LV_DepPOMasterAttr", "dpm_DepositorID"),
+    ("LV_DepPORctAttr", "dpa_DepositorID"),
+    ("LV_DepositorReceiptAttribute", "dca_DepositorID"),
+    ("LV_DepReceiptMasterAttr", "dcm_DepositorID"),
+    ("LV_DepReceiptRctAttr", "drr_DepositorID"),
+    ("LV_DepReqProdAttr", "drq_DepositorID"),
+    ("LV_DepReturnMasterAttr", "dtm_DepositorID"),
+    ("LV_DepositorReturnAttribute", "dta_DepositorID"),
+    ("LV_DepReturnRctAttr", "drc_DepositorID"),
+    ("LV_DepositorSNPattern", "dsn_DepositorID"),
+    ("LV_DepositorSSCCBarcode", "dsb_DepositorID"),
+    ("LV_DepositorStockAttribute", "dsa_DepositorID"),
+    ("ST_DocumentDepBridgeSort", "ddb_DepositorID"),
+    ("ST_DocumentDepParameters", "tdp_DepositorID"),
+    ("ST_DocumentFixedColumnsDep", "dfc_DepositorID"),
+    ("ST_DocumentTrans", "dtr_DepositorID"),
+    ("ST_DocumentTransAttrDep", "dtd_DepositorID"),
+    ("ST_DocumentTransStockAttrDep", "dsd_DepositorID"),
+    ("ST_DocumentTransTotalProduct", "tot_DepositorID"),
+    ("ST_DocumentTransTotalPeriod", "tpo_DepositorID"),
+    ("LV_ERPInventory", "eri_DepositorID"),
+    ("COM_FormReportDepositor", "frd_DepositorID"),
+    ("FSM_NutritionValues", "nbt_DepositorID"),
+    ("FSM_TestOrderReference", "tor_DepositorID"),
+    ("FSM_HazardsByItem", "hbi_DepositorID"),
+    ("LV_ImpDepModRights", "idm_DepositorID"),
+    ("LV_ImportFile", "imp_DepositorID"),
+    ("COM_Inventory", "inv_DepositorID"),
+    ("COM_InventoryExt", "invx_DepositorID"),
+    ("LV_Location", "loc_DepositorID"),
+    ("FSM_ControlObject", "cob_DepositorID"),
+    ("BI_MeasurementDepLS", "mdl_DepositorID"),
+    ("BI_MSRByDimension", "msb_DepositorID"),
+    ("LV_Order", "ord_DepositorID"),
+    ("LV_Order", "ord_ToDepositorID"),
+    ("LV_OrderTemp", "ordt_DepositorID"),
+    ("BI_PNLMsrByDimension", "pmr_DepositorID"),
+    ("BI_PriceListDepositorLS", "pdl_DepositorID"),
+    ("LV_PrintLabel", "prl_DepositorID"),
+    ("PRO_MaterialsByPS", "bol_DepositorID"),
+    ("LV_ProductDepositor", "pdp_DepositorID"),
+    ("LV_ProductTemp", "prdt_DepositorID"),
+    ("FSM_PRP_JobObject", "joo_DepositorID"),
+    ("LV_PurchaseOrder", "por_DepositorID"),
+    ("LV_Receipt", "rct_DepositorID"),
+    ("LV_ReplenishmentAdvice", "rpa_DepositorID"),
+    ("LV_ShipStock", "shs_DepositorID"),
+    ("LV_SN", "snr_DepositorID"),
+    ("ST_SeriesDepositor", "dse_DepositorID"),
+    ("LV_Stock", "stk_DepositorID"),
+    ("LV_SupplierDepositor", "spd_DepositorID"),
+    ("BI_ServiceContract", "svc_DepositorID"),
+    ("LV_Task", "tsk_DepositorID"),
+    ("ST_TransAccountTypeReqAttr", "aca_DepositorID"),
+    ("ST_TransAccountTypeCopies", "tcp_DepositorID"),
+    ("ST_TransAccountTypeDepositor", "tad_DepositorID"),
+    ("LV_UserDepositor", "usd_DepositorID"),
+    ("LV_UserOrderTemplate", "uot_DepositorID"),
+    ("BI_WorkOrder", "woo_DepositorID"),
+    ("PRO_InventoryLogProduction", "ilp_DepositorID"),
+    ("PRO_IntItemsFlowByProdOrder", "pif_DepositorID"),
+    ("PRO_ProductionOrder", "pod_RefDepositorID"),
+    ("PRO_MaterialsByProdOrder", "pol_DepositorID"),
+    ("PRO_ProdItemsByProdOrder", "ppi_DepositorID"),
+    ("PRO_ProductionSpecification", "psp_RefDepositorID"),
+    ("PRO_IntItemsFlowByPS", "sif_DepositorID"),
+    ("PRO_ProdItemsByPS", "spi_DepositorID"),
+)
+
+_DEPOSITOR_DELETE_IN_USE = (
+    "Владельца товара нельзя удалить: на него ссылаются товары, остатки, "
+    "документы или настройки склада."
+)
+
+
+def _depositor_values(data) -> list:
+    values: list = [
+        data.code,
+        data.company_id,
+        data.order_type_id,
+        data.memo,
+        data.validation,
+    ]
+    for key, _column in _DEPOSITOR_FLAGS:
+        values.append(_bit(bool(data.flags.get(key, False))))
+    return values
+
+
+def _depositor_code_taken(cur, code: str | None, dep_id: int | None = None) -> bool:
+    if not code:
+        return False
+    if dep_id is None:
+        row = cur.execute(
+            "SELECT 1 FROM dbo.LV_Depositor WHERE dep_Code = ?", code
+        ).fetchone()
+    else:
+        row = cur.execute(
+            "SELECT 1 FROM dbo.LV_Depositor WHERE dep_Code = ? AND dep_ID <> ?",
+            code,
+            dep_id,
+        ).fetchone()
+    return row is not None
+
+
+def _save_depositor_rows(cur, dep_id: int, rows) -> None:
+    """Синхронизирует строки LV_DepositorParameterLS с телом карточки."""
+    existing = {
+        r[0]
+        for r in cur.execute(
+            "SELECT dpl_ID FROM dbo.LV_DepositorParameterLS WHERE dpl_DepositorID = ?",
+            dep_id,
+        ).fetchall()
+    }
+    kept: set[int] = set()
+    for row in rows:
+        values = (
+            row.logistic_site_id,
+            row.receipt_location_id,
+            row.return_location_id,
+            row.picking_location_id,
+            row.putaway_scenario_id,
+            _bit(bool(row.leave_picking_priority)),
+        )
+        if row.id is not None and row.id in existing and row.id not in kept:
+            cur.execute(
+                "UPDATE dbo.LV_DepositorParameterLS SET dpl_LogisticSiteID = ?, "
+                "dpl_ReceiptLocationID = ?, dpl_ReturnLocationID = ?, "
+                "dpl_PickingLocationID = ?, dpl_PutawayScenarioID = ?, "
+                "dpl_LeavePickingPriorityLED = ? "
+                "WHERE dpl_ID = ? AND dpl_DepositorID = ?",
+                *values,
+                row.id,
+                dep_id,
+            )
+            kept.add(row.id)
+        else:
+            cur.execute(
+                "INSERT INTO dbo.LV_DepositorParameterLS (dpl_ID, dpl_DepositorID, "
+                "dpl_LogisticSiteID, dpl_ReceiptLocationID, dpl_ReturnLocationID, "
+                "dpl_PickingLocationID, dpl_PutawayScenarioID, "
+                "dpl_LeavePickingPriorityLED, dpl_DomainID) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)",
+                _next_id(cur, "LV_DepositorParameterLS", "dpl_ID"),
+                dep_id,
+                *values,
+            )
+    for row_id in existing - kept:
+        cur.execute(
+            "DELETE FROM dbo.LV_DepositorParameterLS "
+            "WHERE dpl_ID = ? AND dpl_DepositorID = ?",
+            row_id,
+            dep_id,
+        )
+
+
+def save_depositor(conn, dep_id: int, data) -> bool:
+    """Сохраняет карточку владельца товара одной транзакцией.
+
+    Возвращает False, если владельца нет. Повтор кода — DepositorSaveConflict.
+    """
+    cur = conn.cursor()
+    try:
+        row = cur.execute(
+            "SELECT dep_ID FROM dbo.LV_Depositor WITH (UPDLOCK, ROWLOCK) "
+            "WHERE dep_ID = ?",
+            dep_id,
+        ).fetchone()
+        if row is None:
+            conn.rollback()
+            return False
+        if _depositor_code_taken(cur, data.code, dep_id):
+            raise DepositorSaveConflict("Код владельца товара уже занят: " + data.code)
+        cur.execute(
+            "UPDATE dbo.LV_Depositor SET "
+            + ", ".join(column + " = ?" for column in _DEPOSITOR_EDIT_COLUMNS)
+            + " WHERE dep_ID = ?",
+            *_depositor_values(data),
+            dep_id,
+        )
+        _save_depositor_rows(cur, dep_id, data.location_rows)
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        raise
+
+
+def create_depositor(conn, data) -> int:
+    """Создаёт владельца товара одной транзакцией, возвращает новый dep_ID."""
+    cur = conn.cursor()
+    try:
+        if _depositor_code_taken(cur, data.code):
+            raise DepositorSaveConflict("Код владельца товара уже занят: " + data.code)
+        new_id = _next_id(cur, "LV_Depositor", "dep_ID")
+        cur.execute(
+            "INSERT INTO dbo.LV_Depositor (dep_ID, "
+            + ", ".join(_DEPOSITOR_EDIT_COLUMNS)
+            + ", dep_DomainID) VALUES (?, "
+            + ", ".join("?" for _ in _DEPOSITOR_EDIT_COLUMNS)
+            + ", 0)",
+            new_id,
+            *_depositor_values(data),
+        )
+        _save_depositor_rows(cur, new_id, data.location_rows)
+        conn.commit()
+        return new_id
+    except Exception:
+        conn.rollback()
+        raise
+
+
+def delete_depositor(conn, dep_id: int) -> bool:
+    """Удаляет владельца товара и его строки размещения одной транзакцией.
+
+    Возвращает False, если владельца нет; при ссылках из других таблиц —
+    DepositorSaveConflict, ничего не удаляется.
+    """
+    cur = conn.cursor()
+    try:
+        row = cur.execute(
+            "SELECT dep_ID FROM dbo.LV_Depositor WITH (UPDLOCK, ROWLOCK) "
+            "WHERE dep_ID = ?",
+            dep_id,
+        ).fetchone()
+        if row is None:
+            conn.rollback()
+            return False
+        for table, column in _DEPOSITOR_REF_CHECKS:
+            used = cur.execute(
+                "SELECT TOP 1 1 FROM dbo." + table + " WHERE " + column + " = ?",
+                dep_id,
+            ).fetchone()
+            if used is not None:
+                raise DepositorSaveConflict(_DEPOSITOR_DELETE_IN_USE)
+        cur.execute(
+            "DELETE FROM dbo.LV_DepositorParameterLS WHERE dpl_DepositorID = ?",
+            dep_id,
+        )
+        cur.execute("DELETE FROM dbo.LV_Depositor WHERE dep_ID = ?", dep_id)
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        raise
+
+
 # --- Окно «Единица - Поиск» ---
 
 _UNIT_FROM = (

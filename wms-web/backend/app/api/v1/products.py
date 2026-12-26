@@ -23,6 +23,7 @@ from app.core.server_state import current_settings
 from app.deps import get_current_usr_id
 from app.repositories.products_repo import (
     AttributeFilter as AttributeRow,
+    DepositorSaveConflict,
     ProductFilters,
     ProductSaveConflict,
     StockAttributeFilter as StockAttributeRow,
@@ -30,9 +31,11 @@ from app.repositories.products_repo import (
     count_products,
     count_suppliers,
     count_units,
+    create_depositor,
     get_depositor_detail,
     create_product as create_product_row,
     create_product_unit as create_product_unit_row,
+    delete_depositor,
     delete_product as delete_product_row,
     delete_product_unit as delete_product_unit_row,
     get_product_detail,
@@ -45,13 +48,16 @@ from app.repositories.products_repo import (
     list_supplier_attributes,
     list_suppliers,
     list_units,
+    save_depositor,
     save_product as save_product_row,
     save_product_unit as save_product_unit_row,
 )
 from app.schemas.products import (
     AttributeFilter,
+    DepositorCreateRequest,
     DepositorDetail,
     DepositorListResponse,
+    DepositorSaveRequest,
     ProductCreateRequest,
     ProductDetailResponse,
     ProductDictionaries,
@@ -311,6 +317,99 @@ def get_depositor_card(
     if data is None:
         raise HTTPException(status_code=404, detail="Владелец товара не найден")
     return DepositorDetail(**data)
+
+
+# Сохранение карточки «Владельцы товара - Управление»: LV_Depositor и строки
+# размещения LV_DepositorParameterLS, одна транзакция, MSSQL_WRITE_USER.
+
+
+@router.post("/products/depositors", status_code=201, response_model=DepositorDetail)
+def create_depositor_card(
+    payload: DepositorCreateRequest,
+    usr_id: int = Depends(get_current_usr_id),
+) -> DepositorDetail:
+    """Создание владельца товара одной транзакцией."""
+    try:
+        conn = connect_write(current_settings())
+    except RuntimeError:
+        raise HTTPException(status_code=503, detail="сервис недоступен")
+    try:
+        if not has_form_right(conn, usr_id, "Product", "insert"):
+            raise HTTPException(status_code=403, detail="нет права на создание владельца товара")
+        try:
+            new_id = create_depositor(conn, payload)
+        except DepositorSaveConflict as err:
+            raise HTTPException(status_code=409, detail=str(err))
+        except Exception:
+            logger.exception("Не удалось создать владельца товара")
+            raise HTTPException(status_code=500, detail="Не удалось создать владельца товара")
+        data = get_depositor_detail(conn, new_id)
+    finally:
+        conn.close()
+    if data is None:
+        raise HTTPException(status_code=500, detail="Не удалось прочитать созданную запись")
+    return DepositorDetail(**data)
+
+
+@router.put("/products/depositors/{depositor_id}", response_model=DepositorDetail)
+def save_depositor_card(
+    payload: DepositorSaveRequest,
+    depositor_id: int = Path(ge=1),
+    usr_id: int = Depends(get_current_usr_id),
+) -> DepositorDetail:
+    """Сохранение карточки «Владельцы товара - Управление» одной транзакцией."""
+    try:
+        conn = connect_write(current_settings())
+    except RuntimeError:
+        raise HTTPException(status_code=503, detail="сервис недоступен")
+    try:
+        if not has_form_right(conn, usr_id, "Product", "update"):
+            raise HTTPException(status_code=403, detail="нет права на изменение владельца товара")
+        try:
+            saved = save_depositor(conn, depositor_id, payload)
+        except DepositorSaveConflict as err:
+            raise HTTPException(status_code=409, detail=str(err))
+        except Exception:
+            logger.exception(
+                "Не удалось сохранить владельца товара dep_ID=%s", depositor_id
+            )
+            raise HTTPException(status_code=500, detail="Не удалось сохранить владельца товара")
+        if not saved:
+            raise HTTPException(status_code=404, detail="Владелец товара не найден")
+        data = get_depositor_detail(conn, depositor_id)
+    finally:
+        conn.close()
+    if data is None:
+        raise HTTPException(status_code=404, detail="Владелец товара не найден")
+    return DepositorDetail(**data)
+
+
+@router.delete("/products/depositors/{depositor_id}", status_code=204)
+def delete_depositor_card(
+    depositor_id: int = Path(ge=1),
+    usr_id: int = Depends(get_current_usr_id),
+) -> None:
+    """Удаление владельца товара; запись в использовании — 409."""
+    try:
+        conn = connect_write(current_settings())
+    except RuntimeError:
+        raise HTTPException(status_code=503, detail="сервис недоступен")
+    try:
+        if not has_form_right(conn, usr_id, "Product", "delete"):
+            raise HTTPException(status_code=403, detail="нет права на удаление владельца товара")
+        try:
+            deleted = delete_depositor(conn, depositor_id)
+        except DepositorSaveConflict as err:
+            raise HTTPException(status_code=409, detail=str(err))
+        except Exception:
+            logger.exception(
+                "Не удалось удалить владельца товара dep_ID=%s", depositor_id
+            )
+            raise HTTPException(status_code=500, detail="Не удалось удалить владельца товара")
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Владелец товара не найден")
+    finally:
+        conn.close()
 
 
 @router.get("/products/units", response_model=UnitListResponse)

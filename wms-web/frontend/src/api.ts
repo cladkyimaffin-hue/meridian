@@ -99,6 +99,8 @@ export interface DictionaryOption {
 export interface AttributeListOption {
   value: string;
   label: string;
+  parent_attribute_id?: number | null;
+  parent_value?: string | null;
 }
 
 export interface ProductAttributeDictionary {

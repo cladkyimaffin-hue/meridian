@@ -2777,7 +2777,13 @@ body.ps-resizing {
   color: #1f2d3d;
   overflow: hidden;
   text-overflow: ellipsis;
-  display: block;
+}
+
+.plk-tree__row--sub {
+  padding-left: 34px;
+  color: #1f2d3d;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .plk-tree__row--active {

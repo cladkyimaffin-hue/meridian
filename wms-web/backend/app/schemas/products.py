@@ -48,6 +48,10 @@ class DictionaryOption(BaseModel):
 class AttributeListOption(BaseModel):
     value: str
     label: str
+    # Родитель значения: атрибут и код значения-родителя. У «Размера»
+    # родитель — значение «Типа размера» (LV_ProductAttributeList.pal_ParentListID).
+    parent_attribute_id: int | None = None
+    parent_value: str | None = None
 
 
 class ProductAttributeDictionary(BaseModel):

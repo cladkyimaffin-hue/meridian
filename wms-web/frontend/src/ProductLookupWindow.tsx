@@ -1,10 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
-import { fetchProducts, type ProductAttributeDictionary } from "./api";
+import {
+  fetchProducts,
+  type AttributeListOption,
+  type ProductAttributeDictionary,
+} from "./api";
 
 // Малое окно «Товар - Поиск», которое открывает кнопка-бинокль рядом с полем
 // «Товар» (эталон вендора, 2026-12-25): условия «Код» и «Владелец товара»,
 // слева дерево атрибутов товара, справа таблица «Код / Описание», внизу
 // «Отменить» и «OK». Окно не открывает вкладку рабочей области.
+//
+// Дерево двухуровневое, как в эталоне (2026-12-26): значение атрибута может
+// иметь родителя (LV_ProductAttributeList.pal_ParentListID). Размеры вложены
+// под значения «Типа размера», отдельной ветки «Размер» нет.
 
 export interface ProductPick {
   code: string;
@@ -12,6 +20,18 @@ export interface ProductPick {
 }
 
 const LIST_LIMIT = 200;
+
+interface TreeFilter {
+  attributeId: number;
+  value: string;
+  // Условие-родитель: при выборе размера ставим ещё и тип размера.
+  chain: Array<{ attributeId: number; value: string }>;
+}
+
+interface ChildNode {
+  attributeId: number;
+  option: AttributeListOption;
+}
 
 export default function ProductLookupWindow({
   depositors,
@@ -26,17 +46,42 @@ export default function ProductLookupWindow({
 }) {
   const [code, setCode] = useState("");
   const [depositorId, setDepositorId] = useState("");
-  const [expanded, setExpanded] = useState<Record<number, boolean>>({});
-  const [treeFilter, setTreeFilter] = useState<{ attributeId: number; value: string } | null>(null);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [treeFilter, setTreeFilter] = useState<TreeFilter | null>(null);
   const [items, setItems] = useState<Array<{ id: number; code: string; description: string }>>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
 
-  // Дерево: только атрибуты со значениями. В тестовой базе это ровно
-  // «Тип размера», «Рост», «Размер», «Группа товара», «ABC», «ТИП ХРАНЕНИЯ».
-  const tree = useMemo(() => attributes.filter((item) => item.options.length > 0), [attributes]);
+  // Дерево: атрибуты со значениями. Значения без родителя — верхний уровень,
+  // значения с родителем — вложенный, под значением родительского атрибута.
+  // Атрибут, у которого все значения вложены, отдельной веткой не показываем.
+  const tree = useMemo(() => {
+    const children = new Map<string, ChildNode[]>();
+    for (const attribute of attributes) {
+      for (const option of attribute.options) {
+        if (option.parent_attribute_id == null || !option.parent_value) continue;
+        const key = `${option.parent_attribute_id}:${option.parent_value}`;
+        const bucket = children.get(key);
+        const node = { attributeId: attribute.id, option };
+        if (bucket) bucket.push(node);
+        else children.set(key, [node]);
+      }
+    }
+    return attributes
+      .map((attribute) => ({
+        id: attribute.id,
+        label: attribute.label,
+        values: attribute.options
+          .filter((option) => option.parent_attribute_id == null || !option.parent_value)
+          .map((option) => ({
+            option,
+            children: children.get(`${attribute.id}:${option.value}`) ?? [],
+          })),
+      }))
+      .filter((attribute) => attribute.values.length > 0);
+  }, [attributes]);
 
   useEffect(() => {
     function handleKey(event: KeyboardEvent) {
@@ -69,7 +114,18 @@ export default function ProductLookupWindow({
           code: code.trim() || undefined,
           depositor_id: depositorId ? Number(depositorId) : undefined,
           attributes: treeFilter
-            ? [{ attribute_id: treeFilter.attributeId, value: treeFilter.value, include: true }]
+            ? [
+                ...treeFilter.chain.map((row) => ({
+                  attribute_id: row.attributeId,
+                  value: row.value,
+                  include: true,
+                })),
+                {
+                  attribute_id: treeFilter.attributeId,
+                  value: treeFilter.value,
+                  include: true,
+                },
+              ]
             : undefined,
         },
         LIST_LIMIT,
@@ -108,17 +164,21 @@ export default function ProductLookupWindow({
     onChoose({ code: row.code, description: row.description });
   }
 
-  function toggle(attributeId: number) {
-    setExpanded((current) => ({ ...current, [attributeId]: !current[attributeId] }));
+  function toggle(key: string) {
+    setExpanded((current) => ({ ...current, [key]: !current[key] }));
   }
 
   // Повторный щелчок по значению снимает условие по атрибуту.
-  function pickValue(attributeId: number, value: string) {
+  function pickValue(
+    attributeId: number,
+    value: string,
+    chain: TreeFilter["chain"] = [],
+  ) {
     setSelectedId(null);
     setTreeFilter((current) =>
       current && current.attributeId === attributeId && current.value === value
         ? null
-        : { attributeId, value },
+        : { attributeId, value, chain },
     );
   }
 
@@ -176,55 +236,107 @@ export default function ProductLookupWindow({
 
         <div className="plk-body">
           <div className="plk-tree" role="tree" aria-label="Атрибуты товара">
-            {tree.map((attribute) => (
-              <div key={attribute.id}>
-                <div
-                  className="plk-tree__row"
-                  role="treeitem"
-                  aria-expanded={Boolean(expanded[attribute.id])}
-                  tabIndex={0}
-                  onClick={() => toggle(attribute.id)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
-                      toggle(attribute.id);
-                    }
-                  }}
-                >
-                  <span className="plk-tree__toggle">{expanded[attribute.id] ? "−" : "+"}</span>
-                  <span className="plk-tree__label">{attribute.label}</span>
-                  <span className="plk-tree__icon" aria-hidden="true">▣</span>
+            {tree.map((attribute) => {
+              const attrKey = `attr-${attribute.id}`;
+              return (
+                <div key={attribute.id}>
+                  <div
+                    className="plk-tree__row"
+                    role="treeitem"
+                    aria-expanded={Boolean(expanded[attrKey])}
+                    tabIndex={0}
+                    onClick={() => toggle(attrKey)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        toggle(attrKey);
+                      }
+                    }}
+                  >
+                    <span className="plk-tree__toggle">{expanded[attrKey] ? "−" : "+"}</span>
+                    <span className="plk-tree__label">{attribute.label}</span>
+                    <span className="plk-tree__icon" aria-hidden="true">▣</span>
+                  </div>
+                  {expanded[attrKey] &&
+                    attribute.values.map(({ option, children }) => {
+                      const active =
+                        treeFilter?.attributeId === attribute.id &&
+                        treeFilter.value === option.value;
+                      const valueKey = `value-${attribute.id}:${option.value}`;
+                      return (
+                        <div key={option.value}>
+                          <div
+                            className={`plk-tree__row plk-tree__row--child${
+                              active ? " plk-tree__row--active" : ""
+                            }`}
+                            role="treeitem"
+                            aria-expanded={children.length > 0 ? Boolean(expanded[valueKey]) : undefined}
+                            tabIndex={0}
+                            title={option.label}
+                            onClick={(event) => {
+                              // Двойной щелчок не должен снимать только что
+                              // выбранное условие (второй click идёт с detail=2).
+                              if (event.detail > 1) return;
+                              if (children.length > 0) {
+                                toggle(valueKey);
+                                return;
+                              }
+                              pickValue(attribute.id, option.value);
+                            }}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter" || event.key === " ") {
+                                event.preventDefault();
+                                if (children.length > 0) toggle(valueKey);
+                                else pickValue(attribute.id, option.value);
+                              }
+                            }}
+                          >
+                            <span className="plk-tree__toggle">
+                              {children.length > 0 ? (expanded[valueKey] ? "−" : "+") : ""}
+                            </span>
+                            <span className="plk-tree__label">{option.label}</span>
+                          </div>
+                          {children.length > 0 &&
+                            expanded[valueKey] &&
+                            children.map((child) => {
+                              const childActive =
+                                treeFilter?.attributeId === child.attributeId &&
+                                treeFilter.value === child.option.value;
+                              return (
+                                <div
+                                  key={`${child.attributeId}:${child.option.value}`}
+                                  className={`plk-tree__row plk-tree__row--sub${
+                                    childActive ? " plk-tree__row--active" : ""
+                                  }`}
+                                  role="treeitem"
+                                  tabIndex={0}
+                                  title={child.option.label}
+                                  onClick={(event) => {
+                                    if (event.detail > 1) return;
+                                    // Размер выбираем вместе с его типом размера.
+                                    pickValue(child.attributeId, child.option.value, [
+                                      { attributeId: attribute.id, value: option.value },
+                                    ]);
+                                  }}
+                                  onKeyDown={(event) => {
+                                    if (event.key === "Enter" || event.key === " ") {
+                                      event.preventDefault();
+                                      pickValue(child.attributeId, child.option.value, [
+                                        { attributeId: attribute.id, value: option.value },
+                                      ]);
+                                    }
+                                  }}
+                                >
+                                  {child.option.label}
+                                </div>
+                              );
+                            })}
+                        </div>
+                      );
+                    })}
                 </div>
-                {expanded[attribute.id] &&
-                  attribute.options.map((option) => {
-                    const active =
-                      treeFilter?.attributeId === attribute.id && treeFilter.value === option.value;
-                    return (
-                      <div
-                        key={option.value}
-                        className={`plk-tree__row plk-tree__row--child${active ? " plk-tree__row--active" : ""}`}
-                        role="treeitem"
-                        tabIndex={0}
-                        title={option.label}
-                        onClick={(event) => {
-                          // Двойной щелчок не должен снимать только что
-                          // выбранное условие (второй click идёт с detail=2).
-                          if (event.detail > 1) return;
-                          pickValue(attribute.id, option.value);
-                        }}
-                        onKeyDown={(event) => {
-                          if (event.key === "Enter" || event.key === " ") {
-                            event.preventDefault();
-                            pickValue(attribute.id, option.value);
-                          }
-                        }}
-                      >
-                        {option.label}
-                      </div>
-                    );
-                  })}
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           <div className="plk-grid-wrap">

@@ -361,22 +361,38 @@ def list_dictionaries(conn) -> dict:
         product_attributes.append(entry)
         by_id[attr_id] = entry
 
-    for attr_id, code, value in cur.execute(
-        "SELECT pal.pal_AttributeID, pal.pal_Code, alv.all_Value "
+    rows = cur.execute(
+        "SELECT pal.pal_ID, pal.pal_AttributeID, pal.pal_Code, alv.all_Value, "
+        "pal.pal_ParentListID "
         "FROM dbo.LV_ProductAttributeList pal "
         "LEFT JOIN dbo.LV_AttributeListValue alv "
         "ON alv.all_PrdAttrListID = pal.pal_ID AND alv.all_LanguageID = 4 "
         "ORDER BY pal.pal_AttributeID, pal.pal_ID"
+    ).fetchall()
+
+    # pal_ParentListID ссылается на pal_ID значения другого атрибута: так
+    # «Размер» вложен под значения «Типа размера» (эталон вендора, 2026-12-26).
+    parent_of: dict[int, tuple[int, str]] = {}
+    for list_id, parent_attr_id, parent_code in cur.execute(
+        "SELECT pal_ID, pal_AttributeID, pal_Code FROM dbo.LV_ProductAttributeList"
     ).fetchall():
+        parent_text = (parent_code or "").strip()
+        if parent_text:
+            parent_of[list_id] = (parent_attr_id, parent_text)
+
+    for list_id, attr_id, code, value, parent_list_id in rows:
         entry = by_id.get(attr_id)
         if entry is None:
             continue
         code_text = (code or "").strip()
         if not code_text:
             continue
-        entry["options"].append(
-            {"value": code_text, "label": format_label(code_text, value) or code_text}
-        )
+        option = {"value": code_text, "label": format_label(code_text, value) or code_text}
+        parent = parent_of.get(parent_list_id) if parent_list_id else None
+        if parent is not None and parent[0] != attr_id:
+            option["parent_attribute_id"] = parent[0]
+            option["parent_value"] = parent[1]
+        entry["options"].append(option)
 
     stock_attributes = []
     for attr_id, code, label in cur.execute(

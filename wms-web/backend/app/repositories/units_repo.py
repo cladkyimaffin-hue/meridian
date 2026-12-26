@@ -289,7 +289,27 @@ def get_unit(conn, unt_id: int) -> dict | None:
         ).fetchall()
     ]
 
-    return {"general": general, "pack_type": pack_type, "attributes": attributes}
+    conversions = [
+        {
+            "id": r[0],
+            "reference_unit_id": r[1],
+            "conversion": r[2],
+            "conv_exponent": r[3],
+        }
+        for r in cur.execute(
+            "SELECT ucv_ID, ucv_ReferenceUnitID, ucv_Conversion, ucv_ConvExponent "
+            "FROM dbo.LV_UnitConversion WHERE ucv_ConvertedUnitID = ? "
+            "ORDER BY ucv_ID",
+            unt_id,
+        ).fetchall()
+    ]
+
+    return {
+        "general": general,
+        "pack_type": pack_type,
+        "attributes": attributes,
+        "conversions": conversions,
+    }
 
 
 def get_user_domain(conn, usr_id: int) -> int:
@@ -413,6 +433,18 @@ def _check_unit_lookups(cur, unt_id: int | None, data) -> None:
             "SELECT 1 FROM dbo.LV_ProductAttributes WHERE pat_ID = ?", item.attribute_id
         ).fetchone() is None:
             raise ProductSaveConflict("Выбранный атрибут отсутствует в справочнике")
+    seen_refs: set[int] = set()
+    for item in data.conversions:
+        ref_id = item.reference_unit_id
+        if unt_id is not None and ref_id == unt_id:
+            raise ProductSaveConflict("Единица не может преобразовываться сама в себя")
+        if ref_id in seen_refs:
+            raise ProductSaveConflict("Базовая единица повторяется в списке преобразований")
+        seen_refs.add(ref_id)
+        if cur.execute(
+            "SELECT 1 FROM dbo.LV_Unit WHERE unt_ID = ?", ref_id
+        ).fetchone() is None:
+            raise ProductSaveConflict("Выбранная базовая единица отсутствует в справочнике")
 
 
 def _sync_base_unit(cur, unt_id: int, data, old_dimension_id: int | None, was_base: bool) -> None:
@@ -519,6 +551,30 @@ def _replace_pack_attributes(cur, pack_id: int | None, rows, domain_id: int) -> 
         )
 
 
+def _replace_unit_conversions(cur, unt_id: int, rows, domain_id: int) -> None:
+    """Таблица «Преобразование единиц» (LV_UnitConversion): строки текущей
+    единицы заменяются целиком. Направление: 1 текущая единица = фактор ×
+    10^степень базовой (Converted → Reference), как в LV_ItemUnitConversion
+    (INFERRED, docs/modules/02-unit.md §5). Обратные поля не заполняются —
+    в строках вендора они NULL."""
+    cur.execute(
+        "DELETE FROM dbo.LV_UnitConversion WHERE ucv_ConvertedUnitID = ?",
+        unt_id,
+    )
+    for item in rows:
+        cur.execute(
+            "INSERT INTO dbo.LV_UnitConversion (ucv_ID, ucv_ConvertedUnitID, "
+            "ucv_ReferenceUnitID, ucv_Conversion, ucv_ConvExponent, ucv_DomainID) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            _next_id(cur, "LV_UnitConversion", "ucv_ID"),
+            unt_id,
+            item.reference_unit_id,
+            item.conversion,
+            item.conv_exponent,
+            domain_id,
+        )
+
+
 def create_unit(conn, data, domain_id: int) -> int:
     """Создаёт единицу справочника одной транзакцией, возвращает новый unt_ID.
 
@@ -545,6 +601,7 @@ def create_unit(conn, data, domain_id: int) -> int:
             cur, new_id, data.pack_type, bool(data.attributes), domain_id
         )
         _replace_pack_attributes(cur, pack_id, data.attributes, domain_id)
+        _replace_unit_conversions(cur, new_id, data.conversions, domain_id)
         conn.commit()
         return new_id
     except Exception:
@@ -579,6 +636,7 @@ def save_unit(conn, unt_id: int, data) -> bool:
             cur, unt_id, data.pack_type, bool(data.attributes), domain_id
         )
         _replace_pack_attributes(cur, pack_id, data.attributes, domain_id)
+        _replace_unit_conversions(cur, unt_id, data.conversions, domain_id)
         conn.commit()
         return True
     except Exception:

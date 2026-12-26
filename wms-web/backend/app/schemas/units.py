@@ -74,6 +74,22 @@ class UnitGeneral(BaseModel):
     variable_dead_weight: bool
 
 
+class UnitConversionRow(BaseModel):
+    """Строка таблицы «Преобразование единиц» (LV_UnitConversion):
+    1 текущая единица = conversion × 10^conv_exponent базовой единицы."""
+
+    id: int
+    reference_unit_id: int | None
+    conversion: float | None
+    conv_exponent: int | None
+
+
+class UnitConversionSaveRow(BaseModel):
+    reference_unit_id: int = Field(ge=1)
+    conversion: float = Field(gt=0, le=_QTY_18_6)
+    conv_exponent: int = 0
+
+
 class UnitPackType(BaseModel):
     """Вкладка «Параметры типа упаковки» (LV_StandardPackType, строка на
     единицу; есть не у всех единиц)."""
@@ -122,11 +138,13 @@ class UnitDetailResponse(BaseModel):
     general: UnitGeneral
     pack_type: UnitPackType
     attributes: list[UnitAttributeRow]
+    conversions: list[UnitConversionRow] = Field(default_factory=list)
 
 
 class UnitSaveRequest(BaseModel):
     """Создание/сохранение единицы одной транзакцией: LV_Unit + LV_UnitLang
-    (язык 4) + опционально LV_StandardPackType + LV_PackProdAttrValue."""
+    (язык 4) + опционально LV_StandardPackType + LV_PackProdAttrValue +
+    LV_UnitConversion."""
 
     code: str = Field(min_length=1, max_length=50)
     description: str | None = Field(default=None, max_length=64)
@@ -140,3 +158,4 @@ class UnitSaveRequest(BaseModel):
     variable_dead_weight: bool = False
     pack_type: UnitPackType = Field(default_factory=UnitPackType)
     attributes: list[UnitAttributeSaveRow] = Field(default_factory=list)
+    conversions: list[UnitConversionSaveRow] = Field(default_factory=list)

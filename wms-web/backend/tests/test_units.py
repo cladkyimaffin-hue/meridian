@@ -219,6 +219,25 @@ def test_get_unit_without_pack_row_gives_defaults():
     assert response.general.is_base is True
 
 
+def test_get_unit_maps_conversions():
+    from app.repositories.units_repo import get_unit
+
+    conn = _DictConn(
+        {
+            "SELECT u.unt_ID, u.unt_Code, ul.untl_Description, ul.untl_ShortDescription": [
+                (6, "BOX", "Короб", "КР", 2, 6, 1.0, 0, 0, 0, 0)
+            ],
+            "FROM dbo.LV_UnitConversion WHERE ucv_ConvertedUnitID": [
+                (11, 5, 12.5, 0),
+            ],
+        }
+    )
+    data = get_unit(conn, 6)
+    assert data["conversions"] == [
+        {"id": 11, "reference_unit_id": 5, "conversion": 12.5, "conv_exponent": 0}
+    ]
+
+
 def test_get_unit_missing_returns_none():
     from app.repositories.units_repo import get_unit
 
@@ -364,6 +383,50 @@ def test_create_unit_attributes_create_pack_row():
     assert attr_params[2] == 3 and attr_params[3] == "RED"
 
 
+def test_create_unit_inserts_conversions():
+    from app.repositories.units_repo import create_unit
+    from app.schemas.units import UnitConversionSaveRow
+
+    conn = _DictConn(_lookup_responses(**{"FROM dbo.LV_Unit WHERE unt_ID": (1,)}))
+    create_unit(
+        conn,
+        _payload(conversions=[UnitConversionSaveRow(reference_unit_id=5, conversion=4)]),
+        27,
+    )
+    assert conn.committed is True and conn.rolled_back is False
+    insert_sql, insert_params = next(
+        (sql, params)
+        for sql, params in conn.cur.statements
+        if sql.startswith("INSERT INTO dbo.LV_UnitConversion")
+    )
+    assert "ucv_ConvertedUnitID" in insert_sql and "ucv_ReferenceUnitID" in insert_sql
+    assert insert_params == (1, 1, 5, 4.0, 0, 27)
+
+
+def test_create_unit_conversion_conflicts():
+    from app.repositories.products_repo import ProductSaveConflict
+    from app.repositories.units_repo import create_unit
+    from app.schemas.units import UnitConversionSaveRow
+
+    duplicate = [
+        UnitConversionSaveRow(reference_unit_id=5, conversion=1),
+        UnitConversionSaveRow(reference_unit_id=5, conversion=2),
+    ]
+    conn = _DictConn(_lookup_responses(**{"FROM dbo.LV_Unit WHERE unt_ID": (1,)}))
+    with pytest.raises(ProductSaveConflict):
+        create_unit(conn, _payload(conversions=duplicate), 27)
+    assert conn.rolled_back is True
+
+    conn = _DictConn(_lookup_responses(**{"FROM dbo.LV_Unit WHERE unt_ID": None}))
+    with pytest.raises(ProductSaveConflict):
+        create_unit(
+            conn,
+            _payload(conversions=[UnitConversionSaveRow(reference_unit_id=999, conversion=1)]),
+            27,
+        )
+    assert conn.rolled_back is True
+
+
 def test_create_unit_duplicate_attribute_conflict():
     from app.repositories.products_repo import ProductSaveConflict
     from app.repositories.units_repo import create_unit
@@ -427,6 +490,61 @@ def test_save_unit_updates_pack_and_replaces_attributes():
         sql.startswith("INSERT INTO dbo.LV_PackProdAttrValue")
         for sql, _ in statements
     )
+
+
+def test_save_unit_replaces_conversions():
+    from app.repositories.units_repo import save_unit
+    from app.schemas.units import UnitConversionSaveRow
+
+    conn = _DictConn(
+        _lookup_responses(
+            **{
+                "SELECT unt_DomainID, unt_DimensionID, unt_DefaultLED": (27, 6, 0),
+                "FROM dbo.LV_Unit WHERE unt_ID": (5,),
+            }
+        )
+    )
+    assert (
+        save_unit(
+            conn,
+            6,
+            _payload(
+                conversions=[
+                    UnitConversionSaveRow(reference_unit_id=5, conversion=2, conv_exponent=-1)
+                ]
+            ),
+        )
+        is True
+    )
+    statements = conn.cur.statements
+    delete_sql, delete_params = next(
+        (sql, params)
+        for sql, params in statements
+        if sql.startswith("DELETE FROM dbo.LV_UnitConversion")
+    )
+    assert delete_params == (6,)
+    insert_sql, insert_params = next(
+        (sql, params)
+        for sql, params in statements
+        if sql.startswith("INSERT INTO dbo.LV_UnitConversion")
+    )
+    assert "ucv_ConvertedUnitID" in insert_sql
+    assert insert_params == (1, 6, 5, 2.0, -1, 27)
+
+
+def test_save_unit_self_conversion_conflict():
+    from app.repositories.products_repo import ProductSaveConflict
+    from app.repositories.units_repo import save_unit
+    from app.schemas.units import UnitConversionSaveRow
+
+    conn = _DictConn(_lookup_responses())
+    with pytest.raises(ProductSaveConflict):
+        save_unit(
+            conn,
+            5,
+            _payload(conversions=[UnitConversionSaveRow(reference_unit_id=5, conversion=1)]),
+        )
+    assert conn.rolled_back is True
 
 
 def test_save_unit_dimension_change_clears_old_base_pointer():
@@ -574,10 +692,19 @@ def test_unit_save_request_bounds():
         UnitAttributeSaveRow(attribute_id=0, value="x")
     with pytest.raises(ValidationError):
         UnitAttributeSaveRow(attribute_id=3, value="X" * 257)
+    from app.schemas.units import UnitConversionSaveRow
+
+    with pytest.raises(ValidationError):
+        UnitConversionSaveRow(reference_unit_id=0, conversion=1)
+    with pytest.raises(ValidationError):
+        UnitConversionSaveRow(reference_unit_id=5, conversion=0)
+    with pytest.raises(ValidationError):
+        UnitConversionSaveRow(reference_unit_id=5, conversion=1e13)
     ok = _payload(conversion=0.001, conv_exponent=-9)
     assert ok.pack_type.container is False
     assert ok.rounding == 0
     assert UnitSaveRequest(code="A", type_id=1, dimension_id=1).attributes == []
+    assert UnitSaveRequest(code="A", type_id=1, dimension_id=1).conversions == []
 
 
 def test_unit_api_rejects_bad_ids():

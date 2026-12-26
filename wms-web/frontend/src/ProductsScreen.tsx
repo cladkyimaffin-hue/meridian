@@ -16,6 +16,7 @@ import {
   fetchSupplierAttributes,
   fetchSuppliers,
   fetchUnits,
+  UNITS_CHANGED_EVENT,
   type Product,
   type ProductDictionaries,
   type ProductFilters,
@@ -30,6 +31,7 @@ import LookupDialog, {
 } from "./LookupDialog";
 import DepositorCardScreen from "./DepositorCardScreen";
 import ProductLookupWindow from "./ProductLookupWindow";
+import UnitCardScreen from "./UnitCardScreen";
 import {
   DeleteIcon,
   EditIcon,
@@ -1466,6 +1468,20 @@ export default function ProductsScreen({
           ]}
           columns={UNIT_COLUMNS}
           load={loadUnits}
+          reloadEvent={UNITS_CHANGED_EVENT}
+          onNew={() =>
+            onOpenLookup("Единица - Управление : новый", (cardClose) => (
+              <UnitCardScreen unitId={0} onClose={cardClose} />
+            ))
+          }
+          onEdit={(row) =>
+            onOpenLookup(
+              `Единица - Управление : ${optionLabel(row, "code", "description")}`,
+              (cardClose) => (
+                <UnitCardScreen unitId={row.id} onClose={cardClose} />
+              ),
+            )
+          }
           onChoose={(row) => {
             setUnit({ id: row.id, label: optionLabel(row, "code", "description") });
             setDirty(true);

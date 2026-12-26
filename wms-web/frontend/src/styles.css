@@ -2970,3 +2970,90 @@ body.ps-resizing {
 .dc-empty--error {
   color: #a11a1a;
 }
+
+
+/* Карточка «Единица - Управление»: таблица «Преобразование единиц» */
+.uc-conv {
+  margin-top: 12px;
+}
+
+.uc-conv__bar {
+  padding: 3px 6px;
+  border: 1px solid #9db4d2;
+  background: #b9cde5;
+  color: #000;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.uc-conv__wrap {
+  width: min(100%, 520px);
+  overflow: auto;
+  border: 1px solid #828790;
+  border-top: 0;
+  background: #fff;
+}
+
+.uc-conv__table {
+  width: 100%;
+}
+
+.uc-conv__table thead th {
+  background: #f0f0f0;
+  border-right: 1px solid #d9d9d9;
+  border-bottom: 1px solid #c8c8c8;
+  padding: 2px 6px;
+}
+
+.uc-conv__table tbody td {
+  height: 23px;
+  padding: 0 2px;
+  border-right: 1px solid #e5e5e5;
+  border-bottom: 1px solid #e5e5e5;
+  vertical-align: middle;
+}
+
+.uc-conv__table thead th:last-child,
+.uc-conv__table tbody td:last-child {
+  border-right: 0;
+}
+
+.uc-conv__table .uc-conv__marker {
+  padding: 0;
+  text-align: center;
+}
+
+.uc-conv__table td.uc-conv__actions {
+  padding: 0;
+  text-align: center;
+}
+
+.uc-conv__table .uc-conv__num {
+  text-align: right;
+}
+
+.uc-conv__add-row {
+  cursor: pointer;
+}
+
+.uc-conv__add-row:hover td {
+  background: #f8fbff;
+}
+
+.uc-conv__add {
+  appearance: none;
+  width: 100%;
+  height: 21px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #000;
+  font-size: 13px;
+  line-height: 19px;
+  cursor: pointer;
+}
+
+.uc-conv__add:focus-visible {
+  outline: 1px solid #1b3fa6;
+  outline-offset: -1px;
+}

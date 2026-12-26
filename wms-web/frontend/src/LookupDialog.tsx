@@ -96,6 +96,7 @@ export default function LookupDialog({
   extraFilter,
   inTab = false,
   sections = "card",
+  reloadEvent,
 }: {
   title: string;
   fields?: LookupField[];
@@ -116,6 +117,8 @@ export default function LookupDialog({
   onNew?: () => void;
   /** «Изменить» открывает карточку выбранной записи, если задано. */
   onEdit?: (row: LookupRecord) => void;
+  /** Имя события window, после которого перечитать текущую страницу списка. */
+  reloadEvent?: string;
   extraFilter?: ReactNode;
   /** Окно открыто вкладкой рабочей области, а не поверх таблицы. */
   inTab?: boolean;
@@ -140,6 +143,7 @@ export default function LookupDialog({
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   useAutoDismiss(notice, () => setNotice(null));
   // Разделы окна подбора: «Общие сведения» с полями записи и «Атрибуты».
   const [view, setView] = useState<"general" | "attributes">("general");
@@ -155,6 +159,13 @@ export default function LookupDialog({
     Array<{ key: string; attributeId: string; code: string; value: string }>
   >([]);
   const attrKeyRef = useRef(0);
+
+  useEffect(() => {
+    if (!reloadEvent) return;
+    const handleReload = () => setReloadKey((key) => key + 1);
+    window.addEventListener(reloadEvent, handleReload);
+    return () => window.removeEventListener(reloadEvent, handleReload);
+  }, [reloadEvent]);
 
   useEffect(() => {
     let cancelled = false;
@@ -178,7 +189,7 @@ export default function LookupDialog({
     return () => {
       cancelled = true;
     };
-  }, [applied, offset, load]);
+  }, [applied, offset, load, reloadKey]);
 
   useEffect(() => {
     if (inTab) return;

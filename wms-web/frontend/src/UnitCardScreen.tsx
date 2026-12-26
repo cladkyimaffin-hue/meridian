@@ -6,6 +6,8 @@ import {
   fetchUnitDetail,
   saveUnit,
   type DictionaryOption,
+  UNITS_CHANGED_EVENT,
+  type UnitConversionRow,
   type UnitDetail,
   type UnitDictionaries,
   type UnitGeneral,
@@ -81,6 +83,7 @@ function emptyDetail(): UnitDetail {
     },
     pack_type: emptyPack(),
     attributes: [],
+    conversions: [],
   };
 }
 
@@ -135,6 +138,13 @@ function payloadFrom(detail: UnitDetail): UnitSavePayload {
       .map((row) => ({
         attribute_id: row.attribute_id as number,
         value: (row.value ?? "").trim(),
+      })),
+    conversions: detail.conversions
+      .filter((row) => row.reference_unit_id !== null && row.reference_unit_id > 0)
+      .map((row) => ({
+        reference_unit_id: row.reference_unit_id as number,
+        conversion: row.conversion as number,
+        conv_exponent: row.conv_exponent ?? 0,
       })),
   };
 }
@@ -265,6 +275,50 @@ export default function UnitCardScreen({
     setDirty(true);
   }
 
+  function updateConversion(index: number, patch: Partial<UnitConversionRow>) {
+    setDetail((current) => {
+      if (!current) return current;
+      return {
+        ...current,
+        conversions: current.conversions.map((row, rowIndex) =>
+          rowIndex === index ? { ...row, ...patch } : row,
+        ),
+      };
+    });
+    setDirty(true);
+  }
+
+  // Строка «*» внизу таблицы «Преобразование единиц»: коэффициент 1,
+  // степень 10 = 0; базовую единицу пользователь выбирает из списка.
+  function addConversion() {
+    setDetail((current) =>
+      current
+        ? {
+            ...current,
+            conversions: [
+              ...current.conversions,
+              {
+                id: -Date.now(),
+                reference_unit_id: null,
+                conversion: 1,
+                conv_exponent: 0,
+              },
+            ],
+          }
+        : current,
+    );
+    setDirty(true);
+  }
+
+  function removeConversion(index: number) {
+    setDetail((current) =>
+      current
+        ? { ...current, conversions: current.conversions.filter((_, rowIndex) => rowIndex !== index) }
+        : current,
+    );
+    setDirty(true);
+  }
+
   async function handleSave() {
     if (!detail) return;
     if (!dirty) {
@@ -289,12 +343,33 @@ export default function UnitCardScreen({
       setNotice("Укажите значение каждого атрибута или удалите пустую строку");
       return;
     }
+    for (let index = 0; index < detail.conversions.length; index += 1) {
+      const row = detail.conversions[index];
+      if (!row.reference_unit_id) {
+        setNotice(`Строка преобразования ${index + 1}: выберите базовую единицу`);
+        return;
+      }
+      if (detail.general.unt_id > 0 && row.reference_unit_id === detail.general.unt_id) {
+        setNotice("Единица не может преобразовываться сама в себя");
+        return;
+      }
+      if (row.conversion === null || row.conversion <= 0) {
+        setNotice(`Строка преобразования ${index + 1}: укажите коэффициент больше 0`);
+        return;
+      }
+    }
+    const refs = detail.conversions.map((row) => row.reference_unit_id);
+    if (new Set(refs).size !== refs.length) {
+      setNotice("Базовая единица повторяется в списке преобразований");
+      return;
+    }
     if (detail.general.unt_id <= 0) {
       try {
         const created = await createUnit(payload);
         setDetail(created);
         setNotice("Единица создана");
         setDirty(false);
+        window.dispatchEvent(new Event(UNITS_CHANGED_EVENT));
       } catch (err) {
         setNotice(errorText(err, "Не удалось создать единицу"));
       }
@@ -305,6 +380,7 @@ export default function UnitCardScreen({
       setDetail(saved);
       setNotice("Карточка сохранена");
       setDirty(false);
+      window.dispatchEvent(new Event(UNITS_CHANGED_EVENT));
     } catch (err) {
       setNotice(errorText(err, "Не удалось сохранить карточку"));
     }
@@ -320,6 +396,7 @@ export default function UnitCardScreen({
     if (!window.confirm(`Удалить единицу «${label}»?`)) return;
     try {
       await deleteUnit(detail.general.unt_id);
+      window.dispatchEvent(new Event(UNITS_CHANGED_EVENT));
       onClose();
     } catch (err) {
       setNotice(errorText(err, "Не удалось удалить единицу"));
@@ -334,8 +411,12 @@ export default function UnitCardScreen({
   function renderGeneral() {
     if (!detail) return null;
     const g = detail.general;
+    const referenceUnits = (dictionaries?.units ?? []).filter(
+      (unit) => unit.id !== g.unt_id,
+    );
     return (
-      <div className="pc-grid-3">
+      <div className="pc-tab-body">
+        <div className="pc-grid-3">
         <Field
           label="Код"
           value={g.code}
@@ -395,6 +476,114 @@ export default function UnitCardScreen({
             checked={g.variable_dead_weight}
             onChange={(checked) => updateGeneral("variable_dead_weight", checked)}
           />
+        </div>
+        </div>
+        <div className="uc-conv">
+          <div className="uc-conv__bar">Преобразование единиц</div>
+          <div className="uc-conv__wrap">
+            <table className="pc-table uc-conv__table" aria-label="Преобразование единиц">
+              <colgroup>
+                <col style={{ width: 22 }} />
+                <col />
+                <col style={{ width: 125 }} />
+                <col style={{ width: 105 }} />
+                <col style={{ width: 28 }} />
+              </colgroup>
+              <thead>
+                <tr>
+                  <th className="uc-conv__marker" aria-label="Маркер строки" />
+                  <th>Базовая единица</th>
+                  <th>Фактор преобр</th>
+                  <th>Степень 10</th>
+                  <th aria-label="Действия" />
+                </tr>
+              </thead>
+              <tbody>
+                {detail.conversions.map((row, index) => (
+                  <tr key={row.id}>
+                    <td className="uc-conv__marker" />
+                    <td>
+                      <select
+                        className="ps-grid-select"
+                        aria-label="Базовая единица"
+                        value={row.reference_unit_id ?? ""}
+                        onChange={(event) =>
+                          updateConversion(index, {
+                            reference_unit_id: event.target.value
+                              ? Number(event.target.value)
+                              : null,
+                          })
+                        }
+                      >
+                        <option value="" />
+                        {referenceUnits.map((unit) => (
+                          <option key={unit.id} value={unit.id}>
+                            {unit.label}
+                          </option>
+                        ))}
+                        {row.reference_unit_id !== null &&
+                          !referenceUnits.some((unit) => unit.id === row.reference_unit_id) && (
+                            <option value={row.reference_unit_id}>
+                              #{row.reference_unit_id}
+                            </option>
+                          )}
+                      </select>
+                    </td>
+                    <td>
+                      <input
+                        className="ps-grid-input uc-conv__num"
+                        aria-label="Фактор преобразования"
+                        inputMode="decimal"
+                        value={row.conversion ?? ""}
+                        onChange={(event) =>
+                          updateConversion(index, { conversion: toNumber(event.target.value) })
+                        }
+                      />
+                    </td>
+                    <td>
+                      <input
+                        className="ps-grid-input uc-conv__num"
+                        aria-label="Степень 10"
+                        inputMode="numeric"
+                        value={row.conv_exponent ?? ""}
+                        onChange={(event) =>
+                          updateConversion(index, { conv_exponent: toInteger(event.target.value) })
+                        }
+                      />
+                    </td>
+                    <td className="uc-conv__actions">
+                      <button
+                        type="button"
+                        className="ps-grid-remove"
+                        title="Удалить преобразование"
+                        aria-label="Удалить преобразование"
+                        onClick={() => removeConversion(index)}
+                      >
+                        ×
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+                <tr className="uc-conv__add-row" title="Добавить преобразование" onClick={addConversion}>
+                  <td className="uc-conv__marker">
+                    <button
+                      type="button"
+                      className="uc-conv__add"
+                      title="Добавить преобразование"
+                      aria-label="Добавить преобразование"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        addConversion();
+                      }}
+                    >
+                      *
+                    </button>
+                  </td>
+                  <td colSpan={4} />
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
     );

@@ -1081,15 +1081,29 @@ export interface UnitAttributeRow {
   value: string | null;
 }
 
+export interface UnitConversionRow {
+  id: number;
+  reference_unit_id: number | null;
+  conversion: number | null;
+  conv_exponent: number | null;
+}
+
 export interface UnitDetail {
   general: UnitGeneral;
   pack_type: UnitPackType;
   attributes: UnitAttributeRow[];
+  conversions: UnitConversionRow[];
 }
 
 export interface UnitAttributeSaveRow {
   attribute_id: number;
   value: string;
+}
+
+export interface UnitConversionSaveRow {
+  reference_unit_id: number;
+  conversion: number;
+  conv_exponent: number;
 }
 
 export interface UnitSavePayload {
@@ -1105,7 +1119,12 @@ export interface UnitSavePayload {
   variable_dead_weight: boolean;
   pack_type: UnitPackType;
   attributes: UnitAttributeSaveRow[];
+  conversions: UnitConversionSaveRow[];
 }
+
+/** Событие окна после сохранения/удаления единицы: окно «Единица - Поиск»
+ * перечитывает список, чтобы новая запись появилась без ручного поиска. */
+export const UNITS_CHANGED_EVENT = "wms:units-changed";
 
 export async function fetchUnitSearch(
   filters: UnitFilters,

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   fetchDepositorDetail,
   type DepositorDetail,
+  type DepositorLocationRow,
   type DictionaryOption,
 } from "./api";
 import { Field, Flag, SelectField, errorText } from "./CardFields";
@@ -71,6 +72,10 @@ const LOCATION_COLUMNS = [
   "Приоритет ячейки как приоритет задания отбора",
 ];
 
+type LocationRow = DepositorLocationRow & { key: number };
+
+let locationRowKey = 0;
+
 function emptyDetail(): DepositorDetail {
   const flags: Record<string, boolean> = {};
   for (const flag of FLAGS) flags[flag.key] = false;
@@ -86,6 +91,12 @@ function emptyDetail(): DepositorDetail {
     flags,
     companies: [],
     order_types: [],
+    location_rows: [],
+    logistic_sites: [],
+    receipt_locations: [],
+    return_locations: [],
+    picking_locations: [],
+    putaway_scenarios: [],
   };
 }
 
@@ -103,6 +114,7 @@ export default function DepositorCardScreen({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
+  const [rows, setRows] = useState<LocationRow[]>([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -112,6 +124,7 @@ export default function DepositorCardScreen({
       .then((card) => {
         if (cancelled) return;
         setDetail(card);
+        setRows((card.location_rows ?? []).map((row) => ({ ...row, key: ++locationRowKey })));
         setDirty(false);
       })
       .catch((err) => {
@@ -137,6 +150,65 @@ export default function DepositorCardScreen({
     setDirty(true);
   }
 
+  // Таблица размещения: строка со звёздочкой добавляет пустую строку со списками.
+  function addLocationRow() {
+    setRows((current) => [
+      ...current,
+      {
+        key: ++locationRowKey,
+        id: 0,
+        logistic_site_id: null,
+        logistic_site: null,
+        receipt_location_id: null,
+        receipt_location: null,
+        return_location_id: null,
+        return_location: null,
+        picking_location_id: null,
+        picking_location: null,
+        putaway_scenario_id: null,
+        putaway_scenario: null,
+        leave_picking_priority: false,
+      },
+    ]);
+    setDirty(true);
+  }
+
+  function updateRow(key: number, patch: Partial<LocationRow>) {
+    setRows((current) =>
+      current.map((row) => (row.key === key ? { ...row, ...patch } : row)),
+    );
+    setDirty(true);
+  }
+
+  function locationSelect(
+    key: number,
+    label: string,
+    value: number | null,
+    options: DictionaryOption[],
+    patch: (value: number | null) => Partial<LocationRow>,
+  ) {
+    return (
+      <td>
+        <select
+          className="ps-input dc-locations__select"
+          aria-label={label}
+          value={value === null ? "" : String(value)}
+          onChange={(event) => {
+            const next = event.target.value ? Number(event.target.value) : null;
+            updateRow(key, patch(next));
+          }}
+        >
+          <option value="">—</option>
+          {options.map((option) => (
+            <option key={option.id} value={option.id}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      </td>
+    );
+  }
+
   function companyOptions(): DictionaryOption[] {
     return detail?.companies ?? [];
   }
@@ -144,6 +216,11 @@ export default function DepositorCardScreen({
   function renderGeneral() {
     if (!detail) return null;
     const orderTypes = detail.order_types ?? [];
+    const logisticSites = detail.logistic_sites ?? [];
+    const receiptLocations = detail.receipt_locations ?? [];
+    const returnLocations = detail.return_locations ?? [];
+    const pickingLocations = detail.picking_locations ?? [];
+    const putawayScenarios = detail.putaway_scenarios ?? [];
     return (
       <div className="dc-page">
         <div className="pc-grid-3">
@@ -231,14 +308,45 @@ export default function DepositorCardScreen({
           <table className="pc-table" aria-label="Размещение товара владельца">
             <thead>
               <tr>
+                <th className="dc-locations__marker" aria-label="Строка" />
                 {LOCATION_COLUMNS.map((column) => (
                   <th key={column}>{column}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
+              {rows.map((row) => (
+                <tr key={row.key}>
+                  <td className="dc-locations__marker" />
+                  {locationSelect(row.key, "Складской комплекс", row.logistic_site_id, logisticSites, (id) => ({ logistic_site_id: id }))}
+                  {locationSelect(row.key, "Зона приемки товара", row.receipt_location_id, receiptLocations, (id) => ({ receipt_location_id: id }))}
+                  {locationSelect(row.key, "Место возвратов", row.return_location_id, returnLocations, (id) => ({ return_location_id: id }))}
+                  {locationSelect(row.key, "Место отбора", row.picking_location_id, pickingLocations, (id) => ({ picking_location_id: id }))}
+                  {locationSelect(row.key, "Сценарий размещения", row.putaway_scenario_id, putawayScenarios, (id) => ({ putaway_scenario_id: id }))}
+                  <td className="dc-locations__marker">
+                    <input
+                      type="checkbox"
+                      aria-label="Приоритет ячейки как приоритет задания отбора"
+                      checked={row.leave_picking_priority}
+                      onChange={(event) =>
+                        updateRow(row.key, { leave_picking_priority: event.target.checked })
+                      }
+                    />
+                  </td>
+                </tr>
+              ))}
               <tr>
-                <td className="dc-locations__marker">*</td>
+                <td className="dc-locations__marker">
+                  <button
+                    type="button"
+                    className="dc-locations__add"
+                    aria-label="Добавить строку размещения"
+                    title="Добавить строку"
+                    onClick={addLocationRow}
+                  >
+                    *
+                  </button>
+                </td>
                 {LOCATION_COLUMNS.slice(1).map((column) => (
                   <td key={column} />
                 ))}

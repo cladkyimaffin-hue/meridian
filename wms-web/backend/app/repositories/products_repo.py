@@ -789,6 +789,70 @@ def get_depositor_detail(conn, dep_id: int) -> dict | None:
             "FROM dbo.LV_OrderType ort ORDER BY ort.ort_ID"
         ).fetchall()
     ]
+    logistic_sites = [
+        {"id": r[0], "label": _text(r[2]) or format_label(r[1], None) or f"#{r[0]}"}
+        for r in cur.execute(
+            "SELECT los_ID, los_Code, los_Description "
+            "FROM dbo.COM_LogisticSite ORDER BY los_ID"
+        ).fetchall()
+    ]
+
+    def _locations(flag: str) -> list[dict]:
+        return [
+            {"id": r[0], "label": format_label(r[1], _text(r[2])) or f"#{r[0]}"}
+            for r in cur.execute(
+                "SELECT loc_ID, loc_Code, loc_Description FROM dbo.LV_Location "
+                "WHERE " + flag + " = 1 ORDER BY loc_Code"
+            ).fetchall()
+        ]
+
+    receipt_locations = _locations("loc_ReceivingLED")
+    return_locations = _locations("loc_ReturnsLED")
+    picking_locations = _locations("loc_PickingLED")
+
+    putaway_scenarios = [
+        {"id": r[0], "label": format_label(r[1], _text(r[2])) or f"#{r[0]}"}
+        for r in cur.execute(
+            "SELECT psc_ID, psc_Code, psc_Description FROM dbo.LV_PutawayScenario "
+            "ORDER BY psc_ID"
+        ).fetchall()
+    ]
+
+    location_rows = []
+    if dep_id > 0:
+        for r in cur.execute(
+            "SELECT dpl.dpl_ID, dpl.dpl_LogisticSiteID, ls.los_Description, "
+            "dpl.dpl_ReceiptLocationID, ri.loc_Code, "
+            "dpl.dpl_ReturnLocationID, rr.loc_Code, "
+            "dpl.dpl_PickingLocationID, rp.loc_Code, "
+            "dpl.dpl_PutawayScenarioID, ps.psc_Code, ps.psc_Description, "
+            "dpl.dpl_LeavePickingPriorityLED "
+            "FROM dbo.LV_DepositorParameterLS dpl "
+            "LEFT JOIN dbo.COM_LogisticSite ls ON ls.los_ID = dpl.dpl_LogisticSiteID "
+            "LEFT JOIN dbo.LV_Location ri ON ri.loc_ID = dpl.dpl_ReceiptLocationID "
+            "LEFT JOIN dbo.LV_Location rr ON rr.loc_ID = dpl.dpl_ReturnLocationID "
+            "LEFT JOIN dbo.LV_Location rp ON rp.loc_ID = dpl.dpl_PickingLocationID "
+            "LEFT JOIN dbo.LV_PutawayScenario ps ON ps.psc_ID = dpl.dpl_PutawayScenarioID "
+            "WHERE dpl.dpl_DepositorID = ? ORDER BY dpl.dpl_ID",
+            dep_id,
+        ).fetchall():
+            location_rows.append(
+                {
+                    "id": r[0],
+                    "logistic_site_id": r[1],
+                    "logistic_site": _text(r[2]),
+                    "receipt_location_id": r[3],
+                    "receipt_location": _text(r[4]),
+                    "return_location_id": r[5],
+                    "return_location": _text(r[6]),
+                    "picking_location_id": r[7],
+                    "picking_location": _text(r[8]),
+                    "putaway_scenario_id": r[9],
+                    "putaway_scenario": format_label(r[10], _text(r[11])) or None,
+                    "leave_picking_priority": bool(r[12]),
+                }
+            )
+
     return {
         "id": row[0] if row is not None else 0,
         "code": row[1] if row is not None else None,
@@ -803,6 +867,12 @@ def get_depositor_detail(conn, dep_id: int) -> dict | None:
         "flags": flags,
         "companies": companies,
         "order_types": order_types,
+        "location_rows": location_rows,
+        "logistic_sites": logistic_sites,
+        "receipt_locations": receipt_locations,
+        "return_locations": return_locations,
+        "picking_locations": picking_locations,
+        "putaway_scenarios": putaway_scenarios,
     }
 
 

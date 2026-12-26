@@ -179,6 +179,21 @@ export interface DepositorListResponse {
   total: number;
 }
 
+export interface DepositorLocationRow {
+  id: number;
+  logistic_site_id: number | null;
+  logistic_site: string | null;
+  receipt_location_id: number | null;
+  receipt_location: string | null;
+  return_location_id: number | null;
+  return_location: string | null;
+  picking_location_id: number | null;
+  picking_location: string | null;
+  putaway_scenario_id: number | null;
+  putaway_scenario: string | null;
+  leave_picking_priority: boolean;
+}
+
 export interface DepositorDetail {
   id: number;
   code: string | null;
@@ -191,6 +206,12 @@ export interface DepositorDetail {
   flags: Record<string, boolean>;
   companies: DictionaryOption[];
   order_types: DictionaryOption[];
+  location_rows: DepositorLocationRow[];
+  logistic_sites: DictionaryOption[];
+  receipt_locations: DictionaryOption[];
+  return_locations: DictionaryOption[];
+  picking_locations: DictionaryOption[];
+  putaway_scenarios: DictionaryOption[];
 }
 
 export interface UnitOut {

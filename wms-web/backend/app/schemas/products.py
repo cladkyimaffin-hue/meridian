@@ -140,6 +140,23 @@ class DepositorListResponse(BaseModel):
     total: int
 
 
+class DepositorLocationRow(BaseModel):
+    """Строка таблицы размещения карточки владельца (LV_DepositorParameterLS)."""
+
+    id: int
+    logistic_site_id: int | None
+    logistic_site: str | None
+    receipt_location_id: int | None
+    receipt_location: str | None
+    return_location_id: int | None
+    return_location: str | None
+    picking_location_id: int | None
+    picking_location: str | None
+    putaway_scenario_id: int | None
+    putaway_scenario: str | None
+    leave_picking_priority: bool
+
+
 class DepositorDetail(BaseModel):
     """Карточка «Владельцы товара - Управление» (только чтение)."""
 
@@ -154,6 +171,12 @@ class DepositorDetail(BaseModel):
     flags: dict[str, bool]
     companies: list[DictionaryOption]
     order_types: list[DictionaryOption]
+    location_rows: list[DepositorLocationRow]
+    logistic_sites: list[DictionaryOption]
+    receipt_locations: list[DictionaryOption]
+    return_locations: list[DictionaryOption]
+    picking_locations: list[DictionaryOption]
+    putaway_scenarios: list[DictionaryOption]
 
 
 class UnitOut(BaseModel):

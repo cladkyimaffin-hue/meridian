@@ -91,6 +91,8 @@ export default function LookupDialog({
   loadAttributeCodes,
   onChoose,
   onClose,
+  onNew,
+  onEdit,
   extraFilter,
   inTab = false,
   sections = "card",
@@ -110,6 +112,10 @@ export default function LookupDialog({
   loadAttributeCodes?: (attributeId: string) => Promise<LookupAttributeOption[]>;
   onChoose: (row: LookupRecord) => void;
   onClose: () => void;
+  /** «Новый» открывает карточку записи, если задано. */
+  onNew?: () => void;
+  /** «Изменить» открывает карточку выбранной записи, если задано. */
+  onEdit?: (row: LookupRecord) => void;
   extraFilter?: ReactNode;
   /** Окно открыто вкладкой рабочей области, а не поверх таблицы. */
   inTab?: boolean;
@@ -430,14 +436,25 @@ export default function LookupDialog({
               <span>Сброс</span>
             </button>
           )}
-          <button type="button" className="ps-tool" onClick={() => stub("Новый")}>
+          <button
+            type="button"
+            className="ps-tool"
+            onClick={() => (onNew ? onNew() : stub("Новый"))}
+          >
             <NewIcon />
             <span>Новый</span>
           </button>
           <button
             type="button"
             className="ps-tool"
-            onClick={() => stub("Изменить")}
+            onClick={() => {
+              if (!onEdit) {
+                stub("Изменить");
+                return;
+              }
+              if (selected) onEdit(selected);
+              else setNotice("Выберите запись в таблице.");
+            }}
           >
             <EditIcon />
             <span>Изменить</span>

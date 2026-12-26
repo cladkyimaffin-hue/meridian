@@ -179,6 +179,20 @@ export interface DepositorListResponse {
   total: number;
 }
 
+export interface DepositorDetail {
+  id: number;
+  code: string | null;
+  company_id: number | null;
+  company: string | null;
+  order_type_id: number | null;
+  order_type: string | null;
+  memo: string | null;
+  validation: string | null;
+  flags: Record<string, boolean>;
+  companies: DictionaryOption[];
+  order_types: DictionaryOption[];
+}
+
 export interface UnitOut {
   id: number;
   code: string | null;
@@ -820,6 +834,12 @@ export async function fetchDepositors(
   const response = await fetch(`/api/products/depositors?${params.toString()}`, {
     credentials: "include",
   });
+  if (!response.ok) throw new Error(await parseErrorDetail(response));
+  return response.json();
+}
+
+export async function fetchDepositorDetail(id: number): Promise<DepositorDetail> {
+  const response = await fetch(`/api/products/depositors/${id}`, { credentials: "include" });
   if (!response.ok) throw new Error(await parseErrorDetail(response));
   return response.json();
 }

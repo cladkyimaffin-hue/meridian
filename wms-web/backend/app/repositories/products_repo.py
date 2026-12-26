@@ -722,6 +722,90 @@ def list_depositors(
     ]
 
 
+# Признаки карточки «Владельцы товара - Управление»: ключ ответа ->
+# столбец LV_Depositor.
+_DEPOSITOR_FLAGS = (
+    ("generate_sscc", "dep_GenerateSSCCLED"),
+    ("print_pallet_label", "dep_PrintPaletLabelLED"),
+    ("create_putaway_task", "dep_CreatePutawayTaskLED"),
+    ("can_modify_order", "dep_CanModifyOrderLED"),
+    ("confirm_backorder", "dep_ConfirmBackorderLED"),
+    ("use_order_line_in_return", "dep_UseOrdLineInRetLineLED"),
+    ("forbid_new_receipt_lines", "dep_ForbidNewRctLinesLED"),
+    ("allow_duplicate_barcodes", "dep_AllowDuplicateBarcodesLED"),
+    ("use_pattern_matching", "dep_UsePatternMatchingLED"),
+    ("propose_receipt_alt_unit", "dep_ProposeRctAltUnitLED"),
+    ("check_sn_quantity", "dep_CheckSNQuantityLED"),
+    ("check_sn_quantity_out", "dep_CheckSNQuantityOutLED"),
+    ("find_put_location_on_creation", "dep_FindPutLocOnCreationLED"),
+    ("retain_mixed_by_content", "dep_RetainMixedByContentLED"),
+    ("force_task_stock", "dep_ForceTaskStockLED"),
+    ("forbid_transfer_reserved", "dep_ForbidTransferResevedLED"),
+    ("confirm_new_shipment", "dep_ConfirmNewShipmentLED"),
+    ("forbid_new_return_lines", "dep_ForbidNewRetLinesLED"),
+    ("allow_rsv_reason_on_alloc", "dep_AllowRsvReasonOnAllocLED"),
+    ("pod_signature_required", "dep_PODSignatureRequiredLED"),
+    ("limit_cons_ref_to_carrier", "dep_LimitConsRefToCarrierLED"),
+    ("receipt_retention", "dep_ReceiptRetentionLED"),
+)
+
+
+def get_depositor_detail(conn, dep_id: int) -> dict | None:
+    """Карточка владельца товара: код, компания, тип расходного заказа,
+    признаки и памятка. dep_id = 0 — пустая карточка для «Новый»."""
+    cur = conn.cursor()
+    row = None
+    if dep_id > 0:
+        row = cur.execute(
+            "SELECT d.dep_ID, d.dep_Code, d.dep_CompanyID, "
+            "COALESCE(NULLIF(LTRIM(RTRIM(c.cmp_ShortName)), N''), c.cmp_FullName), "
+            "d.dep_DefaultOrderTypeID, ot.ort_Code, ot.ort_Description, "
+            "d.dep_Memo, d.dep_Validation, "
+            + ", ".join(column for _, column in _DEPOSITOR_FLAGS)
+            + " FROM dbo.LV_Depositor d "
+            "LEFT JOIN dbo.LV_Company c ON c.cmp_ID = d.dep_CompanyID "
+            "LEFT JOIN dbo.LV_OrderType ot ON ot.ort_ID = d.dep_DefaultOrderTypeID "
+            "WHERE d.dep_ID = ?",
+            dep_id,
+        ).fetchone()
+        if row is None:
+            return None
+
+    flags = {
+        key: bool(row[9 + index]) if row is not None else False
+        for index, (key, _column) in enumerate(_DEPOSITOR_FLAGS)
+    }
+    companies = [
+        {"id": r[0], "label": format_label(r[1], r[2]) or f"#{r[0]}"}
+        for r in cur.execute(
+            "SELECT TOP 1000 c.cmp_ID, c.cmp_Code, c.cmp_ShortName "
+            "FROM dbo.LV_Company c ORDER BY c.cmp_ID"
+        ).fetchall()
+    ]
+    order_types = [
+        {"id": r[0], "label": format_label(r[1], r[2]) or f"#{r[0]}"}
+        for r in cur.execute(
+            "SELECT ort.ort_ID, ort.ort_Code, ort.ort_Description "
+            "FROM dbo.LV_OrderType ort ORDER BY ort.ort_ID"
+        ).fetchall()
+    ]
+    return {
+        "id": row[0] if row is not None else 0,
+        "code": row[1] if row is not None else None,
+        "company_id": row[2] if row is not None else None,
+        "company": _text(row[3]) if row is not None else None,
+        "order_type_id": row[4] if row is not None else None,
+        "order_type": (
+            (format_label(row[5], row[6]) or None) if row is not None else None
+        ),
+        "memo": row[7] if row is not None else None,
+        "validation": row[8] if row is not None else None,
+        "flags": flags,
+        "companies": companies,
+        "order_types": order_types,
+    }
+
+
 # --- Окно «Единица - Поиск» ---
 
 _UNIT_FROM = (

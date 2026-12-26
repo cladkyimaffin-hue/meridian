@@ -30,6 +30,7 @@ from app.repositories.products_repo import (
     count_products,
     count_suppliers,
     count_units,
+    get_depositor_detail,
     create_product as create_product_row,
     create_product_unit as create_product_unit_row,
     delete_product as delete_product_row,
@@ -49,6 +50,7 @@ from app.repositories.products_repo import (
 )
 from app.schemas.products import (
     AttributeFilter,
+    DepositorDetail,
     DepositorListResponse,
     ProductCreateRequest,
     ProductDetailResponse,
@@ -297,6 +299,18 @@ def get_product_depositors(
     total = count_depositors(conn, query, code_query)
     items = list_depositors(conn, limit=limit, offset=offset, q=query, code=code_query)
     return DepositorListResponse(items=items, limit=limit, offset=offset, total=total)
+
+
+@router.get("/products/depositors/{depositor_id}", response_model=DepositorDetail)
+def get_depositor_card(
+    depositor_id: int = Path(ge=0),
+    conn=Depends(get_product_conn),
+) -> DepositorDetail:
+    """Карточка «Владельцы товара - Управление» (только чтение)."""
+    data = get_depositor_detail(conn, depositor_id)
+    if data is None:
+        raise HTTPException(status_code=404, detail="Владелец товара не найден")
+    return DepositorDetail(**data)
 
 
 @router.get("/products/units", response_model=UnitListResponse)

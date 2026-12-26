@@ -28,6 +28,7 @@ import LookupDialog, {
   type LookupPage,
   type LookupRecord,
 } from "./LookupDialog";
+import DepositorCardScreen from "./DepositorCardScreen";
 import ProductLookupWindow from "./ProductLookupWindow";
 import {
   DeleteIcon,
@@ -1351,6 +1352,19 @@ export default function ProductsScreen({
           sections="none"
           columns={DEPOSITOR_COLUMNS}
           load={loadDepositors}
+          onNew={() =>
+            onOpenLookup("Владельцы товара - Управление : новый", (cardClose) => (
+              <DepositorCardScreen depositorId={0} onClose={cardClose} />
+            ))
+          }
+          onEdit={(row) =>
+            onOpenLookup(
+              `Владельцы товара - Управление : ${optionLabel(row, "code", "name")}`,
+              (cardClose) => (
+                <DepositorCardScreen depositorId={row.id} onClose={cardClose} />
+              ),
+            )
+          }
           onChoose={(row) => {
             setDepositor({ id: row.id, label: optionLabel(row, "code", "name") });
             setDirty(true);

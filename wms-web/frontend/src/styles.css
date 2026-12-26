@@ -2874,3 +2874,79 @@ body.ps-resizing {
   color: #9aa7b5;
   cursor: default;
 }
+
+/* Карточка «Владельцы товара - Управление»: два ряда вкладок, колонки
+   признаков, памятка и таблица размещения. */
+.dc-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 4px 8px 0;
+  background: #eef3fa;
+  border-bottom: 1px solid #b6c8e0;
+}
+
+.dc-tabs--sub {
+  background: #f6f9fd;
+}
+
+.dc-page {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px 16px;
+  overflow: auto;
+}
+
+.dc-checks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(320px, 1fr));
+  gap: 1px 28px;
+  padding: 4px 0;
+}
+
+.dc-memo {
+  max-width: 320px;
+  width: 320px;
+}
+
+.dc-memo textarea {
+  resize: vertical;
+  min-height: 66px;
+  font: inherit;
+}
+
+.dc-link {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.dc-link__arrow {
+  width: 22px;
+  height: 22px;
+  border: 1px solid #9db2cc;
+  background: #f4f7fb;
+  color: #2a5da8;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.dc-locations {
+  margin-top: 6px;
+  overflow: auto;
+}
+
+.dc-locations__marker {
+  width: 18px;
+  text-align: center;
+}
+
+.dc-empty {
+  padding: 24px 16px;
+  color: #41556e;
+}
+
+.dc-empty--error {
+  color: #a11a1a;
+}

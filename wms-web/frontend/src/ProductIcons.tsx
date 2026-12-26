@@ -97,6 +97,17 @@ export function ExitIcon() {
   );
 }
 
+export function SaveIcon() {
+  return (
+    <Svg>
+      <rect x="2.2" y="2.2" width="11.6" height="11.6" rx="1" fill="#EAF1FB" stroke="#2A5DA8" strokeWidth="1.2" />
+      <rect x="5" y="2.6" width="6" height="4" fill="#F4F7FB" stroke="#2A5DA8" strokeWidth="0.9" />
+      <rect x="4.4" y="9" width="7.2" height="4.4" fill="#FFFFFF" stroke="#2A5DA8" strokeWidth="0.9" />
+      <path d="M6.4 11.2H9.6" stroke="#2A5DA8" strokeWidth="0.8" />
+    </Svg>
+  );
+}
+
 export function WindowViewIcon() {
   return (
     <Svg>

@@ -140,6 +140,22 @@ class DepositorListResponse(BaseModel):
     total: int
 
 
+class DepositorDetail(BaseModel):
+    """Карточка «Владельцы товара - Управление» (только чтение)."""
+
+    id: int
+    code: str | None
+    company_id: int | None
+    company: str | None
+    order_type_id: int | None
+    order_type: str | None
+    memo: str | None
+    validation: str | None
+    flags: dict[str, bool]
+    companies: list[DictionaryOption]
+    order_types: list[DictionaryOption]
+
+
 class UnitOut(BaseModel):
     """Строка окна «Единица - Поиск»."""
 

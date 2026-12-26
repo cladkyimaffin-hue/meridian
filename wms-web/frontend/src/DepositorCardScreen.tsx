@@ -7,6 +7,7 @@ import {
   type DepositorDetail,
   type DepositorLocationRow,
   type DepositorSavePayload,
+  type DepositorOrderAttributeRow,
   type DepositorStockAttributeRow,
   type DictionaryOption,
 } from "./api";
@@ -26,9 +27,10 @@ import { Toast, ToastStack } from "./Toasts";
 // атрибутов владельца, второй — вкладки раздела «Расход». Заполнена только
 // вкладка «Общие сведения»: код, компания, тип расходного заказа, признаки,
 // памятка и таблица размещения. Вкладка «Атрибуты хранения» — список
-// атрибутов хранения владельца (LV_DepositorStockAttribute). «Сохранить»
-// пишет LV_Depositor, строки размещения LV_DepositorParameterLS и строки
-// атрибутов хранения одной транзакцией.
+// атрибутов хранения владельца (LV_DepositorStockAttribute), «Атрибуты
+// расходного заказа» — те же атрибуты с признаками «Обязательный» и
+// «Использовать значение по умолчанию» (LV_DepositorOrderAttribute).
+// «Сохранить» пишет LV_Depositor и строки этих таблиц одной транзакцией.
 
 const VARIANTS = [
   "Общие сведения",
@@ -101,6 +103,7 @@ function emptyDetail(): DepositorDetail {
     location_rows: [],
     stock_attribute_rows: [],
     stock_attributes: [],
+    order_attribute_rows: [],
     logistic_sites: [],
     receipt_locations: [],
     return_locations: [],
@@ -212,6 +215,12 @@ export default function DepositorCardScreen({
         id: row.id > 0 ? row.id : null,
         attribute_id: row.attribute_id,
       })),
+      order_attribute_rows: (card.order_attribute_rows ?? []).map((row) => ({
+        id: row.id > 0 ? row.id : null,
+        attribute_id: row.attribute_id,
+        required: row.required,
+        use_default_value: row.use_default_value,
+      })),
     };
   }
 
@@ -280,6 +289,28 @@ export default function DepositorCardScreen({
     setStockAttributeRows([
       ...detail.stock_attribute_rows,
       { id: 0, attribute_id: null, label: null },
+    ]);
+  }
+
+  // Вкладка «Атрибуты расходного заказа»: атрибут и два признака.
+  function setOrderAttributeRows(next: DepositorOrderAttributeRow[]) {
+    setDetail((current) =>
+      current ? { ...current, order_attribute_rows: next } : current,
+    );
+    setDirty(true);
+  }
+
+  function addOrderAttributeRow() {
+    if (!detail) return;
+    setOrderAttributeRows([
+      ...detail.order_attribute_rows,
+      {
+        id: 0,
+        attribute_id: null,
+        label: null,
+        required: false,
+        use_default_value: false,
+      },
     ]);
   }
 
@@ -542,8 +573,126 @@ export default function DepositorCardScreen({
     );
   }
 
+  function renderOrderAttributes() {
+    if (!detail) return null;
+    const options = detail.stock_attributes ?? [];
+    const orderRows = detail.order_attribute_rows ?? [];
+    return (
+      <div className="dc-page">
+        <div className="dc-locations">
+          <table className="pc-table" aria-label="Атрибуты расходного заказа владельца">
+            <thead>
+              <tr>
+                <th className="dc-locations__marker" aria-label="Строка" />
+                <th>Атрибут хранения</th>
+                <th>Обязательный</th>
+                <th>Использовать значение по умолчанию</th>
+                <th className="dc-locations__marker" aria-label="Удаление строки" />
+              </tr>
+            </thead>
+            <tbody>
+              {orderRows.map((row, index) => (
+                <tr key={row.id > 0 ? `id-${row.id}` : `new-${index}`}>
+                  <td className="dc-locations__marker" />
+                  <td>
+                    <select
+                      className="ps-input dc-locations__select"
+                      aria-label="Атрибут расходного заказа"
+                      value={row.attribute_id === null ? "" : String(row.attribute_id)}
+                      onChange={(event) => {
+                        const id = event.target.value ? Number(event.target.value) : null;
+                        const found = options.find((option) => option.id === id);
+                        setOrderAttributeRows(
+                          orderRows.map((item, itemIndex) =>
+                            itemIndex === index
+                              ? { ...item, attribute_id: id, label: found?.label ?? null }
+                              : item,
+                          ),
+                        );
+                      }}
+                    >
+                      <option value="">—</option>
+                      {options.map((option) => (
+                        <option key={option.id} value={option.id}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td className="dc-locations__marker">
+                    <input
+                      type="checkbox"
+                      aria-label="Обязательный"
+                      checked={row.required}
+                      onChange={(event) =>
+                        setOrderAttributeRows(
+                          orderRows.map((item, itemIndex) =>
+                            itemIndex === index
+                              ? { ...item, required: event.target.checked }
+                              : item,
+                          ),
+                        )
+                      }
+                    />
+                  </td>
+                  <td className="dc-locations__marker">
+                    <input
+                      type="checkbox"
+                      aria-label="Использовать значение по умолчанию"
+                      checked={row.use_default_value}
+                      onChange={(event) =>
+                        setOrderAttributeRows(
+                          orderRows.map((item, itemIndex) =>
+                            itemIndex === index
+                              ? { ...item, use_default_value: event.target.checked }
+                              : item,
+                          ),
+                        )
+                      }
+                    />
+                  </td>
+                  <td className="dc-locations__marker">
+                    <button
+                      type="button"
+                      className="dc-locations__add"
+                      aria-label="Удалить атрибут расходного заказа"
+                      title="Удалить строку"
+                      onClick={() =>
+                        setOrderAttributeRows(orderRows.filter((_, itemIndex) => itemIndex !== index))
+                      }
+                    >
+                      ×
+                    </button>
+                  </td>
+                </tr>
+              ))}
+              <tr>
+                <td className="dc-locations__marker">
+                  <button
+                    type="button"
+                    className="dc-locations__add"
+                    aria-label="Добавить атрибут расходного заказа"
+                    title="Добавить строку"
+                    onClick={addOrderAttributeRow}
+                  >
+                    *
+                  </button>
+                </td>
+                <td />
+                <td />
+                <td />
+                <td className="dc-locations__marker" />
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
+  }
+
   const general = activeTab === VARIANTS[0];
   const stockAttributes = activeTab === VARIANTS[1];
+  const orderAttributes = activeTab === VARIANTS[2];
 
   return (
     <section className="product-card dc-screen" aria-label="Владельцы товара - Управление">
@@ -634,7 +783,8 @@ export default function DepositorCardScreen({
         {!loading && error && <p className="dc-empty dc-empty--error">{error}</p>}
         {!loading && !error && general && renderGeneral()}
         {!loading && !error && stockAttributes && renderStockAttributes()}
-        {!loading && !error && !general && !stockAttributes && (
+        {!loading && !error && orderAttributes && renderOrderAttributes()}
+        {!loading && !error && !general && !stockAttributes && !orderAttributes && (
           <p className="dc-empty">Раздел в разработке.</p>
         )}
       </div>

@@ -165,6 +165,17 @@ class DepositorStockAttributeRow(BaseModel):
     label: str | None
 
 
+class DepositorOrderAttributeRow(BaseModel):
+    """Строка вкладки «Атрибуты расходного заказа»
+    (LV_DepositorOrderAttribute)."""
+
+    id: int
+    attribute_id: int | None
+    label: str | None
+    required: bool
+    use_default_value: bool
+
+
 class DepositorDetail(BaseModel):
     """Карточка «Владельцы товара - Управление»."""
 
@@ -182,6 +193,7 @@ class DepositorDetail(BaseModel):
     location_rows: list[DepositorLocationRow]
     stock_attribute_rows: list[DepositorStockAttributeRow]
     stock_attributes: list[DictionaryOption]
+    order_attribute_rows: list[DepositorOrderAttributeRow]
     logistic_sites: list[DictionaryOption]
     receipt_locations: list[DictionaryOption]
     return_locations: list[DictionaryOption]
@@ -211,10 +223,20 @@ class DepositorSaveStockAttributeRow(BaseModel):
     attribute_id: int | None = Field(default=None, ge=1)
 
 
+class DepositorSaveOrderAttributeRow(BaseModel):
+    """Строка вкладки «Атрибуты расходного заказа» при сохранении."""
+
+    id: int | None = None
+    attribute_id: int | None = Field(default=None, ge=1)
+    required: bool = False
+    use_default_value: bool = False
+
+
 class DepositorSaveRequest(BaseModel):
     """Тело сохранения карточки владельца товара.
 
-    Пишутся LV_Depositor и строки LV_DepositorParameterLS одной транзакцией.
+    Пишутся LV_Depositor, строки LV_DepositorParameterLS,
+    LV_DepositorStockAttribute и LV_DepositorOrderAttribute одной транзакцией.
     """
 
     code: str | None = Field(default=None, max_length=10)
@@ -225,6 +247,9 @@ class DepositorSaveRequest(BaseModel):
     flags: dict[str, bool] = Field(default_factory=dict)
     location_rows: list[DepositorSaveLocationRow] = Field(default_factory=list)
     stock_attribute_rows: list[DepositorSaveStockAttributeRow] = Field(
+        default_factory=list
+    )
+    order_attribute_rows: list[DepositorSaveOrderAttributeRow] = Field(
         default_factory=list
     )
 

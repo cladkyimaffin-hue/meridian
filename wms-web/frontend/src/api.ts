@@ -200,6 +200,14 @@ export interface DepositorStockAttributeRow {
   label: string | null;
 }
 
+export interface DepositorOrderAttributeRow {
+  id: number;
+  attribute_id: number | null;
+  label: string | null;
+  required: boolean;
+  use_default_value: boolean;
+}
+
 export interface DepositorDetail {
   id: number;
   code: string | null;
@@ -215,6 +223,7 @@ export interface DepositorDetail {
   location_rows: DepositorLocationRow[];
   stock_attribute_rows: DepositorStockAttributeRow[];
   stock_attributes: DictionaryOption[];
+  order_attribute_rows: DepositorOrderAttributeRow[];
   logistic_sites: DictionaryOption[];
   receipt_locations: DictionaryOption[];
   return_locations: DictionaryOption[];
@@ -237,6 +246,13 @@ export interface DepositorSaveStockAttributeRow {
   attribute_id: number | null;
 }
 
+export interface DepositorSaveOrderAttributeRow {
+  id: number | null;
+  attribute_id: number | null;
+  required: boolean;
+  use_default_value: boolean;
+}
+
 export interface DepositorSavePayload {
   code: string | null;
   company_id: number | null;
@@ -246,6 +262,7 @@ export interface DepositorSavePayload {
   flags: Record<string, boolean>;
   location_rows: DepositorSaveLocationRow[];
   stock_attribute_rows: DepositorSaveStockAttributeRow[];
+  order_attribute_rows: DepositorSaveOrderAttributeRow[];
 }
 
 export interface UnitOut {

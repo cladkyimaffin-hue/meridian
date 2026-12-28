@@ -503,6 +503,23 @@ def list_dictionaries(conn) -> dict:
         label = _text(message) or (str(code).strip() if code is not None else "") or f"#{level_id}"
         unit_use_levels.append({"id": level_id, "label": label})
 
+    # Фильтр trt_OperationLED = 1 — INFERRED (NEEDS HUMAN VERIFICATION):
+    # операции склада, а не типы заданий.
+    transaction_types = []
+    for trt_id, code, message in cur.execute(
+        "SELECT trt.trt_ID, trt.trt_Code, m.msg_Greek "
+        "FROM dbo.LV_TransactionType trt "
+        "OUTER APPLY ("
+        "SELECT TOP 1 msg.msg_Greek FROM dbo.LV_Messages msg "
+        "WHERE msg.msg_code = trt.trt_MessageCode AND msg.msg_languageID = 4 "
+        "ORDER BY msg.msg_ID"
+        ") m "
+        "WHERE trt.trt_OperationLED = 1 "
+        "ORDER BY trt.trt_ID"
+    ).fetchall():
+        label = _text(message) or (str(code).strip() if code is not None else "") or f"#{trt_id}"
+        transaction_types.append({"id": trt_id, "label": label})
+
     geometries = []
     for geometry_id, code, message in cur.execute(
         "SELECT g.gmt_ID, g.gmt_Code, m.msg_Greek "
@@ -532,6 +549,7 @@ def list_dictionaries(conn) -> dict:
         "unit_types": unit_types,
         "dimensions": dimensions,
         "unit_use_levels": unit_use_levels,
+        "transaction_types": transaction_types,
         "geometries": geometries,
         "length_units": length_units,
         "volume_units": volume_units,
@@ -1657,11 +1675,12 @@ def get_product_detail(conn, prd_id: int) -> dict | None:
             "is_minimum": _flag(r[6]),
             "parent_id": r[7],
             "parent_quantity": r[8],
+            "unit_id": r[9],
         }
         for r in cur.execute(
             "SELECT itu.itu_ID, u.unt_Code, ul.untl_Description, ul.untl_ShortDescription, "
             "iuu.iuu_Message_Code, m.msg_Greek, itu.itu_ConsumerUnitLED, "
-            "h.iph_ParentItemUnitID, h.iph_Quantity "
+            "h.iph_ParentItemUnitID, h.iph_Quantity, u.unt_ID "
             "FROM dbo.LV_ItemUnit itu "
             "LEFT JOIN dbo.LV_Unit u ON u.unt_ID = itu.itu_UnitID "
             + _UNIT_LABEL
@@ -1673,6 +1692,32 @@ def get_product_detail(conn, prd_id: int) -> dict | None:
             "FROM dbo.LV_ItemPackTypeHierarchy iph "
             "WHERE iph.iph_ChildItemUnitID = itu.itu_ID ORDER BY iph.iph_ID) h "
             "WHERE itu.itu_ProductID = ? ORDER BY itu.itu_ID",
+            prd_id,
+        ).fetchall()
+    ]
+
+    unit_conversions = [
+        {
+            "id": r[0],
+            "converted_unit_id": r[1],
+            "converted_unit": format_label(r[2], r[3]) or _text(r[2]),
+            "reference_unit_id": r[4],
+            "reference_unit": format_label(r[5], r[6]) or _text(r[5]),
+            "conversion": r[7],
+            "conv_exponent": r[8],
+        }
+        for r in cur.execute(
+            "SELECT iuc.iuc_ID, iuc.iuc_ConvertedUnitID, cu.unt_Code, cul.untl_Description, "
+            "iuc.iuc_ReferenceUnitID, ru.unt_Code, rul.untl_Description, "
+            "iuc.iuc_Conversion, iuc.iuc_ConvExponent "
+            "FROM dbo.LV_ItemUnitConversion iuc "
+            "LEFT JOIN dbo.LV_Unit cu ON cu.unt_ID = iuc.iuc_ConvertedUnitID "
+            "LEFT JOIN dbo.LV_UnitLang cul ON cul.untl_UnitID = cu.unt_ID "
+            "AND cul.untl_LanguageID = 4 "
+            "LEFT JOIN dbo.LV_Unit ru ON ru.unt_ID = iuc.iuc_ReferenceUnitID "
+            "LEFT JOIN dbo.LV_UnitLang rul ON rul.untl_UnitID = ru.unt_ID "
+            "AND rul.untl_LanguageID = 4 "
+            "WHERE iuc.iuc_ProductID = ? ORDER BY iuc.iuc_ID",
             prd_id,
         ).fetchall()
     ]
@@ -1842,6 +1887,7 @@ def get_product_detail(conn, prd_id: int) -> dict | None:
         "store_sys_rows": store_sys_rows,
         "retain_rows": retain_rows,
         "units": units,
+        "unit_conversions": unit_conversions,
         "attributes": attributes,
         "stock_attributes": stock_attributes,
         "barcodes": barcodes,
@@ -2011,6 +2057,74 @@ def _check_extra_refs(cur, data) -> None:
         for item in data.retain_rows:
             if item.attribute_id is not None and item.attribute_id not in valid:
                 raise ProductSaveConflict("Атрибут блокировки запаса не найден")
+
+
+def _sync_unit_conversions(cur, prd_id: int, rows, domain_id: int) -> None:
+    """«Преобразование единиц» вкладки «Единицы измерения» (012):
+    LV_ItemUnitConversion, строки товара. Единица строки — единица товара,
+    базовая — любая единица справочника (FK на LV_Unit). Направление и
+    обратные поля — как в units_repo._replace_unit_conversions (INFERRED)."""
+    product_units = {r[0] for r in cur.execute(
+        "SELECT itu_UnitID FROM dbo.LV_ItemUnit WHERE itu_ProductID = ?", prd_id
+    ).fetchall()}
+    conv_ids = {r[0] for r in cur.execute(
+        "SELECT iuc_ID FROM dbo.LV_ItemUnitConversion WHERE iuc_ProductID = ?",
+        prd_id,
+    ).fetchall()}
+    kept: set[int] = set()
+    seen_pairs: set[tuple[int, int]] = set()
+    for item in rows:
+        if item.converted_unit_id not in product_units:
+            raise ProductSaveConflict(
+                "Единица преобразования должна быть единицей товара"
+            )
+        if item.converted_unit_id == item.reference_unit_id:
+            raise ProductSaveConflict(
+                "Единица и базовая единица преобразования должны различаться"
+            )
+        pair = (item.converted_unit_id, item.reference_unit_id)
+        if pair in seen_pairs:
+            raise ProductSaveConflict(
+                "Преобразование этой пары единиц уже указано в другой строке"
+            )
+        seen_pairs.add(pair)
+        if cur.execute(
+            "SELECT 1 FROM dbo.LV_Unit WHERE unt_ID = ?", item.reference_unit_id
+        ).fetchone() is None:
+            raise ProductSaveConflict("Базовая единица отсутствует в справочнике")
+        values = (
+            item.converted_unit_id,
+            item.reference_unit_id,
+            item.conversion,
+            item.conv_exponent,
+        )
+        if item.id is not None and item.id in conv_ids and item.id not in kept:
+            cur.execute(
+                "UPDATE dbo.LV_ItemUnitConversion SET iuc_ConvertedUnitID = ?, "
+                "iuc_ReferenceUnitID = ?, iuc_Conversion = ?, iuc_ConvExponent = ? "
+                "WHERE iuc_ID = ? AND iuc_ProductID = ?",
+                *values,
+                item.id,
+                prd_id,
+            )
+            kept.add(item.id)
+        else:
+            cur.execute(
+                "INSERT INTO dbo.LV_ItemUnitConversion (iuc_ID, iuc_ProductID, "
+                "iuc_ConvertedUnitID, iuc_ReferenceUnitID, iuc_Conversion, "
+                "iuc_ConvExponent, iuc_DomainID) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                _next_id(cur, "LV_ItemUnitConversion", "iuc_ID"),
+                prd_id,
+                *values,
+                domain_id,
+            )
+    for conv_id in conv_ids - kept:
+        cur.execute(
+            "DELETE FROM dbo.LV_ItemUnitConversion "
+            "WHERE iuc_ID = ? AND iuc_ProductID = ?",
+            conv_id,
+            prd_id,
+        )
 
 
 def save_product(conn, prd_id: int, data) -> bool:
@@ -2404,6 +2518,7 @@ def save_product(conn, prd_id: int, data) -> bool:
                 prd_id,
             )
 
+        _sync_unit_conversions(cur, prd_id, data.unit_conversion_rows, domain_id)
         conn.commit()
         return True
     except Exception:
@@ -2768,6 +2883,7 @@ def create_product(conn, data) -> int:
                 _bit(item.use_in_cont_label),
                 domain_id,
             )
+        _sync_unit_conversions(cur, new_id, data.unit_conversion_rows, domain_id)
         conn.commit()
         return new_id
     except Exception:
@@ -2861,6 +2977,8 @@ _UNIT_EDIT_COLUMNS = (
     "itu_POrderUnitLED",
     "itu_MinReceivingUnitLED",
     "itu_InputUnitLED",
+    "itu_RecordPerUnitLED",
+    "itu_RecordInTransTypeID",
     "itu_PickWholeLED",
     "itu_PickFromStockLED",
     "itu_QtyNotDefaultedLED",
@@ -2923,6 +3041,8 @@ def _unit_edit_values(data) -> tuple:
         _bit(data.is_porder_default),
         _bit(data.is_min_receiving),
         _bit(data.is_input),
+        _bit(data.record_per_unit),
+        data.record_in_trans_type_id if data.record_per_unit else None,
         _bit(data.pick_whole),
         _bit(data.pick_from_stock),
         _bit(data.qty_not_defaulted),
@@ -2967,6 +3087,12 @@ def _check_unit_dictionaries(cur, prd_id: int, itu_id: int | None, data) -> None
         "SELECT 1 FROM dbo.LV_ItemUnitUseLevel WHERE iuu_ID = ?", data.use_level_id
     ).fetchone() is None:
         raise ProductSaveConflict("Неизвестный способ использования единицы")
+    if data.record_per_unit and data.record_in_trans_type_id is not None:
+        if cur.execute(
+            "SELECT 1 FROM dbo.LV_TransactionType WHERE trt_ID = ?",
+            data.record_in_trans_type_id,
+        ).fetchone() is None:
+            raise ProductSaveConflict("Неизвестный тип складской операции")
     duplicate_sql = (
         "SELECT 1 FROM dbo.LV_ItemUnit WHERE itu_ProductID = ? AND itu_UnitID = ?"
     )
@@ -3081,7 +3207,8 @@ def get_product_unit(conn, prd_id: int, itu_id: int) -> dict | None:
         "itu.itu_PickWholeLED, itu.itu_PickFromStockLED, itu.itu_QtyNotDefaultedLED, "
         "itu.itu_StockControlLED, itu.itu_VarUpperLimit, itu.itu_VarLowerLimit, "
         "itu.itu_VarPercentLED, itu.itu_UseAsNetWeightLED, itu.itu_VariableDeadWeightLED, "
-        "itu.itu_ExceedOrderLimit "
+        "itu.itu_ExceedOrderLimit, itu.itu_RecordPerUnitLED, "
+        "itu.itu_RecordInTransTypeID, trt.trt_Code, mt.msg_Greek "
         "FROM dbo.LV_ItemUnit itu "
         "LEFT JOIN dbo.LV_Unit u ON u.unt_ID = itu.itu_UnitID "
         + _UNIT_LABEL
@@ -3089,6 +3216,10 @@ def get_product_unit(conn, prd_id: int, itu_id: int) -> dict | None:
         "OUTER APPLY (SELECT TOP 1 msg.msg_Greek FROM dbo.LV_Messages msg "
         "WHERE msg.msg_code = iuu.iuu_Message_Code AND msg.msg_languageID = 4 "
         "ORDER BY msg.msg_ID) m "
+        "LEFT JOIN dbo.LV_TransactionType trt ON trt.trt_ID = itu.itu_RecordInTransTypeID "
+        "OUTER APPLY (SELECT TOP 1 msg.msg_Greek FROM dbo.LV_Messages msg "
+        "WHERE msg.msg_code = trt.trt_MessageCode AND msg.msg_languageID = 4 "
+        "ORDER BY msg.msg_ID) mt "
         "WHERE itu.itu_ID = ? AND itu.itu_ProductID = ?",
         itu_id,
         prd_id,
@@ -3111,6 +3242,9 @@ def get_product_unit(conn, prd_id: int, itu_id: int) -> dict | None:
         "is_porder_default": _flag(row[13]),
         "is_min_receiving": _flag(row[14]),
         "is_input": _flag(row[15]),
+        "record_per_unit": _flag(row[26]),
+        "record_in_trans_type_id": row[27],
+        "record_in_trans_type": _text(row[29]) or _text(row[28]),
     }
     extra = {
         "pick_whole": _flag(row[16]),
@@ -3324,13 +3458,13 @@ def save_product_unit(conn, prd_id: int, itu_id: int, data) -> bool:
 
 
 def delete_product_unit(conn, prd_id: int, itu_id: int) -> bool:
-    """Удаляет единицу товара одной транзакцией вместе с типом упаковки и
-    строками иерархии. False — единицы нет; ссылки или минимальная единица
-    при других единицах — ProductSaveConflict."""
+    """Удаляет единицу товара одной транзакцией вместе с типом упаковки,
+    строками иерархии и преобразованиями единиц товара. False — единицы нет;
+    ссылки или минимальная единица при других единицах — ProductSaveConflict."""
     cur = conn.cursor()
     try:
         row = cur.execute(
-            "SELECT itu_ConsumerUnitLED FROM dbo.LV_ItemUnit WITH (UPDLOCK, ROWLOCK) "
+            "SELECT itu_ConsumerUnitLED, itu_UnitID FROM dbo.LV_ItemUnit WITH (UPDLOCK, ROWLOCK) "
             "WHERE itu_ID = ? AND itu_ProductID = ?",
             itu_id,
             prd_id,
@@ -3366,6 +3500,13 @@ def delete_product_unit(conn, prd_id: int, itu_id: int) -> bool:
         )
         cur.execute("DELETE FROM dbo.LV_ItemPackType WHERE ipt_ItemUnitID = ?", itu_id)
         cur.execute("DELETE FROM dbo.LV_ItemUnitPacking WHERE iup_ItemUnitID = ?", itu_id)
+        cur.execute(
+            "DELETE FROM dbo.LV_ItemUnitConversion "
+            "WHERE iuc_ProductID = ? AND (iuc_ConvertedUnitID = ? OR iuc_ReferenceUnitID = ?)",
+            prd_id,
+            row[1],
+            row[1],
+        )
         cur.execute(
             "DELETE FROM dbo.LV_ItemUnit WHERE itu_ID = ? AND itu_ProductID = ?",
             itu_id,

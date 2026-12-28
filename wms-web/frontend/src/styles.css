@@ -3107,3 +3107,87 @@ body.ps-resizing {
   outline: 1px solid #1b3fa6;
   outline-offset: -1px;
 }
+
+/* Вкладка «Единицы измерения» товара (012): панель, дерево во всю высоту,
+   линованные пустые строки, блок «Преобразование единиц». */
+.pc-units {
+  gap: 0;
+}
+
+.pc-units .ps-toolbar {
+  border-top: 0;
+}
+
+.pc-units__split {
+  display: flex;
+  flex-direction: row;
+  flex: 1;
+  min-height: 0;
+}
+
+.pc-units__tree {
+  width: 230px;
+  overflow: auto;
+}
+
+.pc-units__right {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.pc-units__grid {
+  flex: 1;
+  max-height: none;
+}
+
+.pc-table__filler td {
+  color: transparent;
+}
+
+.pc-units__conv-bar {
+  border-top: 0;
+}
+
+.pc-units__conv {
+  max-height: 180px;
+}
+
+/* Форма 013: левая колонка с рамками, правая колонка признаков, иерархия. */
+.pu-general {
+  display: flex;
+  align-items: flex-start;
+  gap: 40px;
+  margin-top: 6px;
+}
+
+.pu-general__left {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 300px;
+}
+
+.pu-general__right {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.pu-group {
+  margin-top: 4px;
+}
+
+.pu-group .pc-field {
+  margin: 4px 0 2px;
+}
+
+.pu-hierarchy {
+  margin-top: 12px;
+}
+
+.pu-hierarchy__wrap {
+  width: min(100%, 520px);
+  max-height: 220px;
+}

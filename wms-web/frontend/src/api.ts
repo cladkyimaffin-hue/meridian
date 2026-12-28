@@ -136,6 +136,7 @@ export interface ProductDictionaries {
   length_units: DictionaryOption[];
   volume_units: DictionaryOption[];
   weight_units: DictionaryOption[];
+  transaction_types: DictionaryOption[];
 }
 
 export interface SupplierOut {
@@ -383,12 +384,23 @@ export interface ProductSaveRetainRow {
 
 export interface ProductUnitRow {
   id: number;
+  unit_id: number | null;
   code: string | null;
   label: string | null;
   use_level: string | null;
   is_minimum: boolean;
   parent_id: number | null;
   parent_quantity: number | null;
+}
+
+export interface ProductUnitConversionRow {
+  id: number;
+  converted_unit_id: number | null;
+  converted_unit: string | null;
+  reference_unit_id: number | null;
+  reference_unit: string | null;
+  conversion: number | null;
+  conv_exponent: number | null;
 }
 
 export interface ProductAttributeRow {
@@ -466,6 +478,7 @@ export interface ProductDetail {
   store_sys_rows: ProductStoreSysRow[];
   retain_rows: ProductRetainRow[];
   units: ProductUnitRow[];
+  unit_conversions: ProductUnitConversionRow[];
   attributes: ProductAttributeRow[];
   stock_attributes: ProductStockAttributeRow[];
   barcodes: ProductBarcodeRow[];
@@ -523,6 +536,14 @@ export interface ProductSaveBarcodeRow {
   use_in_cont_label: boolean;
 }
 
+export interface ProductSaveUnitConversionRow {
+  id: number | null;
+  converted_unit_id: number;
+  reference_unit_id: number;
+  conversion: number;
+  conv_exponent: number | null;
+}
+
 // Поля карточки со статусом edit из спецификации главы 1.
 export interface ProductSavePayload {
   primary_code: string | null;
@@ -562,6 +583,7 @@ export interface ProductSavePayload {
   attributes: ProductSaveAttributeRow[];
   stock_attributes: ProductSaveStockAttributeRow[];
   barcodes: ProductSaveBarcodeRow[];
+  unit_conversion_rows: ProductSaveUnitConversionRow[];
 }
 
 async function parseErrorDetail(response: Response): Promise<string> {
@@ -771,6 +793,9 @@ export interface ProductUnitGeneral {
   is_porder_default: boolean;
   is_min_receiving: boolean;
   is_input: boolean;
+  record_per_unit: boolean;
+  record_in_trans_type_id: number | null;
+  record_in_trans_type: string | null;
 }
 
 export interface ProductUnitExtra {
@@ -830,6 +855,8 @@ export interface ProductUnitSavePayload {
   is_porder_default: boolean;
   is_min_receiving: boolean;
   is_input: boolean;
+  record_per_unit: boolean;
+  record_in_trans_type_id: number | null;
   pick_whole: boolean;
   pick_from_stock: boolean;
   qty_not_defaulted: boolean;

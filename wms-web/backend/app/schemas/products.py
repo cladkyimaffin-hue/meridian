@@ -87,6 +87,7 @@ class ProductDictionaries(BaseModel):
     length_units: list[DictionaryOption]
     volume_units: list[DictionaryOption]
     weight_units: list[DictionaryOption]
+    transaction_types: list[DictionaryOption]
 
 
 class SupplierOut(BaseModel):
@@ -389,6 +390,7 @@ class ProductRetainRow(BaseModel):
 
 class ProductUnitRow(BaseModel):
     id: int
+    unit_id: int | None = None
     code: str | None
     label: str | None
     use_level: str | None
@@ -539,6 +541,33 @@ class ProductSaveBarcodeRow(BaseModel):
     use_in_cont_label: bool = False
 
 
+# iuc_Conversion / iuc_InvConversion — numeric(18,6) (columns.csv, VERIFIED 2026-12-28).
+_CONV_18_6 = 999999999999.999999
+
+
+class ProductUnitConversionRow(BaseModel):
+    """Строка «Преобразование единиц» вкладки «Единицы измерения» (012):
+    пересчёты LV_ItemUnitConversion единиц товара."""
+
+    id: int
+    converted_unit_id: int | None
+    converted_unit: str | None
+    reference_unit_id: int | None
+    reference_unit: str | None
+    conversion: float | None
+    conv_exponent: int | None
+
+
+class ProductSaveUnitConversionRow(BaseModel):
+    """Строка «Преобразование единиц» при сохранении карточки; id <= 0 — новая."""
+
+    id: int | None = None
+    converted_unit_id: int = Field(ge=1)
+    reference_unit_id: int = Field(ge=1)
+    conversion: float = Field(gt=0, le=_CONV_18_6)
+    conv_exponent: int | None = None
+
+
 class ProductSaveRequest(BaseModel):
     """Тело сохранения карточки товара: только поля со статусом edit из спецификации.
 
@@ -581,6 +610,7 @@ class ProductSaveRequest(BaseModel):
     attributes: list[ProductSaveAttributeRow] = Field(default_factory=list)
     stock_attributes: list[ProductSaveStockAttributeRow] = Field(default_factory=list)
     barcodes: list[ProductSaveBarcodeRow] = Field(default_factory=list)
+    unit_conversion_rows: list[ProductSaveUnitConversionRow] = Field(default_factory=list)
 
 
 class ProductCreateRequest(ProductSaveRequest):
@@ -616,6 +646,7 @@ class ProductDetailResponse(BaseModel):
     suppliers: list[ProductSupplierRow]
     bonds: list[ProductBondRow]
     substitutes: list[ProductSubstituteRow]
+    unit_conversions: list[ProductUnitConversionRow]
 
 
 # --- «Единицы измерения - Управление» (013): карточка единицы товара ---
@@ -643,6 +674,9 @@ class ProductUnitGeneral(BaseModel):
     is_porder_default: bool
     is_min_receiving: bool
     is_input: bool
+    record_per_unit: bool
+    record_in_trans_type_id: int | None
+    record_in_trans_type: str | None
 
 
 class ProductUnitExtra(BaseModel):
@@ -716,6 +750,8 @@ class ProductUnitSaveRequest(BaseModel):
     is_porder_default: bool = False
     is_min_receiving: bool = False
     is_input: bool = False
+    record_per_unit: bool = False
+    record_in_trans_type_id: int | None = Field(default=None, ge=1)
     pick_whole: bool = False
     pick_from_stock: bool = False
     qty_not_defaulted: bool = False

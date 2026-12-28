@@ -418,6 +418,8 @@ def test_list_dictionaries_includes_unit_types_and_dimensions():
                 self.rows = [(1, "OnStockPackType", "Иерархия типов упаковки")]
             elif "LV_Geometry" in sql:
                 self.rows = [(1, "GEO_RECTANGLE", "Прямоугольный")]
+            elif "LV_TransactionType" in sql:
+                self.rows = [(1, "Receipt", "Приход")]
             elif "FROM dbo.LV_Unit u" in sql:
                 self.rows = [(1, "mm", "Миллиметр", 1), (5, "PCS", "Штука", 6)]
             elif "LV_ProductTemplate" in sql:
@@ -458,6 +460,8 @@ def test_list_dictionaries_includes_unit_types_and_dimensions():
         {"id": 1, "label": "Иерархия типов упаковки"}
     ]
     assert result["geometries"] == [{"id": 1, "label": "Прямоугольный"}]
+    assert result["transaction_types"] == [{"id": 1, "label": "Приход"}]
+    assert any("trt_OperationLED = 1" in sql for sql in cur.calls)
     assert result["length_units"] == [{"id": 1, "label": "Миллиметр"}]
     assert result["volume_units"] == [] and result["weight_units"] == []
     assert [entry["id"] for entry in result["units"]] == [1, 5]
@@ -532,6 +536,7 @@ def test_get_product_detail_maps_general_and_reads_parts():
         "store_sys_rows",
         "retain_rows",
         "units",
+        "unit_conversions",
         "attributes",
         "stock_attributes",
         "barcodes",
@@ -540,7 +545,7 @@ def test_get_product_detail_maps_general_and_reads_parts():
         "substitutes",
     ):
         assert detail[key] == []
-    assert len(cur.calls) == 12
+    assert len(cur.calls) == 13
     assert all(params == (5,) for _, params in cur.calls)
     assert all("SELECT *" not in sql for sql, _ in cur.calls)
 
@@ -952,7 +957,7 @@ def _unit_responses(**overrides):
         "FROM dbo.LV_Unit WHERE unt_ID": (1,),
         "FROM dbo.LV_ItemUnitUseLevel WHERE": (1,),
         "SELECT COUNT(*) FROM dbo.LV_ItemUnit": (0,),
-        "FROM dbo.LV_ItemUnit WITH": (0,),
+        "FROM dbo.LV_ItemUnit WITH": (0, 5),
         "SELECT 1 FROM dbo.LV_ItemUnit WHERE itu_ID = ? AND itu_ProductID": (1,),
     }
     responses.update(overrides)
@@ -1153,6 +1158,7 @@ def test_delete_product_unit_removes_rows_after_guards():
         "LV_ItemPackTypeHierarchy",
         "LV_ItemPackType",
         "LV_ItemUnitPacking",
+        "LV_ItemUnitConversion",
         "LV_ItemUnit",
     ):
         assert f"DELETE FROM dbo.{table}" in sql_text
@@ -1164,7 +1170,7 @@ def test_delete_product_unit_minimum_with_others_conflicts():
     conn = _UnitConn(
         _unit_responses(
             **{
-                "FROM dbo.LV_ItemUnit WITH": (1,),
+                "FROM dbo.LV_ItemUnit WITH": (1, 5),
                 "SELECT COUNT(*) FROM dbo.LV_ItemUnit": (2,),
             }
         )
@@ -1194,6 +1200,7 @@ def test_get_product_unit_maps_three_tabs():
         10, 5, "PCS", "Штука", 1, "OnStockPackType", "Иерархия типов упаковки",
         0, 1, 0, 0, 0, 0, 0, 0, 0,
         0, 0, 0, 1, 10.5, -2.5, 1, 0, 0, 3.0,
+        1, 3, "Receipt", "Приход",
     )
     pack_row = (1, 2, 8, 120, 80, 100, 1, 0.96, 10, 1, 0, 5.5, 100, 9)
     conn = _UnitConn(
@@ -1212,6 +1219,9 @@ def test_get_product_unit_maps_three_tabs():
     assert data["extra"]["var_upper_limit"] == 10.5
     assert data["extra"]["var_percent"] is True
     assert data["extra"]["exceed_order_limit"] == 3.0
+    assert data["general"]["record_per_unit"] is True
+    assert data["general"]["record_in_trans_type_id"] == 3
+    assert data["general"]["record_in_trans_type"] == "Приход"
     assert data["pack_type"]["container"] is True
     assert data["pack_type"]["sscc_code"] == 2
     assert data["pack_type"]["length_unit_id"] == 1
@@ -1488,3 +1498,216 @@ def test_delete_product_removes_extra_tab_tables():
     sql_text = " ".join(sql for sql, _ in conn.cur.statements)
     assert "DELETE FROM dbo.LV_ProductStoreSys WHERE pss_ProductID = ?" in sql_text
     assert "DELETE FROM dbo.LV_ProdStockAttrValRetain WHERE psr_ProductID = ?" in sql_text
+
+
+# --- Задача 7: «Ввести на единицу» / «Тип складской операции» (013)
+# и «Преобразование единиц» вкладки товара (012, LV_ItemUnitConversion). ---
+
+
+def test_create_product_unit_writes_record_fields():
+    from app.repositories.products_repo import create_product_unit
+    from app.schemas.products import ProductUnitSaveRequest
+
+    conn = _UnitConn(
+        _unit_responses(**{"FROM dbo.LV_TransactionType WHERE trt_ID": (1,)})
+    )
+    payload = ProductUnitSaveRequest(
+        unit_id=5, use_level_id=1, record_per_unit=True, record_in_trans_type_id=3
+    )
+    assert create_product_unit(conn, 5, payload) == 1
+    insert_sql, insert_params = next(
+        (sql, params)
+        for sql, params in conn.cur.statements
+        if sql.startswith("INSERT INTO dbo.LV_ItemUnit (")
+    )
+    assert "itu_RecordPerUnitLED" in insert_sql
+    assert "itu_RecordInTransTypeID" in insert_sql
+    assert insert_params[13] == 1 and insert_params[14] == 3
+
+
+def test_create_product_unit_record_off_clears_trans_type():
+    from app.repositories.products_repo import create_product_unit
+    from app.schemas.products import ProductUnitSaveRequest
+
+    conn = _UnitConn(_unit_responses())
+    payload = ProductUnitSaveRequest(
+        unit_id=5, use_level_id=1, record_per_unit=False, record_in_trans_type_id=3
+    )
+    assert create_product_unit(conn, 5, payload) == 1
+    insert_params = next(
+        params
+        for sql, params in conn.cur.statements
+        if sql.startswith("INSERT INTO dbo.LV_ItemUnit (")
+    )
+    assert insert_params[13] == 0 and insert_params[14] is None
+
+
+def test_create_product_unit_unknown_trans_type_conflicts():
+    from app.repositories.products_repo import ProductSaveConflict, create_product_unit
+    from app.schemas.products import ProductUnitSaveRequest
+
+    conn = _UnitConn(_unit_responses())
+    payload = ProductUnitSaveRequest(
+        unit_id=5, use_level_id=1, record_per_unit=True, record_in_trans_type_id=99
+    )
+    with pytest.raises(ProductSaveConflict):
+        create_product_unit(conn, 5, payload)
+    assert conn.rolled_back is True and conn.committed is False
+
+
+class _ConvCursor(_SaveCursor):
+    def __init__(self, product_row, product_units, conv_rows, unit_exists):
+        super().__init__(product_row)
+        self.product_units = product_units
+        self.conv_rows = conv_rows
+        self.unit_exists = unit_exists
+
+    def fetchone(self):
+        if "FROM dbo.LV_Unit WHERE unt_ID" in self.last_sql:
+            return (1,) if self.unit_exists else None
+        return super().fetchone()
+
+    def fetchall(self):
+        if "SELECT itu_UnitID FROM dbo.LV_ItemUnit WHERE itu_ProductID" in self.last_sql:
+            return self.product_units
+        if "SELECT iuc_ID FROM dbo.LV_ItemUnitConversion WHERE iuc_ProductID" in self.last_sql:
+            return self.conv_rows
+        return super().fetchall()
+
+
+class _ConvConn(_SaveConn):
+    def __init__(self, product_units=None, conv_rows=None, unit_exists=True):
+        super().__init__((0,))
+        self.cur = _ConvCursor(
+            (0,), product_units if product_units is not None else [(5,)],
+            conv_rows if conv_rows is not None else [], unit_exists,
+        )
+
+
+def _conv_row(**overrides):
+    from app.schemas.products import ProductSaveUnitConversionRow
+
+    values = {
+        "id": None,
+        "converted_unit_id": 5,
+        "reference_unit_id": 1,
+        "conversion": 12,
+        "conv_exponent": 0,
+    }
+    values.update(overrides)
+    return ProductSaveUnitConversionRow(**values)
+
+
+def test_save_product_syncs_unit_conversions():
+    from app.repositories.products_repo import save_product
+    from app.schemas.products import ProductSaveRequest
+
+    conn = _ConvConn(product_units=[(5,)], conv_rows=[(9,)])
+    payload = ProductSaveRequest(
+        primary_code="PRDTEST004", unit_conversion_rows=[_conv_row()]
+    )
+    assert save_product(conn, 5, payload) is True
+    assert conn.committed is True and conn.rolled_back is False
+    insert_sql, insert_params = next(
+        (sql, params)
+        for sql, params in conn.cur.statements
+        if sql.startswith("INSERT INTO dbo.LV_ItemUnitConversion")
+    )
+    assert "iuc_ConvertedUnitID" in insert_sql and "iuc_ConvExponent" in insert_sql
+    assert insert_params == (1, 5, 5, 1, 12, 0, 0)
+    delete_params = next(
+        params
+        for sql, params in conn.cur.statements
+        if sql.startswith("DELETE FROM dbo.LV_ItemUnitConversion")
+    )
+    assert delete_params == (9, 5)
+
+
+def test_save_product_conversions_update_keeps_row():
+    from app.repositories.products_repo import save_product
+    from app.schemas.products import ProductSaveRequest
+
+    conn = _ConvConn(product_units=[(5,)], conv_rows=[(9,)])
+    payload = ProductSaveRequest(
+        primary_code="PRDTEST004",
+        unit_conversion_rows=[_conv_row(id=9, conversion=24)],
+    )
+    assert save_product(conn, 5, payload) is True
+    sql_text = " ".join(sql for sql, _ in conn.cur.statements)
+    assert "UPDATE dbo.LV_ItemUnitConversion SET" in sql_text
+    assert "DELETE FROM dbo.LV_ItemUnitConversion" not in sql_text
+    assert "INSERT INTO dbo.LV_ItemUnitConversion" not in sql_text
+
+
+def test_save_product_conversions_reject_foreign_unit():
+    from app.repositories.products_repo import ProductSaveConflict, save_product
+    from app.schemas.products import ProductSaveRequest
+
+    conn = _ConvConn(product_units=[(5,)])
+    payload = ProductSaveRequest(
+        primary_code="PRDTEST004",
+        unit_conversion_rows=[_conv_row(converted_unit_id=77)],
+    )
+    with pytest.raises(ProductSaveConflict):
+        save_product(conn, 5, payload)
+    assert conn.rolled_back is True and conn.committed is False
+
+
+def test_save_product_conversions_reject_self_pair():
+    from app.repositories.products_repo import ProductSaveConflict, save_product
+    from app.schemas.products import ProductSaveRequest
+
+    conn = _ConvConn(product_units=[(5,)])
+    payload = ProductSaveRequest(
+        primary_code="PRDTEST004",
+        unit_conversion_rows=[_conv_row(reference_unit_id=5)],
+    )
+    with pytest.raises(ProductSaveConflict):
+        save_product(conn, 5, payload)
+    assert conn.rolled_back is True
+
+
+def test_save_product_conversions_reject_duplicate_pair():
+    from app.repositories.products_repo import ProductSaveConflict, save_product
+    from app.schemas.products import ProductSaveRequest
+
+    conn = _ConvConn(product_units=[(5,)])
+    payload = ProductSaveRequest(
+        primary_code="PRDTEST004",
+        unit_conversion_rows=[_conv_row(), _conv_row(conversion=6)],
+    )
+    with pytest.raises(ProductSaveConflict):
+        save_product(conn, 5, payload)
+    assert conn.rolled_back is True
+
+
+def test_save_product_conversions_reject_missing_reference():
+    from app.repositories.products_repo import ProductSaveConflict, save_product
+    from app.schemas.products import ProductSaveRequest
+
+    conn = _ConvConn(product_units=[(5,)], unit_exists=False)
+    payload = ProductSaveRequest(
+        primary_code="PRDTEST004", unit_conversion_rows=[_conv_row()]
+    )
+    with pytest.raises(ProductSaveConflict):
+        save_product(conn, 5, payload)
+    assert conn.rolled_back is True
+
+
+def test_unit_conversion_row_bounds():
+    from pydantic import ValidationError
+
+    from app.schemas.products import ProductSaveUnitConversionRow
+
+    with pytest.raises(ValidationError):
+        ProductSaveUnitConversionRow(
+            converted_unit_id=5, reference_unit_id=1, conversion=0
+        )
+    with pytest.raises(ValidationError):
+        ProductSaveUnitConversionRow(
+            converted_unit_id=5, reference_unit_id=1, conversion=1e13
+        )
+    with pytest.raises(ValidationError):
+        ProductSaveUnitConversionRow(
+            converted_unit_id=0, reference_unit_id=1, conversion=1
+        )

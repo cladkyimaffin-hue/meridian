@@ -1,6 +1,6 @@
 # 01. Товар — полное соответствие фронтенд ↔ backend ↔ БД
 
-Дата: 2026-12-23, ред. 2026-12-25 (шаблон товара при создании, полярность и default QC-флага; до этого ред. 2026-12-24 — расхождения E1–E8, §11). Источники: руководство LV wms 2025, глава 1 (`010`–`018`), `AGENT-EDITABLE-vs-DISPLAY.md` §1, схема `docs/db/generated/` (выгрузка 2026-12-21), код `ProductCardScreen.tsx`, `api.ts`, `app/api/v1/products.py`, `app/schemas/products.py`, `app/repositories/products_repo.py`. Данные проверены запросами только на чтение к `LV_MERIDIAN` 2026-12-23.
+Дата: 2026-12-23, ред. 2026-12-28 (вкладка «Дополнительно» как в оригинале 012: причина блокировки прихода, количество на этикетку, приоритет типов ячеек, значения атрибутов блокировки, подразделение; до этого ред. 2026-12-25 — шаблон товара при создании, полярность и default QC-флага; ред. 2026-12-24 — расхождения E1–E8, §11). Источники: руководство LV wms 2025, глава 1 (`010`–`018`), `AGENT-EDITABLE-vs-DISPLAY.md` §1, схема `docs/db/generated/` (выгрузка 2026-12-21), код `ProductCardScreen.tsx`, `api.ts`, `app/api/v1/products.py`, `app/schemas/products.py`, `app/repositories/products_repo.py`. Данные проверены запросами только на чтение к `LV_MERIDIAN` 2026-12-23.
 
 Цепочка каждого элемента: **элемент UI → состояние фронтенда → поле API → таблица.колонка БД**. Чтение карточки — `GET /api/products/{id}` (`get_product_detail`, products_repo.py:781). Запись — `PUT /api/products/{id}` (`save_product`, products_repo.py:1129), одна транзакция учётной записью `MSSQL_WRITE_USER` (решение 2026-12-23). Фронтенд собирает тело в `payloadFrom` (ProductCardScreen.tsx:190).
 
@@ -46,11 +46,19 @@
 | Размещать в зону ячеек отбора | `try_put_in_picking_sector` | `prd_TryPutInPickingSectorLED` |
 | Игнорировать альтернативные единицы при слиянии запаса | `merge_dif_alt_qty` | `prd_MergeDifAltQtyLED` |
 
-Таблица «Складские комплексы» — строки `LV_ProductLS` (`ls_rows[]`, UPDATE по `pls_ID` + `pls_ProductID`; строки не добавляются и не удаляются):
+Поля над флагами (реализовано 2026-12-28, VERIFIED пробами БД и Playwright):
+
+| Элемент UI | Поле API | БД |
+|---|---|---|
+| Причина блокировки прихода (select) | `receipt_reserve_reason_id` | `LV_Product.prd_ReceiptReserveReasonID` → `LV_StockReserveReason.srr_ID`; справочник `dictionaries.reserve_reasons` (4 строки: 01 ОТК, 02 Образцы, 03 ОТК брак, 04 Ошибка запаса); «—» = NULL |
+| Количество на этикетку отгрузки (number) | `qty_per_order_label` | `LV_Product.prd_QtyPerOrderLabel` numeric(18,3), ≥ 0; пусто = NULL |
+
+Таблица «Складские комплексы» — строки `LV_ProductLS` (`ls_rows[]`, UPDATE по `pls_ID` + `pls_ProductID`; при PUT строки не добавляются и не удаляются, при POST создаются по одной на комплекс из `ls_rows[].logistic_site_id`; `id = null` в PUT пропускается):
 
 | Колонка UI | Состояние (ls_rows[].*) | Поле API PUT | БД | Примечание |
 |---|---|---|---|---|
 | Складской комплекс (select) | `logistic_site_id` | `logistic_site_id` | `pls_LogisticSiteID` → `COM_LogisticSite.los_ID` | UPDATE (с 2026-12-24, E2); в БД 1 комплекс (los_ID=2) |
+| Подразделение (select) | `default_lu_id` | `default_lu_id` | `pls_DefaultLUID` → `COM_LogisticUnit.lou_ID` | реализовано 2026-12-28; в оригинале 012 колонка «Подразделение» (прежнее название «Единица по умолчанию» — то же поле); справочник `dictionaries.logistic_units` с `site_id`, список фильтруется по комплексу строки; предзаполнение новой карточки — `COM_LogisticSite.los_WMSLogisticUnitID` (`dictionaries.logistic_sites[].default_lu_id`); страж: подразделение должно принадлежать выбранному комплексу |
 | Отслеживание Сер. Номера (checkbox) | `track_serial` | `track_serial` | `pls_SNLED` | |
 | SN по верхнему типу упаковки (checkbox) | `sn_top_pack` | `sn_top_pack` | `pls_TopQtySNLED` | в 012 «Количество Серийных номеров по верхнему типу упаковки» |
 | Track SN by SSCC (checkbox) | `sn_per_sscc` | `sn_per_sscc` | `pls_SNPerSSCCLED` | |
@@ -62,7 +70,22 @@
 | Единица пополнения (select) | `replenishment_unit_id` | `replenishment_unit_id` | `pls_ReplItemUnitID` → `LV_ItemUnit.itu_ID` | список — единицы этого товара (`detail.units`) |
 | Мин. количество пополнения (number) | `replenishment_qty` | `replenishment_qty` | `pls_MinReplQty` numeric(18,6) | |
 
-Не реализовано в UI (есть в оригинале 012): «Подразделение» (колонки в `LV_ProductLS` нет), «Приоритет типов ячеек», «Значения атрибутов для блокирования ТЗ» (таблицы не найдены), «Единица по умолчанию» (`pls_DefaultLUID` → `COM_LogisticUnit.lou_ID`, FK подтверждён).
+Таблица «Приоритет типов ячеек» (реализовано 2026-12-28) — строки `LV_ProductStoreSys` (`store_sys_rows[]`, INSERT/UPDATE/DELETE по `pss_ID` + `pss_ProductID`):
+
+| Колонка UI | Состояние (store_sys_rows[].*) | Поле API | БД | Примечание |
+|---|---|---|---|---|
+| Тип ячейки (select) | `storage_system_id` | `storage_system_id` | `pss_StorageSystemID` → `LV_StorageSystems.sts_ID` | справочник `dictionaries.storage_systems` (9 типов: ST Стелаж, SHELF Полка, IN Ячейки приемки, BUF Буфер, OTK, OUT Ячейки отгрузки, CONT Контроль и упаковка, EXP Хранение собранных заказов, VIRT Служебные ячейки) |
+| порядок строк | — | — | `pss_Priority` | = порядок строк при записи (1, 2, …); GET сортирует по `pss_Priority, pss_ID` |
+
+Таблица «Значения атрибутов для блокировки товарного запаса» (реализовано 2026-12-28) — строки `LV_ProdStockAttrValRetain` (`retain_rows[]`, INSERT/UPDATE/DELETE по `psr_ID` + `psr_ProductID`):
+
+| Колонка UI | Состояние (retain_rows[].*) | Поле API | БД | Примечание |
+|---|---|---|---|---|
+| Атрибут (select) | `attribute_id` | `attribute_id` | `psr_AttributeID` → `LV_StockAttributes.sat_ID` | справочник `dictionaries.stock_attributes` (3 строки: SA01 Приход, SA02 Дата приемки, SA03 Партия); подписи — `LV_AttributeLabel` (язык 4) |
+| Код (input) | `code` | `code` | `psr_Code` varchar(10) | |
+| Значение (input) | `value` | `value` | `psr_Value` varchar(64) | |
+
+Новая карточка: таблица «Складские комплексы» префиллится строкой на каждый комплекс из `dictionaries.logistic_sites` с подразделением по умолчанию (`los_WMSLogisticUnitID`); остальные таблицы пусты. Запись в `LV_ProductStoreSys`/`LV_ProdStockAttrValRetain` разрешена решением 2026-12-28 (`docs/DECISIONS.md`); при удалении товара строки этих таблиц удаляются вместе с карточкой (из стражей удаления исключены как собственные таблицы карточки).
 
 ## 3. Вкладка «Единицы измерения» (руководство 013) — CRUD (реализовано 2026-12-24)
 
@@ -207,7 +230,10 @@
 | Список UI | БД | Подпись |
 |---|---|---|
 | depositors (владельцы) | `LV_Depositor` + `LV_Company` | `dep_Code - cmp_ShortName` |
-| logistic_sites | `COM_LogisticSite` | `los_Code - los_Description` |
+| logistic_sites | `COM_LogisticSite` | `los_Code - los_Description`; с 2026-12-28 поле `default_lu_id` = `los_WMSLogisticUnitID` (предзаполнение подразделения новой карточки) |
+| reserve_reasons (с 2026-12-28) | `LV_StockReserveReason` | `srr_Code - srr_Description`, `ORDER BY srr_Code, srr_ID` (4 строки) |
+| storage_systems (с 2026-12-28) | `LV_StorageSystems` | `sts_Code - sts_Description`, `ORDER BY sts_ID` (9 типов ячеек) |
+| logistic_units (с 2026-12-28) | `COM_LogisticUnit` | `lou_Code - lou_Name`, `ORDER BY lou_Code, lou_ID`; поле `site_id` = `lou_LogisticSiteID` для фильтра по комплексу |
 | units (фильтр поиска) | `LV_Unit` + `LV_UnitLang` (язык 4) | `untl_Description` |
 | templates | `LV_ProductTemplate` | `ptn_Description`, `ORDER BY ptn_Description, ptn_ID` — алфавит как в оригинале (15 строк, VERIFIED 2026-12-25); используется при создании товара |
 | item_types | `SYS_ItemType` + `LV_Messages` (язык 4) | `msg_Greek` по `itt_MessageCode` |

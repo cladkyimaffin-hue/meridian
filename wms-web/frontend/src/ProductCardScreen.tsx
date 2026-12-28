@@ -84,6 +84,8 @@ function payloadFrom(detail: ProductDetail): ProductSavePayload {
     put_by_fifo: detail.extra.put_by_fifo,
     try_put_in_picking_sector: detail.extra.try_put_in_picking_sector,
     merge_dif_alt_qty: detail.extra.merge_dif_alt_qty,
+    receipt_reserve_reason_id: detail.extra.receipt_reserve_reason_id,
+    qty_per_order_label: detail.extra.qty_per_order_label,
     lot_formula: detail.formula.lot_formula,
     lot_last_seq_ref_val: detail.formula.lot_last_seq_ref_val,
     validation: detail.validation.script,
@@ -91,7 +93,7 @@ function payloadFrom(detail: ProductDetail): ProductSavePayload {
     // «—» у владельца даёт 0 — такой владелец не отправляется (FK на LV_Depositor).
     owners: detail.owners.map((owner) => owner.depositor_id).filter((id) => id > 0),
     ls_rows: detail.ls_rows.map((row) => ({
-      id: row.id,
+      id: row.id > 0 ? row.id : null,
       logistic_site_id: row.logistic_site_id,
       track_serial: row.track_serial,
       sn_top_pack: row.sn_top_pack,
@@ -103,6 +105,17 @@ function payloadFrom(detail: ProductDetail): ProductSavePayload {
       po_lead_time: row.po_lead_time,
       replenishment_qty: row.replenishment_qty,
       replenishment_unit_id: row.replenishment_unit_id,
+      default_lu_id: row.default_lu_id,
+    })),
+    store_sys_rows: detail.store_sys_rows.map((row) => ({
+      id: row.id > 0 ? row.id : null,
+      storage_system_id: row.storage_system_id,
+    })),
+    retain_rows: detail.retain_rows.map((row) => ({
+      id: row.id > 0 ? row.id : null,
+      attribute_id: row.attribute_id,
+      code: row.code,
+      value: row.value,
     })),
     attributes: detail.attributes.map((row) => ({
       id: row.id > 0 ? row.id : null,
@@ -173,11 +186,15 @@ function emptyDetail(): ProductDetail {
       put_by_fifo: false,
       try_put_in_picking_sector: false,
       merge_dif_alt_qty: false,
+      receipt_reserve_reason_id: null,
+      qty_per_order_label: null,
     },
     formula: { lot_formula: null, lot_seq: null, lot_last_seq_ref_val: null },
     validation: { script: null, use_local: false },
     owners: [],
     ls_rows: [],
+    store_sys_rows: [],
+    retain_rows: [],
     units: [],
     attributes: [],
     stock_attributes: [],
@@ -225,6 +242,30 @@ export default function ProductCardScreen({
     Promise.all([cardPromise, fetchDictionaries()])
       .then(([card, dicts]) => {
         if (cancelled) return;
+        if (productId <= 0) {
+          // Как в оригинале: на новой карточке строки комплексов уже есть,
+          // подразделение предзаполнено WMS-единицей комплекса (2026-12-28).
+          card.ls_rows = dicts.logistic_sites.map((site, index) => ({
+            id: -(index + 1),
+            logistic_site_id: site.id,
+            logistic_site: site.label,
+            track_serial: false,
+            sn_top_pack: false,
+            sn_per_sscc: false,
+            safety_stock: 0,
+            retention_percent: 0,
+            ship_price: 0,
+            reorder_review_period: null,
+            po_lead_time: null,
+            replenishment_qty: null,
+            replenishment_unit: null,
+            replenishment_unit_id: null,
+            default_lu_id: site.default_lu_id,
+            default_lu:
+              dicts.logistic_units.find((unit) => unit.id === site.default_lu_id)?.label ??
+              null,
+          }));
+        }
         setDetail(card);
         setDictionaries(dicts);
         setDirty(false);
@@ -273,6 +314,31 @@ export default function ProductCardScreen({
         rowIndex === index ? { ...row, ...patch } : row
       );
       return { ...current, ls_rows: rows };
+    });
+    setDirty(true);
+  }
+
+  function updateStoreSysRow(
+    index: number,
+    patch: Partial<ProductDetail["store_sys_rows"][number]>
+  ) {
+    setDetail((current) => {
+      if (!current) return current;
+      const rows = current.store_sys_rows.map((row, rowIndex) =>
+        rowIndex === index ? { ...row, ...patch } : row
+      );
+      return { ...current, store_sys_rows: rows };
+    });
+    setDirty(true);
+  }
+
+  function updateRetainRow(index: number, patch: Partial<ProductDetail["retain_rows"][number]>) {
+    setDetail((current) => {
+      if (!current) return current;
+      const rows = current.retain_rows.map((row, rowIndex) =>
+        rowIndex === index ? { ...row, ...patch } : row
+      );
+      return { ...current, retain_rows: rows };
     });
     setDirty(true);
   }
@@ -365,7 +431,7 @@ export default function ProductCardScreen({
     setDirty(true);
   }
 
-  function addRow(kind: "attributes" | "stock_attributes" | "barcodes") {
+  function addRow(kind: "attributes" | "stock_attributes" | "barcodes" | "store_sys" | "retain") {
     setDetail((current) => {
       if (!current) return current;
       const nextId = -Date.now();
@@ -412,6 +478,37 @@ export default function ProductCardScreen({
           ],
         };
       }
+      if (kind === "store_sys") {
+        const system = dictionaries?.storage_systems[0];
+        return {
+          ...current,
+          store_sys_rows: [
+            ...current.store_sys_rows,
+            {
+              id: nextId,
+              storage_system_id: system?.id ?? null,
+              storage_system: system?.label ?? null,
+              priority: null,
+            },
+          ],
+        };
+      }
+      if (kind === "retain") {
+        const attribute = dictionaries?.stock_attributes[0];
+        return {
+          ...current,
+          retain_rows: [
+            ...current.retain_rows,
+            {
+              id: nextId,
+              attribute_id: attribute?.id ?? null,
+              attribute: attribute?.label ?? null,
+              code: "",
+              value: "",
+            },
+          ],
+        };
+      }
       return {
         ...current,
         barcodes: [
@@ -434,7 +531,7 @@ export default function ProductCardScreen({
   }
 
   function removeRow(
-    kind: "attributes" | "stock_attributes" | "barcodes",
+    kind: "attributes" | "stock_attributes" | "barcodes" | "store_sys" | "retain",
     index: number
   ) {
     setDetail((current) => {
@@ -447,6 +544,15 @@ export default function ProductCardScreen({
           ...current,
           stock_attributes: current.stock_attributes.filter((_, i) => i !== index),
         };
+      }
+      if (kind === "store_sys") {
+        return {
+          ...current,
+          store_sys_rows: current.store_sys_rows.filter((_, i) => i !== index),
+        };
+      }
+      if (kind === "retain") {
+        return { ...current, retain_rows: current.retain_rows.filter((_, i) => i !== index) };
       }
       return { ...current, barcodes: current.barcodes.filter((_, i) => i !== index) };
     });
@@ -713,6 +819,19 @@ export default function ProductCardScreen({
       <div className="pc-tab-body">
         <div className="pc-grid-2 pc-grid-2--wide">
           <div className="pc-column">
+            <SelectField
+              label="Причина блокировки прихода"
+              value={extra.receipt_reserve_reason_id}
+              options={dictionaries?.reserve_reasons ?? []}
+              onChange={(value) => updateExtra("receipt_reserve_reason_id", value)}
+            />
+            <Field
+              label="Количество на этикетку отгрузки"
+              value={extra.qty_per_order_label}
+              onChange={(value) => updateExtra("qty_per_order_label", toNumber(value))}
+            />
+          </div>
+          <div className="pc-column">
             <Flag
               label="Сохранять задания отбора в единицах отгрузки (SU)"
               checked={extra.keep_pick_tasks_in_su}
@@ -736,12 +855,162 @@ export default function ProductCardScreen({
           </div>
         </div>
         <div className="pc-section">
+          <div className="pc-section__title">Приоритет типов ячеек</div>
+          <div className="pc-inline pc-inline--gap">
+            <button type="button" className="pc-button" onClick={() => addRow("store_sys")}>
+              Добавить тип ячейки
+            </button>
+          </div>
+          <div className="pc-table-wrap">
+            <table className="pc-table" aria-label="Приоритет типов ячеек">
+              <thead>
+                <tr>
+                  <th>Тип ячейки</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {detail.store_sys_rows.length === 0 && (
+                  <tr>
+                    <td className="pc-table__empty" colSpan={2}>
+                      Нет записей
+                    </td>
+                  </tr>
+                )}
+                {detail.store_sys_rows.map((row, index) => (
+                  <tr key={row.id}>
+                    <td>
+                      <select
+                        className="ps-input"
+                        value={row.storage_system_id ?? ""}
+                        onChange={(event) => {
+                          const id = event.target.value ? Number(event.target.value) : null;
+                          updateStoreSysRow(index, {
+                            storage_system_id: id,
+                            storage_system:
+                              (dictionaries?.storage_systems ?? []).find((o) => o.id === id)
+                                ?.label ?? null,
+                          });
+                        }}
+                      >
+                        <option value="">—</option>
+                        {(dictionaries?.storage_systems ?? []).map((option) => (
+                          <option key={option.id} value={option.id}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className="pc-table__num">
+                      <button
+                        type="button"
+                        className="pc-button"
+                        onClick={() => removeRow("store_sys", index)}
+                        aria-label="Удалить тип ячейки"
+                      >
+                        ×
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div className="pc-section">
+          <div className="pc-section__title">
+            Значения атрибутов для блокировки товарного запаса
+          </div>
+          <div className="pc-inline pc-inline--gap">
+            <button type="button" className="pc-button" onClick={() => addRow("retain")}>
+              Добавить значение
+            </button>
+          </div>
+          <div className="pc-table-wrap">
+            <table
+              className="pc-table"
+              aria-label="Значения атрибутов для блокировки товарного запаса"
+            >
+              <thead>
+                <tr>
+                  <th>Атрибут</th>
+                  <th>Код</th>
+                  <th>Значение</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {detail.retain_rows.length === 0 && (
+                  <tr>
+                    <td className="pc-table__empty" colSpan={4}>
+                      Нет записей
+                    </td>
+                  </tr>
+                )}
+                {detail.retain_rows.map((row, index) => (
+                  <tr key={row.id}>
+                    <td>
+                      <select
+                        className="ps-input"
+                        value={row.attribute_id ?? ""}
+                        onChange={(event) => {
+                          const id = event.target.value ? Number(event.target.value) : null;
+                          updateRetainRow(index, {
+                            attribute_id: id,
+                            attribute:
+                              (dictionaries?.stock_attributes ?? []).find((o) => o.id === id)
+                                ?.label ?? null,
+                          });
+                        }}
+                      >
+                        <option value="">—</option>
+                        {(dictionaries?.stock_attributes ?? []).map((option) => (
+                          <option key={option.id} value={option.id}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <input
+                        className="ps-input"
+                        maxLength={10}
+                        value={text(row.code)}
+                        onChange={(event) => updateRetainRow(index, { code: event.target.value })}
+                      />
+                    </td>
+                    <td>
+                      <input
+                        className="ps-input"
+                        maxLength={64}
+                        value={text(row.value)}
+                        onChange={(event) => updateRetainRow(index, { value: event.target.value })}
+                      />
+                    </td>
+                    <td className="pc-table__num">
+                      <button
+                        type="button"
+                        className="pc-button"
+                        onClick={() => removeRow("retain", index)}
+                        aria-label="Удалить значение атрибута"
+                      >
+                        ×
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div className="pc-section">
           <div className="pc-section__title">Складские комплексы</div>
           <div className="pc-table-wrap">
             <table className="pc-table" aria-label="Складские комплексы">
               <thead>
                 <tr>
                   <th>Складской комплекс</th>
+                  <th>Подразделение</th>
                   <th>Отслеживание Сер. Номера</th>
                   <th>SN по верхнему типу упаковки</th>
                   <th>Track SN by SSCC</th>
@@ -757,7 +1026,7 @@ export default function ProductCardScreen({
               <tbody>
                 {detail.ls_rows.length === 0 && (
                   <tr>
-                    <td className="pc-table__empty" colSpan={11}>
+                    <td className="pc-table__empty" colSpan={12}>
                       Нет записей
                     </td>
                   </tr>
@@ -768,11 +1037,17 @@ export default function ProductCardScreen({
                       <select
                         className="ps-input"
                         value={row.logistic_site_id ?? ""}
-                        onChange={(event) =>
+                        onChange={(event) => {
+                          const siteId = event.target.value ? Number(event.target.value) : null;
+                          const lu = (dictionaries?.logistic_units ?? []).find(
+                            (o) => o.id === row.default_lu_id
+                          );
+                          const keepLu = lu && (siteId === null || lu.site_id === siteId);
                           updateLsRow(index, {
-                            logistic_site_id: event.target.value ? Number(event.target.value) : null,
-                          })
-                        }
+                            logistic_site_id: siteId,
+                            ...(keepLu ? {} : { default_lu_id: null, default_lu: null }),
+                          });
+                        }}
                       >
                         <option value="">—</option>
                         {(dictionaries?.logistic_sites ?? []).map((option) => (
@@ -780,6 +1055,34 @@ export default function ProductCardScreen({
                             {option.label}
                           </option>
                         ))}
+                      </select>
+                    </td>
+                    <td>
+                      <select
+                        className="ps-input"
+                        value={row.default_lu_id ?? ""}
+                        onChange={(event) => {
+                          const id = event.target.value ? Number(event.target.value) : null;
+                          updateLsRow(index, {
+                            default_lu_id: id,
+                            default_lu:
+                              (dictionaries?.logistic_units ?? []).find((o) => o.id === id)
+                                ?.label ?? null,
+                          });
+                        }}
+                      >
+                        <option value="">—</option>
+                        {(dictionaries?.logistic_units ?? [])
+                          .filter(
+                            (option) =>
+                              row.logistic_site_id === null ||
+                              option.site_id === row.logistic_site_id
+                          )
+                          .map((option) => (
+                            <option key={option.id} value={option.id}>
+                              {option.label}
+                            </option>
+                          ))}
                       </select>
                     </td>
                     <td className="pc-table__center">

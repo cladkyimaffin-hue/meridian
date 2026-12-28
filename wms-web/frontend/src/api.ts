@@ -109,14 +109,25 @@ export interface ProductAttributeDictionary {
   options: AttributeListOption[];
 }
 
+export interface LogisticSiteOption extends DictionaryOption {
+  default_lu_id: number | null;
+}
+
+export interface LogisticUnitOption extends DictionaryOption {
+  site_id: number | null;
+}
+
 export interface ProductDictionaries {
   depositors: DictionaryOption[];
-  logistic_sites: DictionaryOption[];
+  logistic_sites: LogisticSiteOption[];
   units: DictionaryOption[];
   templates: DictionaryOption[];
   item_types: DictionaryOption[];
   product_attributes: ProductAttributeDictionary[];
   stock_attributes: DictionaryOption[];
+  reserve_reasons: DictionaryOption[];
+  storage_systems: DictionaryOption[];
+  logistic_units: LogisticUnitOption[];
   barcode_types: DictionaryOption[];
   unit_types: DictionaryOption[];
   dimensions: DictionaryOption[];
@@ -319,6 +330,8 @@ export interface ProductDetailExtra {
   put_by_fifo: boolean;
   try_put_in_picking_sector: boolean;
   merge_dif_alt_qty: boolean;
+  receipt_reserve_reason_id: number | null;
+  qty_per_order_label: number | null;
 }
 
 export interface ProductDetailLSRow {
@@ -336,6 +349,35 @@ export interface ProductDetailLSRow {
   replenishment_qty: number | null;
   replenishment_unit: string | null;
   replenishment_unit_id: number | null;
+  default_lu_id: number | null;
+  default_lu: string | null;
+}
+
+export interface ProductStoreSysRow {
+  id: number;
+  storage_system_id: number | null;
+  storage_system: string | null;
+  priority: number | null;
+}
+
+export interface ProductRetainRow {
+  id: number;
+  attribute_id: number | null;
+  attribute: string | null;
+  code: string | null;
+  value: string | null;
+}
+
+export interface ProductSaveStoreSysRow {
+  id: number | null;
+  storage_system_id: number | null;
+}
+
+export interface ProductSaveRetainRow {
+  id: number | null;
+  attribute_id: number | null;
+  code: string | null;
+  value: string | null;
 }
 
 export interface ProductUnitRow {
@@ -420,6 +462,8 @@ export interface ProductDetail {
   validation: { script: string | null; use_local: boolean };
   owners: Array<{ id: number; depositor_id: number; label: string }>;
   ls_rows: ProductDetailLSRow[];
+  store_sys_rows: ProductStoreSysRow[];
+  retain_rows: ProductRetainRow[];
   units: ProductUnitRow[];
   attributes: ProductAttributeRow[];
   stock_attributes: ProductStockAttributeRow[];
@@ -431,7 +475,7 @@ export interface ProductDetail {
 
 // Строки таблиц карточки при сохранении; id <= 0 — новая строка.
 export interface ProductSaveLSRow {
-  id: number;
+  id: number | null;
   logistic_site_id: number | null;
   track_serial: boolean;
   sn_top_pack: boolean;
@@ -443,6 +487,7 @@ export interface ProductSaveLSRow {
   po_lead_time: number | null;
   replenishment_qty: number | null;
   replenishment_unit_id: number | null;
+  default_lu_id: number | null;
 }
 
 export interface ProductSaveAttributeRow {
@@ -503,12 +548,16 @@ export interface ProductSavePayload {
   put_by_fifo: boolean;
   try_put_in_picking_sector: boolean;
   merge_dif_alt_qty: boolean;
+  receipt_reserve_reason_id: number | null;
+  qty_per_order_label: number | null;
   lot_formula: string | null;
   lot_last_seq_ref_val: string | null;
   validation: string | null;
   use_local_validation: boolean;
   owners: number[];
   ls_rows: ProductSaveLSRow[];
+  store_sys_rows: ProductSaveStoreSysRow[];
+  retain_rows: ProductSaveRetainRow[];
   attributes: ProductSaveAttributeRow[];
   stock_attributes: ProductSaveStockAttributeRow[];
   barcodes: ProductSaveBarcodeRow[];

@@ -422,6 +422,14 @@ def test_list_dictionaries_includes_unit_types_and_dimensions():
                 self.rows = [(1, "mm", "Миллиметр", 1), (5, "PCS", "Штука", 6)]
             elif "LV_ProductTemplate" in sql:
                 self.rows = [(2, "1"), (1, "AGRO")]
+            elif "LV_StockReserveReason" in sql:
+                self.rows = [(1, "01", "ОТК")]
+            elif "LV_StorageSystems" in sql:
+                self.rows = [(1, "ST", "Стелаж")]
+            elif "COM_LogisticUnit" in sql:
+                self.rows = [(7, "001", "Подразделение 1", 2)]
+            elif "COM_LogisticSite" in sql:
+                self.rows = [(2, "001", "Москва", 7)]
             else:
                 self.rows = []
             return self
@@ -456,6 +464,14 @@ def test_list_dictionaries_includes_unit_types_and_dimensions():
     assert result["templates"] == [{"id": 2, "label": "1"}, {"id": 1, "label": "AGRO"}]
     tpl_sql = next(sql for sql in cur.calls if "LV_ProductTemplate" in sql)
     assert "ORDER BY ptn_Description, ptn_ID" in tpl_sql  # алфавит как в оригинале
+    assert result["reserve_reasons"] == [{"id": 1, "label": "01 - ОТК"}]
+    assert result["storage_systems"] == [{"id": 1, "label": "ST - Стелаж"}]
+    assert result["logistic_units"] == [
+        {"id": 7, "label": "001 - Подразделение 1", "site_id": 2}
+    ]
+    assert result["logistic_sites"] == [
+        {"id": 2, "label": "001 - Москва", "default_lu_id": 7}
+    ]
 
 
 class _DetailCursor:
@@ -489,7 +505,7 @@ def _general_row():
     return (
         5, "PRDTEST004", "ALT", "Тестовый товар", "Кратко", 0, 1, None, None, "Шаблон",
         1, "DOM", "Поставляемый", 0, 0, 0, 1, 0, 0, None, 0, 0, 0, 0, 0,
-        1, 0, 1, 0, "FORMULA", 7, "REF", "SELECT 1", 0,
+        1, 0, 1, 0, "FORMULA", 7, "REF", "SELECT 1", 0, None, None,
     )
 
 
@@ -506,11 +522,15 @@ def test_get_product_detail_maps_general_and_reads_parts():
     assert general["keep_kit_inv"] is False
     assert detail["extra"]["keep_pick_tasks_in_su"] is True
     assert detail["extra"]["put_by_fifo"] is False
+    assert detail["extra"]["receipt_reserve_reason_id"] is None
+    assert detail["extra"]["qty_per_order_label"] is None
     assert detail["formula"] == {"lot_formula": "FORMULA", "lot_seq": 7, "lot_last_seq_ref_val": "REF"}
     assert detail["validation"] == {"script": "SELECT 1", "use_local": False}
     for key in (
         "owners",
         "ls_rows",
+        "store_sys_rows",
+        "retain_rows",
         "units",
         "attributes",
         "stock_attributes",
@@ -520,7 +540,7 @@ def test_get_product_detail_maps_general_and_reads_parts():
         "substitutes",
     ):
         assert detail[key] == []
-    assert len(cur.calls) == 10
+    assert len(cur.calls) == 12
     assert all(params == (5,) for _, params in cur.calls)
     assert all("SELECT *" not in sql for sql, _ in cur.calls)
 
@@ -710,11 +730,21 @@ class _SaveCursor:
             return self.product_row
         if "FROM dbo.LV_ProductTemplate WHERE ptn_ID" in self.last_sql:
             return (1,)
+        if "FROM dbo.LV_StockReserveReason WHERE srr_ID" in self.last_sql:
+            return (1,)
+        if "FROM dbo.COM_LogisticUnit WHERE lou_ID" in self.last_sql:
+            return (2,)
         return None
 
     def fetchall(self):
         if "FROM dbo.COM_LogisticSite" in self.last_sql:
             return [(2,)]
+        if "FROM dbo.LV_StorageSystems" in self.last_sql:
+            return [(1,), (2,)]
+        if "FROM dbo.LV_StockAttributes" in self.last_sql:
+            return [(1,), (2,), (3,)]
+        if "FROM dbo.LV_ProductStoreSys WHERE pss_ProductID" in self.last_sql:
+            return [(9,)]
         return []
 
 
@@ -1238,3 +1268,161 @@ def test_unit_api_rejects_bad_ids():
         with pytest.raises(HTTPException) as err:
             call(*args)
         assert err.value.status_code == 422
+
+
+def test_save_product_writes_extra_tab_fields_and_tables():
+    """Вкладка «Дополнительно»: причина блокировки, этикетка, подразделение,
+    приоритет типов ячеек и значения атрибутов блокировки (2026-12-28)."""
+    from app.repositories.products_repo import save_product
+    from app.schemas.products import (
+        ProductSaveLSRow,
+        ProductSaveRequest,
+        ProductSaveRetainRow,
+        ProductSaveStoreSysRow,
+    )
+
+    conn = _SaveConn((0,))
+    payload = ProductSaveRequest(
+        primary_code="PRDTEST004",
+        receipt_reserve_reason_id=1,
+        qty_per_order_label=2.5,
+        ls_rows=[ProductSaveLSRow(id=7, logistic_site_id=2, default_lu_id=7)],
+        store_sys_rows=[
+            ProductSaveStoreSysRow(storage_system_id=1),
+            ProductSaveStoreSysRow(id=9, storage_system_id=2),
+        ],
+        retain_rows=[ProductSaveRetainRow(attribute_id=1, code="01", value="X")],
+    )
+    assert save_product(conn, 5, payload) is True
+    assert conn.committed is True
+    sql_text = " ".join(sql for sql, _ in conn.cur.statements)
+    assert "prd_ReceiptReserveReasonID = ?" in sql_text
+    assert "prd_QtyPerOrderLabel = ?" in sql_text
+    assert "pls_DefaultLUID = ?" in sql_text
+    assert "INSERT INTO dbo.LV_ProductStoreSys" in sql_text
+    assert "UPDATE dbo.LV_ProductStoreSys" in sql_text
+    assert "INSERT INTO dbo.LV_ProdStockAttrValRetain" in sql_text
+    store_insert = next(
+        params for sql, params in conn.cur.statements
+        if sql.startswith("INSERT INTO dbo.LV_ProductStoreSys")
+    )
+    assert store_insert[2:4] == (1, 1)  # тип ячейки и приоритет = порядок
+    store_update = next(
+        params for sql, params in conn.cur.statements
+        if sql.startswith("UPDATE dbo.LV_ProductStoreSys")
+    )
+    assert store_update == (2, 2, 9, 5)
+    retain_insert = next(
+        params for sql, params in conn.cur.statements
+        if sql.startswith("INSERT INTO dbo.LV_ProdStockAttrValRetain")
+    )
+    assert retain_insert[2:5] == (1, "01", "X")
+
+
+def test_save_product_rejects_unknown_reserve_reason():
+    from app.repositories.products_repo import ProductSaveConflict, save_product
+    from app.schemas.products import ProductSaveRequest
+
+    class _NoReasonCursor(_SaveCursor):
+        def fetchone(self):
+            if "FROM dbo.LV_StockReserveReason WHERE srr_ID" in self.last_sql:
+                return None
+            return super().fetchone()
+
+    conn = _SaveConn((0,))
+    conn.cur = _NoReasonCursor((0,))
+    with pytest.raises(ProductSaveConflict):
+        save_product(conn, 5, ProductSaveRequest(receipt_reserve_reason_id=99))
+    assert conn.rolled_back is True
+
+
+def test_save_product_rejects_department_of_other_site():
+    from app.repositories.products_repo import ProductSaveConflict, save_product
+    from app.schemas.products import ProductSaveLSRow, ProductSaveRequest
+
+    class _OtherSiteCursor(_SaveCursor):
+        def fetchone(self):
+            if "FROM dbo.COM_LogisticUnit WHERE lou_ID" in self.last_sql:
+                return (99,)
+            return super().fetchone()
+
+    conn = _SaveConn((0,))
+    conn.cur = _OtherSiteCursor((0,))
+    with pytest.raises(ProductSaveConflict):
+        save_product(
+            conn,
+            5,
+            ProductSaveRequest(
+                ls_rows=[ProductSaveLSRow(id=7, logistic_site_id=2, default_lu_id=7)]
+            ),
+        )
+    assert conn.rolled_back is True
+
+
+def test_create_product_writes_extra_tab_rows():
+    from app.repositories.products_repo import create_product
+    from app.schemas.products import (
+        ProductCreateRequest,
+        ProductSaveLSRow,
+        ProductSaveRetainRow,
+        ProductSaveStoreSysRow,
+    )
+
+    conn = _SaveConn((0,))
+    payload = ProductCreateRequest(
+        primary_code="PWEXTRA01",
+        ls_rows=[ProductSaveLSRow(logistic_site_id=2, default_lu_id=7, safety_stock=5)],
+        store_sys_rows=[ProductSaveStoreSysRow(storage_system_id=2)],
+        retain_rows=[ProductSaveRetainRow(attribute_id=3, code="02", value="Y")],
+    )
+    new_id = create_product(conn, payload)
+    assert new_id == 1
+    ls_insert = next(
+        params for sql, params in conn.cur.statements
+        if sql.startswith("INSERT INTO dbo.LV_ProductLS")
+    )
+    assert ls_insert[2] == 2 and ls_insert[6] == 5 and ls_insert[13] == 7
+    store_insert = next(
+        params for sql, params in conn.cur.statements
+        if sql.startswith("INSERT INTO dbo.LV_ProductStoreSys")
+    )
+    assert store_insert[2:4] == (2, 1)
+    retain_insert = next(
+        params for sql, params in conn.cur.statements
+        if sql.startswith("INSERT INTO dbo.LV_ProdStockAttrValRetain")
+    )
+    assert retain_insert[2:5] == (3, "02", "Y")
+    assert conn.committed is True
+
+
+def test_create_product_rejects_unknown_storage_system():
+    from app.repositories.products_repo import ProductSaveConflict, create_product
+    from app.schemas.products import ProductCreateRequest, ProductSaveStoreSysRow
+
+    class _NoSysCursor(_SaveCursor):
+        def fetchall(self):
+            if "FROM dbo.LV_StorageSystems" in self.last_sql:
+                return []
+            return super().fetchall()
+
+    conn = _SaveConn((0,))
+    conn.cur = _NoSysCursor((0,))
+    with pytest.raises(ProductSaveConflict):
+        create_product(
+            conn,
+            ProductCreateRequest(
+                primary_code="PWEXTRA02",
+                store_sys_rows=[ProductSaveStoreSysRow(storage_system_id=99)],
+            ),
+        )
+    assert conn.rolled_back is True
+
+
+def test_delete_product_removes_extra_tab_tables():
+    from app.repositories.products_repo import delete_product
+
+    conn = _SaveConn((5,))
+    assert delete_product(conn, 5) is True
+    sql_text = " ".join(sql for sql, _ in conn.cur.statements)
+    assert "DELETE FROM dbo.LV_ProductStoreSys WHERE pss_ProductID = ?" in sql_text
+    assert "DELETE FROM dbo.LV_ProdStockAttrValRetain WHERE psr_ProductID = ?" in sql_text

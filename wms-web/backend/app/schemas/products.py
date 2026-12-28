@@ -60,14 +60,25 @@ class ProductAttributeDictionary(BaseModel):
     options: list[AttributeListOption]
 
 
+class LogisticSiteOption(DictionaryOption):
+    default_lu_id: int | None = None
+
+
+class LogisticUnitOption(DictionaryOption):
+    site_id: int | None = None
+
+
 class ProductDictionaries(BaseModel):
     depositors: list[DictionaryOption]
-    logistic_sites: list[DictionaryOption]
+    logistic_sites: list[LogisticSiteOption]
     units: list[DictionaryOption]
     templates: list[DictionaryOption]
     item_types: list[DictionaryOption]
     product_attributes: list[ProductAttributeDictionary]
     stock_attributes: list[DictionaryOption]
+    reserve_reasons: list[DictionaryOption]
+    storage_systems: list[DictionaryOption]
+    logistic_units: list[LogisticUnitOption]
     barcode_types: list[DictionaryOption]
     unit_types: list[DictionaryOption]
     dimensions: list[DictionaryOption]
@@ -317,6 +328,8 @@ class ProductExtra(BaseModel):
     put_by_fifo: bool
     try_put_in_picking_sector: bool
     merge_dif_alt_qty: bool
+    receipt_reserve_reason_id: int | None
+    qty_per_order_label: float | None
 
 
 class ProductFormula(BaseModel):
@@ -351,6 +364,27 @@ class ProductLSRow(BaseModel):
     replenishment_qty: float | None
     replenishment_unit: str | None
     replenishment_unit_id: int | None
+    default_lu_id: int | None
+    default_lu: str | None
+
+
+class ProductStoreSysRow(BaseModel):
+    """«Приоритет типов ячеек»: LV_ProductStoreSys, приоритет = порядок строк."""
+
+    id: int
+    storage_system_id: int | None
+    storage_system: str | None
+    priority: int | None
+
+
+class ProductRetainRow(BaseModel):
+    """«Значения атрибутов для блокировки товарного запаса»: LV_ProdStockAttrValRetain."""
+
+    id: int
+    attribute_id: int | None
+    attribute: str | None
+    code: str | None
+    value: str | None
 
 
 class ProductUnitRow(BaseModel):
@@ -429,9 +463,13 @@ class ProductSubstituteRow(BaseModel):
 
 
 class ProductSaveLSRow(BaseModel):
-    """Строка вкладки «Дополнительно» (складской комплекс) при сохранении."""
+    """Строка вкладки «Дополнительно» (складской комплекс) при сохранении.
 
-    id: int = Field(ge=1)
+    id=None допустим только при создании: строки комплексов задаёт сервер,
+    при создании значения берутся из тела по logistic_site_id.
+    """
+
+    id: int | None = Field(default=None, ge=1)
     logistic_site_id: int | None = Field(default=None, ge=1)
     track_serial: bool = False
     sn_top_pack: bool = False
@@ -443,6 +481,23 @@ class ProductSaveLSRow(BaseModel):
     po_lead_time: int | None = None
     replenishment_qty: float | None = None
     replenishment_unit_id: int | None = Field(default=None, ge=1)
+    default_lu_id: int | None = Field(default=None, ge=1)
+
+
+class ProductSaveStoreSysRow(BaseModel):
+    """Строка «Приоритет типов ячеек»; id <= 0 — новая, приоритет = порядок."""
+
+    id: int | None = None
+    storage_system_id: int | None = Field(default=None, ge=1)
+
+
+class ProductSaveRetainRow(BaseModel):
+    """Строка «Значения атрибутов для блокировки ТЗ»; id <= 0 — новая."""
+
+    id: int | None = None
+    attribute_id: int | None = Field(default=None, ge=1)
+    code: str | None = Field(default=None, max_length=10)
+    value: str | None = Field(default=None, max_length=64)
 
 
 class ProductSaveAttributeRow(BaseModel):
@@ -512,12 +567,16 @@ class ProductSaveRequest(BaseModel):
     put_by_fifo: bool = False
     try_put_in_picking_sector: bool = False
     merge_dif_alt_qty: bool = False
+    receipt_reserve_reason_id: int | None = Field(default=None, ge=1)
+    qty_per_order_label: float | None = Field(default=None, ge=0, le=999999999999999.999)
     lot_formula: str | None = Field(default=None, max_length=128)
     lot_last_seq_ref_val: str | None = Field(default=None, max_length=64)
     validation: str | None = Field(default=None, max_length=4000)
     use_local_validation: bool = False
     owners: list[Annotated[int, Field(ge=1)]] = Field(default_factory=list)
     ls_rows: list[ProductSaveLSRow] = Field(default_factory=list)
+    store_sys_rows: list[ProductSaveStoreSysRow] = Field(default_factory=list)
+    retain_rows: list[ProductSaveRetainRow] = Field(default_factory=list)
     attributes: list[ProductSaveAttributeRow] = Field(default_factory=list)
     stock_attributes: list[ProductSaveStockAttributeRow] = Field(default_factory=list)
     barcodes: list[ProductSaveBarcodeRow] = Field(default_factory=list)
@@ -526,9 +585,10 @@ class ProductSaveRequest(BaseModel):
 class ProductCreateRequest(ProductSaveRequest):
     """Создание товара: к полям сохранения добавляется обязательный код товара.
 
-    Строки складских комплексов сервер создаёт сам — по одной на каждый
-    комплекс; `ls_rows` из тела не используются. Единицы измерения создаются
-    отдельными запросами /products/{id}/units (форма 013).
+    Строки складских комплексов создаются по одной на каждый COM_LogisticSite;
+    значения строк из `ls_rows` (включая подразделение) применяются по
+    logistic_site_id, остальные комплексы получают нулевые значения.
+    Единицы измерения создаются отдельными запросами /products/{id}/units (013).
     """
 
     primary_code: str = Field(min_length=1, max_length=40)
@@ -546,6 +606,8 @@ class ProductDetailResponse(BaseModel):
     validation: ProductValidation
     owners: list[ProductOwnerRow]
     ls_rows: list[ProductLSRow]
+    store_sys_rows: list[ProductStoreSysRow]
+    retain_rows: list[ProductRetainRow]
     units: list[ProductUnitRow]
     attributes: list[ProductAttributeRow]
     stock_attributes: list[ProductStockAttributeRow]

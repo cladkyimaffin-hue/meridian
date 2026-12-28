@@ -734,11 +734,17 @@ class _SaveCursor:
             return (1,)
         if "FROM dbo.COM_LogisticUnit WHERE lou_ID" in self.last_sql:
             return (2,)
+        if "FROM dbo.COM_LogisticSite WHERE los_ID" in self.last_sql:
+            return (1,)
+        if "SELECT pls_LogisticSiteID FROM dbo.LV_ProductLS" in self.last_sql:
+            return (2,)
         return None
 
     def fetchall(self):
         if "FROM dbo.COM_LogisticSite" in self.last_sql:
             return [(2,)]
+        if "FROM dbo.LV_ProductLS WHERE pls_ProductID" in self.last_sql:
+            return [(7,)]
         if "FROM dbo.LV_StorageSystems" in self.last_sql:
             return [(1,), (2,)]
         if "FROM dbo.LV_StockAttributes" in self.last_sql:
@@ -1288,8 +1294,8 @@ def test_save_product_writes_extra_tab_fields_and_tables():
         qty_per_order_label=2.5,
         ls_rows=[ProductSaveLSRow(id=7, logistic_site_id=2, default_lu_id=7)],
         store_sys_rows=[
-            ProductSaveStoreSysRow(storage_system_id=1),
-            ProductSaveStoreSysRow(id=9, storage_system_id=2),
+            ProductSaveStoreSysRow(storage_system_id=1, priority=3),
+            ProductSaveStoreSysRow(id=9, storage_system_id=2, priority=2),
         ],
         retain_rows=[ProductSaveRetainRow(attribute_id=1, code="01", value="X")],
     )
@@ -1306,7 +1312,7 @@ def test_save_product_writes_extra_tab_fields_and_tables():
         params for sql, params in conn.cur.statements
         if sql.startswith("INSERT INTO dbo.LV_ProductStoreSys")
     )
-    assert store_insert[2:4] == (1, 1)  # тип ячейки и приоритет = порядок
+    assert store_insert[2:4] == (1, 3)  # тип ячейки и «Приоритеты» из payload
     store_update = next(
         params for sql, params in conn.cur.statements
         if sql.startswith("UPDATE dbo.LV_ProductStoreSys")
@@ -1359,6 +1365,62 @@ def test_save_product_rejects_department_of_other_site():
     assert conn.rolled_back is True
 
 
+def test_save_product_inserts_and_deletes_ls_rows():
+    """*-строка комплексов: INSERT новой строки и DELETE убранной (2026-12-28)."""
+    from app.repositories.products_repo import save_product
+    from app.schemas.products import ProductSaveLSRow, ProductSaveRequest
+
+    conn = _SaveConn((0,))
+    payload = ProductSaveRequest(
+        ls_rows=[ProductSaveLSRow(logistic_site_id=2, default_lu_id=7)],
+    )
+    assert save_product(conn, 5, payload) is True
+    sql_text = " ".join(sql for sql, _ in conn.cur.statements)
+    assert "INSERT INTO dbo.LV_ProductLS" in sql_text
+    assert "DELETE FROM dbo.LV_ProductLS WHERE pls_ID = ?" in sql_text
+    ls_insert = next(
+        params for sql, params in conn.cur.statements
+        if sql.startswith("INSERT INTO dbo.LV_ProductLS")
+    )
+    assert ls_insert[2] == 2 and ls_insert[13] == 7
+
+
+def test_save_product_rejects_duplicate_site():
+    from app.repositories.products_repo import ProductSaveConflict, save_product
+    from app.schemas.products import ProductSaveLSRow, ProductSaveRequest
+
+    conn = _SaveConn((0,))
+    with pytest.raises(ProductSaveConflict):
+        save_product(
+            conn,
+            5,
+            ProductSaveRequest(
+                ls_rows=[
+                    ProductSaveLSRow(id=7, logistic_site_id=2),
+                    ProductSaveLSRow(logistic_site_id=2),
+                ]
+            ),
+        )
+    assert conn.rolled_back is True
+
+
+def test_save_product_rejects_ls_delete_with_stock():
+    from app.repositories.products_repo import ProductSaveConflict, save_product
+    from app.schemas.products import ProductSaveRequest
+
+    class _StockCursor(_SaveCursor):
+        def fetchone(self):
+            if "FROM dbo.LV_Stock WHERE stk_ProductID" in self.last_sql:
+                return (1,)
+            return super().fetchone()
+
+    conn = _SaveConn((0,))
+    conn.cur = _StockCursor((0,))
+    with pytest.raises(ProductSaveConflict):
+        save_product(conn, 5, ProductSaveRequest(ls_rows=[]))
+    assert conn.rolled_back is True
+
+
 def test_create_product_writes_extra_tab_rows():
     from app.repositories.products_repo import create_product
     from app.schemas.products import (
@@ -1372,7 +1434,7 @@ def test_create_product_writes_extra_tab_rows():
     payload = ProductCreateRequest(
         primary_code="PWEXTRA01",
         ls_rows=[ProductSaveLSRow(logistic_site_id=2, default_lu_id=7, safety_stock=5)],
-        store_sys_rows=[ProductSaveStoreSysRow(storage_system_id=2)],
+        store_sys_rows=[ProductSaveStoreSysRow(storage_system_id=2, priority=4)],
         retain_rows=[ProductSaveRetainRow(attribute_id=3, code="02", value="Y")],
     )
     new_id = create_product(conn, payload)
@@ -1386,7 +1448,7 @@ def test_create_product_writes_extra_tab_rows():
         params for sql, params in conn.cur.statements
         if sql.startswith("INSERT INTO dbo.LV_ProductStoreSys")
     )
-    assert store_insert[2:4] == (2, 1)
+    assert store_insert[2:4] == (2, 4)
     retain_insert = next(
         params for sql, params in conn.cur.statements
         if sql.startswith("INSERT INTO dbo.LV_ProdStockAttrValRetain")

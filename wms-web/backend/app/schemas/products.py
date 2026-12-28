@@ -485,10 +485,11 @@ class ProductSaveLSRow(BaseModel):
 
 
 class ProductSaveStoreSysRow(BaseModel):
-    """Строка «Приоритет типов ячеек»; id <= 0 — новая, приоритет = порядок."""
+    """Строка «Приоритет типов ячеек»; id <= 0 — новая; priority — колонка «Приоритеты»."""
 
     id: int | None = None
     storage_system_id: int | None = Field(default=None, ge=1)
+    priority: int | None = Field(default=None, ge=0, le=2147483647)
 
 
 class ProductSaveRetainRow(BaseModel):

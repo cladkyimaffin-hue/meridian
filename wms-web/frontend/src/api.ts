@@ -371,6 +371,7 @@ export interface ProductRetainRow {
 export interface ProductSaveStoreSysRow {
   id: number | null;
   storage_system_id: number | null;
+  priority: number | null;
 }
 
 export interface ProductSaveRetainRow {

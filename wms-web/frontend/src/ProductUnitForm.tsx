@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   createProductUnit,
   fetchProductUnit,
@@ -86,6 +86,8 @@ export default function ProductUnitForm({
   unitId,
   units,
   dictionaries,
+  ensureProductId,
+  onNavigate,
   onClose,
   onSaved,
 }: {
@@ -93,6 +95,8 @@ export default function ProductUnitForm({
   unitId: number;
   units: ProductUnitRow[];
   dictionaries: ProductDictionaries;
+  ensureProductId: () => Promise<number>;
+  onNavigate: (unitId: number) => void;
   onClose: () => void;
   onSaved: (notice: string) => void;
 }) {
@@ -104,6 +108,19 @@ export default function ProductUnitForm({
   const [dirty, setDirty] = useState(false);
   const [hierSel, setHierSel] = useState<number | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [exitMenu, setExitMenu] = useState(false);
+  const exitRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!exitMenu) return;
+    function onDocMouseDown(event: MouseEvent) {
+      if (exitRef.current && !exitRef.current.contains(event.target as Node)) {
+        setExitMenu(false);
+      }
+    }
+    document.addEventListener("mousedown", onDocMouseDown);
+    return () => document.removeEventListener("mousedown", onDocMouseDown);
+  }, [exitMenu]);
 
   useEffect(() => {
     let cancelled = false;
@@ -251,12 +268,34 @@ export default function ProductUnitForm({
         await saveProductUnit(productId, unitId, payload);
         onSaved("Единица сохранена");
       } else {
-        await createProductUnit(productId, payload);
-        onSaved("Единица создана");
+        // На несохранённом товаре окно открыто сразу (как в оригинале):
+        // сначала создаётся товар, затем его единица.
+        let targetProductId = productId;
+        let productCreated = false;
+        if (targetProductId <= 0) {
+          try {
+            targetProductId = await ensureProductId();
+            productCreated = true;
+          } catch (err) {
+            setNotice(errorText(err, "Не удалось создать товар"));
+            return;
+          }
+        }
+        await createProductUnit(targetProductId, payload);
+        onSaved(productCreated ? "Товар создан, единица добавлена" : "Единица создана");
       }
     } catch (err) {
       setNotice(errorText(err, "Не удалось сохранить единицу товара"));
     }
+  }
+
+  const unitIndex = units.findIndex((unit) => unit.id === unitId);
+  const canNavigate = unitId > 0 && unitIndex >= 0 && units.length > 1;
+
+  function navigateTo(index: number) {
+    if (!canNavigate || index < 0 || index >= units.length || index === unitIndex) return;
+    if (dirty && !window.confirm("Закрыть форму без сохранения?")) return;
+    onNavigate(units[index].id);
   }
 
   function handleReset() {
@@ -288,14 +327,14 @@ export default function ProductUnitForm({
               label="Единица"
               value={general.unit_id}
               options={dictionaries.units}
-              width={220}
+              width={170}
               onChange={(value) => updateGeneral("unit_id", value)}
             />
             <SelectField
-              label="Способ использования единицы"
+              label="Способ использования единицы измерения"
               value={general.use_level_id}
               options={dictionaries.unit_use_levels}
-              width={260}
+              width={170}
               onChange={(value) => updateGeneral("use_level_id", value)}
             />
             <Flag
@@ -317,39 +356,14 @@ export default function ProductUnitForm({
                 label="Тип складской операции"
                 value={general.record_in_trans_type_id}
                 options={dictionaries.transaction_types}
-                width={260}
+                width={170}
                 disabled={!general.record_per_unit}
                 hint="Доступно только при признаке «Ввести на единицу» (013)"
                 onChange={(value) => updateGeneral("record_in_trans_type_id", value)}
               />
             </fieldset>
-            <fieldset className="pc-group pu-group">
-              <legend className="pc-group__title">
-                <Flag
-                  label="Единица хранения"
-                  checked={pack.container}
-                  onChange={(checked) => updatePack("container", checked)}
-                />
-              </legend>
-              <Field
-                label="Номер SSCC"
-                value={pack.sscc_code}
-                width={140}
-                disabled={!pack.container}
-                hint="Доступно только при признаке «Единица хранения» (013)"
-                onChange={(value) => updatePack("sscc_code", toInteger(value))}
-              />
-              <Field
-                label="Коэффициент укладки"
-                value={pack.stowage_factor}
-                width={140}
-                disabled={!pack.container}
-                hint="Доступно только при признаке «Единица хранения» (013)"
-                onChange={(value) => updatePack("stowage_factor", toInteger(value))}
-              />
-            </fieldset>
           </div>
-          <div className="pu-general__right">
+          <fieldset className="pc-group pu-flags">
             <Flag
               label="Минимальная единица"
               checked={general.is_minimum}
@@ -390,10 +404,37 @@ export default function ProductUnitForm({
               checked={general.is_input}
               onChange={(checked) => updateGeneral("is_input", checked)}
             />
-          </div>
+          </fieldset>
         </div>
+        <fieldset className="pc-group pu-storage">
+          <legend className="pc-group__title">
+            <Flag
+              label="Единица хранения"
+              checked={pack.container}
+              onChange={(checked) => updatePack("container", checked)}
+            />
+          </legend>
+          <div className="pu-storage__row">
+            <Field
+              label="Номер SSCC"
+              value={pack.sscc_code}
+              width={150}
+              disabled={!pack.container}
+              hint="Доступно только при признаке «Единица хранения» (013)"
+              onChange={(value) => updatePack("sscc_code", toInteger(value))}
+            />
+            <Field
+              label="Коэффициент укладки"
+              value={pack.stowage_factor}
+              width={150}
+              disabled={!pack.container}
+              hint="Доступно только при признаке «Единица хранения» (013)"
+              onChange={(value) => updatePack("stowage_factor", toInteger(value))}
+            />
+          </div>
+        </fieldset>
         <div className="pu-hierarchy">
-          <div className="uc-conv__bar">Иерархия типов упаковки</div>
+          <div className="uc-conv__bar pu-hierarchy__bar" aria-hidden="true" />
           <div className="uc-conv__wrap pu-hierarchy__wrap">
             <table className="pc-table uc-conv__table" aria-label="Иерархия типов упаковки">
               <thead>
@@ -480,6 +521,14 @@ export default function ProductUnitForm({
                     </tr>
                   );
                 })}
+                {[0, 1].map((filler) => (
+                  <tr key={`filler-${filler}`} className="pc-table__filler" aria-hidden="true">
+                    <td className="pc-table__marker">&nbsp;</td>
+                    <td>&nbsp;</td>
+                    <td>&nbsp;</td>
+                    <td>&nbsp;</td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
@@ -657,10 +706,7 @@ export default function ProductUnitForm({
     }
   }
 
-  const title =
-    unitId > 0
-      ? `Единицы измерения - Управление : ${form?.general.unit ?? `#${unitId}`}`
-      : "Единицы измерения - Управление : новая";
+  const title = "Единицы измерения - Управление";
 
   return (
     <div className="lk-overlay">
@@ -700,10 +746,83 @@ export default function ProductUnitForm({
             <HelpIcon />
             <span>Помощь</span>
           </button>
-          <button type="button" className="ps-tool" onClick={handleClose}>
-            <ExitIcon />
-            <span>Выход</span>
-          </button>
+          <div className="pu-exit" ref={exitRef}>
+            <button type="button" className="ps-tool" onClick={handleClose}>
+              <ExitIcon />
+              <span>Выход</span>
+            </button>
+            <button
+              type="button"
+              className="ps-tool pu-exit__arrow"
+              aria-label="Варианты выхода"
+              aria-expanded={exitMenu}
+              onClick={() => setExitMenu((open) => !open)}
+            >
+              ▾
+            </button>
+            {exitMenu && (
+              <div className="pu-exit__menu" role="menu" aria-label="Варианты выхода">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setExitMenu(false);
+                    void handleSave();
+                  }}
+                >
+                  Сохранить и выйти
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setExitMenu(false);
+                    onClose();
+                  }}
+                >
+                  Выход без сохранения
+                </button>
+              </div>
+            )}
+          </div>
+          <div className="pu-nav" role="group" aria-label="Навигация по единицам товара">
+            <button
+              type="button"
+              className="ps-tool pu-nav__btn"
+              aria-label="Первая единица"
+              disabled={!canNavigate || unitIndex <= 0}
+              onClick={() => navigateTo(0)}
+            >
+              |◀
+            </button>
+            <button
+              type="button"
+              className="ps-tool pu-nav__btn"
+              aria-label="Предыдущая единица"
+              disabled={!canNavigate || unitIndex <= 0}
+              onClick={() => navigateTo(unitIndex - 1)}
+            >
+              ◀
+            </button>
+            <button
+              type="button"
+              className="ps-tool pu-nav__btn"
+              aria-label="Следующая единица"
+              disabled={!canNavigate || unitIndex >= units.length - 1}
+              onClick={() => navigateTo(unitIndex + 1)}
+            >
+              ▶
+            </button>
+            <button
+              type="button"
+              className="ps-tool pu-nav__btn"
+              aria-label="Последняя единица"
+              disabled={!canNavigate || unitIndex >= units.length - 1}
+              onClick={() => navigateTo(units.length - 1)}
+            >
+              ▶|
+            </button>
+          </div>
         </div>
         <ToastStack>
           {notice && <Toast text={notice} onClose={() => setNotice(null)} />}

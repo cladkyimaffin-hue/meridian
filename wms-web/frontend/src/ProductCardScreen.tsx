@@ -671,6 +671,24 @@ export default function ProductCardScreen({
     }
   }
 
+  // Окно 013 открывается и на несохранённом товаре (как в оригинале 012):
+  // сохранение единицы сначала создаёт товар, затем единицу товара.
+  async function ensureProductForUnit(): Promise<number> {
+    if (!detail) throw new Error("Карточка товара не загружена");
+    if (detail.general.prd_id > 0) return detail.general.prd_id;
+    const code = (detail.general.primary_code ?? "").trim();
+    if (!code) throw new Error("Укажите код товара — без него создание невозможно");
+    const created = await createProduct({
+      ...payloadFrom(detail),
+      primary_code: code,
+      template_id: detail.general.template_id,
+    });
+    setDetail(created);
+    setCreatedId(created.general.prd_id);
+    setDirty(false);
+    return created.general.prd_id;
+  }
+
   async function handleDelete() {
     if (!detail) return;
     if (detail.general.prd_id <= 0) {
@@ -1358,10 +1376,6 @@ export default function ProductCardScreen({
 
   function openUnitForm(unitId: number) {
     if (!detail) return;
-    if (detail.general.prd_id <= 0) {
-      setNotice("Сначала сохраните товар — единицы добавляются к существующему товару");
-      return;
-    }
     setUnitDialog(unitId);
   }
 
@@ -2384,6 +2398,8 @@ export default function ProductCardScreen({
           unitId={unitDialog}
           units={detail.units}
           dictionaries={dictionaries}
+          ensureProductId={ensureProductForUnit}
+          onNavigate={(id) => setUnitDialog(id)}
           onClose={() => setUnitDialog(null)}
           onSaved={handleUnitSaved}
         />

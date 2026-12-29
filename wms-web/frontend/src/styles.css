@@ -3135,10 +3135,12 @@ body.ps-resizing {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  background: #f0f0f0;
 }
 
 .pc-units__grid {
-  flex: 1;
+  flex: 0 1 auto;
+  min-height: 0;
   max-height: none;
 }
 
@@ -3148,6 +3150,7 @@ body.ps-resizing {
 
 .pc-units__conv-bar {
   border-top: 0;
+  margin-top: 6px;
 }
 
 .pc-units__conv {

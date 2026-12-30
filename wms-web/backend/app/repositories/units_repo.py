@@ -167,22 +167,48 @@ def list_unit_dictionaries(conn) -> dict:
         }
         product_attributes.append(entry)
         by_id[attr_id] = entry
-    for attr_id, code, value in cur.execute(
-        "SELECT pal.pal_AttributeID, pal.pal_Code, alv.all_Value "
+    rows = cur.execute(
+        "SELECT pal.pal_ID, pal.pal_AttributeID, pal.pal_Code, alv.all_Value, "
+        "pal.pal_ParentListID "
         "FROM dbo.LV_ProductAttributeList pal "
         "LEFT JOIN dbo.LV_AttributeListValue alv "
         "ON alv.all_PrdAttrListID = pal.pal_ID AND alv.all_LanguageID = 4 "
         "ORDER BY pal.pal_AttributeID, pal.pal_ID"
+    ).fetchall()
+    # pal_ParentListID ссылается на pal_ID значения другого атрибута: так
+    # «Размер» вложен под значения «Типа размера» (эталон вендора, 2026-12-26).
+    parent_of: dict[int, tuple[int, str]] = {}
+    for list_id, parent_attr_id, parent_code in cur.execute(
+        "SELECT pal_ID, pal_AttributeID, pal_Code FROM dbo.LV_ProductAttributeList"
     ).fetchall():
+        parent_text = (parent_code or "").strip()
+        if parent_text:
+            parent_of[list_id] = (parent_attr_id, parent_text)
+    for list_id, attr_id, code, value, parent_list_id in rows:
         entry = by_id.get(attr_id)
         if entry is None:
             continue
         code_text = (code or "").strip()
         if not code_text:
             continue
-        entry["options"].append(
-            {"value": code_text, "label": format_label(code_text, value) or code_text}
-        )
+        option = {"value": code_text, "label": format_label(code_text, value) or code_text}
+        parent = parent_of.get(parent_list_id) if parent_list_id else None
+        if parent is not None and parent[0] != attr_id:
+            option["parent_attribute_id"] = parent[0]
+            option["parent_value"] = parent[1]
+        entry["options"].append(option)
+
+    bond_products = []
+    for prd_id, code, description in cur.execute(
+        "SELECT p.prd_ID, p.prd_PrimaryCode, pl.prdl_Description "
+        "FROM dbo.LV_Product p "
+        "LEFT JOIN dbo.LV_ProductLang pl "
+        "ON pl.prdl_ProductID = p.prd_ID AND pl.prdl_LanguageID = 4 "
+        "WHERE ISNULL(p.prd_BondLED, 0) <> 0 "
+        "ORDER BY p.prd_ID"
+    ).fetchall():
+        label = format_label(code, description) or f"#{prd_id}"
+        bond_products.append({"id": prd_id, "label": label})
 
     return {
         "unit_types": unit_types,
@@ -194,6 +220,7 @@ def list_unit_dictionaries(conn) -> dict:
         "weight_units": weight_units,
         "units": units,
         "product_attributes": product_attributes,
+        "bond_products": bond_products,
     }
 
 
@@ -236,7 +263,9 @@ def get_unit(conn, unt_id: int) -> dict | None:
         "sdp_WeightUnitID, sdp_MaxWeight, sdp_PackingVolume, sdp_PackingHeight, "
         "sdp_PackingHeightMargin, sdp_SSCCCode, sdp_EmptyDimensionsLED, sdp_ContainerLED, "
         "sdp_SingleContentLED, sdp_RetainEmptyLED, sdp_MixedLED, sdp_PackingPackTypeLED, "
-        "sdp_MultipleBillingPacksLED, sdp_TransportContainerLED, sdp_SingleItemLED "
+        "sdp_MultipleBillingPacksLED, sdp_TransportContainerLED, sdp_SingleItemLED, "
+        "sdp_WeightDeviation, sdp_WDevPercentLED, sdp_BondItemID, "
+        "sdp_KeepEmptyBondInLocLED, sdp_SingleAttrPerItem "
         "FROM dbo.LV_StandardPackType WHERE sdp_UnitID = ? ORDER BY sdp_ID",
         unt_id,
     ).fetchone()
@@ -266,6 +295,11 @@ def get_unit(conn, unt_id: int) -> dict | None:
             "multiple_billing_packs": _flag(pack[21]),
             "transport_container": _flag(pack[22]),
             "single_item": _flag(pack[23]),
+            "weight_deviation": pack[24],
+            "wdev_percent": _flag(pack[25]),
+            "bond_item_id": pack[26],
+            "keep_empty_bond_in_loc": _flag(pack[27]),
+            "single_attr_per_item": _text(pack[28]),
         }
 
     attributes = [
@@ -361,6 +395,11 @@ _PACK_EDIT_COLUMNS = (
     "sdp_MultipleBillingPacksLED",
     "sdp_TransportContainerLED",
     "sdp_SingleItemLED",
+    "sdp_WeightDeviation",
+    "sdp_WDevPercentLED",
+    "sdp_BondItemID",
+    "sdp_KeepEmptyBondInLocLED",
+    "sdp_SingleAttrPerItem",
 )
 
 
@@ -405,6 +444,11 @@ def _pack_edit_values(pack) -> tuple:
         _bit(pack.multiple_billing_packs and pack.packing_pack_type),
         _bit(pack.transport_container),
         _bit(pack.single_item and pack.container),
+        pack.weight_deviation,
+        _bit(pack.wdev_percent),
+        pack.bond_item_id,
+        _bit(pack.keep_empty_bond_in_loc),
+        (pack.single_attr_per_item or "").strip() or None,
     )
 
 
@@ -445,6 +489,15 @@ def _check_unit_lookups(cur, unt_id: int | None, data) -> None:
             "SELECT 1 FROM dbo.LV_Unit WHERE unt_ID = ?", ref_id
         ).fetchone() is None:
             raise ProductSaveConflict("Выбранная базовая единица отсутствует в справочнике")
+    bond_item_id = data.pack_type.bond_item_id
+    if bond_item_id is not None:
+        bond = cur.execute(
+            "SELECT prd_BondLED FROM dbo.LV_Product WHERE prd_ID = ?", bond_item_id
+        ).fetchone()
+        if bond is None or not _flag(bond[0]):
+            raise ProductSaveConflict(
+                "Выбранный возвращаемый товар отсутствует в справочнике возвращаемых товаров"
+            )
 
 
 def _sync_base_unit(cur, unt_id: int, data, old_dimension_id: int | None, was_base: bool) -> None:
@@ -498,9 +551,54 @@ def _write_unit_lang(cur, unt_id: int, data, domain_id: int) -> None:
         )
 
 
+def _pack_has_data(pack) -> bool:
+    """Заполнен ли хотя бы один параметр типа упаковки (кроме габаритов)."""
+    for name in (
+        "base_pack_type_id",
+        "geometry_id",
+        "length",
+        "width",
+        "height",
+        "length_unit_id",
+        "volume",
+        "volume_unit_id",
+        "dead_weight",
+        "weight_unit_id",
+        "max_weight",
+        "packing_volume",
+        "packing_height",
+        "packing_height_margin",
+        "weight_deviation",
+        "bond_item_id",
+    ):
+        if getattr(pack, name) is not None:
+            return True
+    if pack.container and pack.sscc_code is not None:
+        return True
+    if (pack.single_attr_per_item or "").strip():
+        return True
+    return any(
+        getattr(pack, name)
+        for name in (
+            "empty_dimensions",
+            "container",
+            "single_content",
+            "retain_empty",
+            "mixed",
+            "packing_pack_type",
+            "multiple_billing_packs",
+            "transport_container",
+            "single_item",
+            "wdev_percent",
+            "keep_empty_bond_in_loc",
+        )
+    )
+
+
 def _write_unit_pack(cur, unt_id: int, pack, has_attributes: bool, domain_id: int) -> int | None:
-    """Строка типа упаковки создаётся только при заданном базовом типе упаковки
-    или атрибутах; существующая строка обновляется всегда (021)."""
+    """Строка типа упаковки создаётся только при заполненных параметрах
+    (базовый тип, флаги, числовые/текстовые поля) или атрибутах; существующая
+    строка обновляется всегда (021)."""
     values = _pack_edit_values(pack)
     row = cur.execute(
         "SELECT TOP 1 sdp_ID FROM dbo.LV_StandardPackType WHERE sdp_UnitID = ? "
@@ -508,7 +606,7 @@ def _write_unit_pack(cur, unt_id: int, pack, has_attributes: bool, domain_id: in
         unt_id,
     ).fetchone()
     if row is None:
-        if pack.base_pack_type_id is None and not has_attributes:
+        if not has_attributes and not _pack_has_data(pack):
             return None
         new_id = _next_id(cur, "LV_StandardPackType", "sdp_ID")
         cur.execute(

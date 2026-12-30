@@ -138,7 +138,9 @@ def test_unit_dictionaries_buckets_units_by_dimension():
                 (24, "E-PAL", "европаллета", 6, None, None, 0),
             ],
             "FROM dbo.LV_ProductAttributes pa": [(3, "COLOR", "Цвет")],
-            "FROM dbo.LV_ProductAttributeList pal": [(3, "RED", "красный")],
+            "FROM dbo.LV_ProductAttributeList pal": [(3, 3, "RED", "красный", None)],
+            "SELECT pal_ID, pal_AttributeID, pal_Code FROM dbo.LV_ProductAttributeList": [],
+            "FROM dbo.LV_Product p": [],
         }
     )
     data = list_unit_dictionaries(conn)
@@ -155,6 +157,42 @@ def test_unit_dictionaries_buckets_units_by_dimension():
     assert data["product_attributes"] == [
         {"id": 3, "label": "Цвет", "options": [{"value": "RED", "label": "RED - красный"}]}
     ]
+    assert data["bond_products"] == []
+
+
+def test_unit_dictionaries_attribute_parent_and_bond_products():
+    from app.repositories.units_repo import list_unit_dictionaries
+
+    conn = _DictConn(
+        {
+            "FROM dbo.LV_ProductAttributes pa": [
+                (8, "SIZE_TYPE", "Тип размера"),
+                (9, "SIZE", "Размер"),
+            ],
+            "FROM dbo.LV_ProductAttributeList pal": [
+                (10, 8, "CLOTHES", "Одежда", None),
+                (11, 9, "L", "Большой", 10),
+            ],
+            "SELECT pal_ID, pal_AttributeID, pal_Code FROM dbo.LV_ProductAttributeList": [
+                (10, 8, "CLOTHES"),
+                (11, 9, "L"),
+            ],
+            "FROM dbo.LV_Product p": [(501, "BOND", "Возвратный товар")],
+        }
+    )
+    data = list_unit_dictionaries(conn)
+    assert data["product_attributes"][0]["options"] == [
+        {"value": "CLOTHES", "label": "CLOTHES - Одежда"}
+    ]
+    assert data["product_attributes"][1]["options"] == [
+        {
+            "value": "L",
+            "label": "L - Большой",
+            "parent_attribute_id": 8,
+            "parent_value": "CLOTHES",
+        }
+    ]
+    assert data["bond_products"] == [{"id": 501, "label": "BOND - Возвратный товар"}]
 
 
 # --- Карточка ---
@@ -166,6 +204,7 @@ def test_get_unit_maps_three_tabs():
     pack = (
         1, 1, 1.2, 0.8, 0.15, 13, 0.144, 10, 25.0, 9,
         1000.0, None, None, None, None, 0, 1, 0, 1, 0, 0, 0, 0, 0,
+        2.5, 1, 501, 1, "LOT",
     )
     conn = _DictConn(
         {
@@ -195,6 +234,11 @@ def test_get_unit_maps_three_tabs():
     assert data["pack_type"]["container"] is True
     assert data["pack_type"]["retain_empty"] is True
     assert data["pack_type"]["single_item"] is False
+    assert data["pack_type"]["weight_deviation"] == 2.5
+    assert data["pack_type"]["wdev_percent"] is True
+    assert data["pack_type"]["bond_item_id"] == 501
+    assert data["pack_type"]["keep_empty_bond_in_loc"] is True
+    assert data["pack_type"]["single_attr_per_item"] == "LOT"
     assert data["attributes"] == [
         {"id": 5, "attribute_id": 3, "attribute": "Цвет", "value": "RED"}
     ]
@@ -359,6 +403,50 @@ def test_create_unit_pack_created_with_base_pack_type_and_gated_flags():
     assert pack_params[19] == 0  # single_content погашен без container
     assert pack_params[23] == 0  # multiple_billing погашен без packing_pack_type
     assert pack_params[-1] == 27
+
+
+def test_create_unit_persists_extended_pack_fields():
+    from app.repositories.units_repo import create_unit
+    from app.schemas.units import UnitPackType
+
+    conn = _DictConn(
+        _lookup_responses(**{"FROM dbo.LV_Product WHERE prd_ID": (1,)})
+    )
+    pack = UnitPackType(
+        weight_deviation=2.5,
+        wdev_percent=True,
+        bond_item_id=501,
+        keep_empty_bond_in_loc=True,
+        single_attr_per_item="  LOT  ",
+    )
+    create_unit(conn, _payload(pack_type=pack), 27)
+    pack_sql, pack_params = next(
+        (sql, params)
+        for sql, params in conn.cur.statements
+        if sql.startswith("INSERT INTO dbo.LV_StandardPackType")
+    )
+    assert "sdp_WeightDeviation" in pack_sql
+    assert pack_params[26] == 2.5
+    assert pack_params[27] == 1
+    assert pack_params[28] == 501
+    assert pack_params[29] == 1
+    assert pack_params[30] == "LOT"
+
+
+def test_create_unit_bond_product_must_be_returnable():
+    from app.repositories.products_repo import ProductSaveConflict
+    from app.repositories.units_repo import create_unit
+    from app.schemas.units import UnitPackType
+
+    for response in (None, (0,)):
+        conn = _DictConn(
+            _lookup_responses(**{"FROM dbo.LV_Product WHERE prd_ID": response})
+        )
+        with pytest.raises(ProductSaveConflict):
+            create_unit(
+                conn, _payload(pack_type=UnitPackType(bond_item_id=501)), 27
+            )
+        assert conn.rolled_back is True and conn.committed is False
 
 
 def test_create_unit_attributes_create_pack_row():
@@ -688,6 +776,22 @@ def test_unit_save_request_bounds():
         UnitPackType(length=1e14)
     with pytest.raises(ValidationError):
         UnitPackType(dead_weight=-1)
+    with pytest.raises(ValidationError):
+        UnitPackType(weight_deviation=-1)
+    with pytest.raises(ValidationError):
+        UnitPackType(weight_deviation=1e13)
+    with pytest.raises(ValidationError):
+        UnitPackType(bond_item_id=0)
+    with pytest.raises(ValidationError):
+        UnitPackType(single_attr_per_item="X" * 513)
+    extended = UnitPackType(
+        weight_deviation=0,
+        wdev_percent=True,
+        bond_item_id=1,
+        keep_empty_bond_in_loc=True,
+        single_attr_per_item="X" * 512,
+    )
+    assert extended.keep_empty_bond_in_loc is True
     with pytest.raises(ValidationError):
         UnitAttributeSaveRow(attribute_id=0, value="x")
     with pytest.raises(ValidationError):

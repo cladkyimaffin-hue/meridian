@@ -56,6 +56,7 @@ class UnitDictionaries(BaseModel):
     weight_units: list[UnitMeasureOption]
     units: list[UnitMeasureOption]
     product_attributes: list[ProductAttributeDictionary]
+    bond_products: list[DictionaryOption]
 
 
 class UnitGeneral(BaseModel):
@@ -108,6 +109,11 @@ class UnitPackType(BaseModel):
     packing_volume: float | None = Field(default=None, ge=0, le=_PACK_19_6)
     packing_height: float | None = Field(default=None, ge=0, le=_PACK_19_6)
     packing_height_margin: float | None = Field(default=None, ge=0, le=_PACK_19_6)
+    weight_deviation: float | None = Field(default=None, ge=0, le=_QTY_18_6)
+    wdev_percent: bool = False
+    bond_item_id: int | None = Field(default=None, ge=1)
+    keep_empty_bond_in_loc: bool = False
+    single_attr_per_item: str | None = Field(default=None, max_length=512)
     sscc_code: int | None = None
     empty_dimensions: bool = False
     container: bool = False

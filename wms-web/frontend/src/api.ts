@@ -1031,6 +1031,7 @@ export interface UnitDictionaries {
   weight_units: UnitMeasureOption[];
   units: UnitMeasureOption[];
   product_attributes: ProductAttributeDictionary[];
+  bond_products: DictionaryOption[];
 }
 
 export interface UnitGeneral {
@@ -1062,6 +1063,11 @@ export interface UnitPackType {
   packing_volume: number | null;
   packing_height: number | null;
   packing_height_margin: number | null;
+  weight_deviation: number | null;
+  wdev_percent: boolean;
+  bond_item_id: number | null;
+  keep_empty_bond_in_loc: boolean;
+  single_attr_per_item: string | null;
   sscc_code: number | null;
   empty_dimensions: boolean;
   container: boolean;

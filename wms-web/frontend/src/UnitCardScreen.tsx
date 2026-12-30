@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   createUnit,
   deleteUnit,
@@ -53,6 +53,11 @@ function emptyPack(): UnitPackType {
     packing_volume: null,
     packing_height: null,
     packing_height_margin: null,
+    weight_deviation: null,
+    wdev_percent: false,
+    bond_item_id: null,
+    keep_empty_bond_in_loc: false,
+    single_attr_per_item: null,
     sscc_code: null,
     empty_dimensions: false,
     container: false,
@@ -166,6 +171,8 @@ export default function UnitCardScreen({
   const [noChangesAsk, setNoChangesAsk] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [dirtyNotice, setDirtyNotice] = useState(false);
+  const [activeAttrKey, setActiveAttrKey] = useState<number | null>(null);
+  const nextAttrKeyRef = useRef(-1);
 
   useEffect(() => {
     setDirtyNotice(dirty);
@@ -233,27 +240,19 @@ export default function UnitCardScreen({
   }
 
   function addAttribute() {
-    const attribute = dictionaries?.product_attributes[0];
-    if (!attribute) {
-      setNotice("Справочник атрибутов пуст");
-      return;
-    }
+    const id = nextAttrKeyRef.current--;
     setDetail((current) =>
       current
         ? {
             ...current,
             attributes: [
               ...current.attributes,
-              {
-                id: -Date.now(),
-                attribute_id: attribute.id,
-                attribute: attribute.label,
-                value: null,
-              },
+              { id, attribute_id: null, attribute: null, value: "" },
             ],
           }
         : current,
     );
+    setActiveAttrKey(id);
     setDirty(true);
   }
 
@@ -262,11 +261,15 @@ export default function UnitCardScreen({
     updateAttribute(index, {
       attribute_id: attributeId,
       attribute: attribute?.label ?? null,
-      value: null,
+      value: "",
     });
   }
 
   function removeAttribute(index: number) {
+    const removed = detail?.attributes[index];
+    if (removed) {
+      setActiveAttrKey((current) => (current === removed.id ? null : current));
+    }
     setDetail((current) =>
       current
         ? { ...current, attributes: current.attributes.filter((_, rowIndex) => rowIndex !== index) }
@@ -471,11 +474,6 @@ export default function UnitCardScreen({
             onChange={(checked) => updateGeneral("is_base", checked)}
             hint="Базовая единица размерности (unt_DefaultLED + dim_BaseUnitID)"
           />
-          <Flag
-            label="Нестандартная тара"
-            checked={g.variable_dead_weight}
-            onChange={(checked) => updateGeneral("variable_dead_weight", checked)}
-          />
         </div>
         </div>
         <div className="uc-conv">
@@ -592,28 +590,11 @@ export default function UnitCardScreen({
   function renderPack() {
     if (!detail) return null;
     const p = detail.pack_type;
+    const g = detail.general;
+    const bondProducts = dictionaries?.bond_products ?? [];
     return (
-      <div>
-        <div className="pc-grid-3">
-          <SelectField
-            label="Базовый тип упаковки"
-            value={p.base_pack_type_id}
-            options={dictionaries?.base_pack_types ?? []}
-            onChange={(value) => updatePack({ base_pack_type_id: value })}
-          />
-          <SelectField
-            label="Форма"
-            value={p.geometry_id}
-            options={dictionaries?.geometries ?? []}
-            onChange={(value) => updatePack({ geometry_id: value })}
-            hint="Смена формы обнуляет габариты и объем"
-          />
-          <SelectField
-            label="Единица длины"
-            value={p.length_unit_id}
-            options={measureOptions(dictionaries?.length_units ?? [])}
-            onChange={(value) => updatePack({ length_unit_id: value })}
-          />
+      <div className="pc-tab-body uc-pack">
+        <div className="uc-pack__top">
           <Field
             label="Длина"
             value={p.length}
@@ -623,6 +604,7 @@ export default function UnitCardScreen({
             label="Ширина"
             value={p.width}
             onChange={(value) => updatePack({ width: toNumber(value) })}
+            width={95}
             hint="Для цилиндрической формы — диаметр"
           />
           <Field
@@ -630,113 +612,231 @@ export default function UnitCardScreen({
             value={p.height}
             onChange={(value) => updatePack({ height: toNumber(value) })}
           />
+          <SelectField
+            label="Единица"
+            value={p.length_unit_id}
+            options={measureOptions(dictionaries?.length_units ?? [])}
+            onChange={(value) => updatePack({ length_unit_id: value })}
+            hint="Единица длины"
+          />
           <Field
-            label="Объем (вычисляется)"
+            label="Объем"
             value={p.volume}
             onChange={() => undefined}
             readOnly
-            hint="Из габаритов и формы: Д×Ш×В или π×(Ш/2)²×В"
+            hint="Вычисляется из габаритов и формы: Д×Ш×В или π×(Ш/2)²×В"
           />
           <SelectField
-            label="Единица объема"
+            label="Единица"
             value={p.volume_unit_id}
             options={measureOptions(dictionaries?.volume_units ?? [])}
             onChange={(value) => updatePack({ volume_unit_id: value })}
+            hint="Единица объема"
           />
-          <SelectField
-            label="Единица веса"
-            value={p.weight_unit_id}
-            options={measureOptions(dictionaries?.weight_units ?? [])}
-            onChange={(value) => updatePack({ weight_unit_id: value })}
-          />
+          <div className="uc-pack__base-pack">
+            <SelectField
+              label="Базовый тип упаковки"
+              value={p.base_pack_type_id}
+              options={dictionaries?.base_pack_types ?? []}
+              onChange={(value) => updatePack({ base_pack_type_id: value })}
+            />
+          </div>
           <Field
             label="Вес упаковки"
             value={p.dead_weight}
             onChange={(value) => updatePack({ dead_weight: toNumber(value) })}
           />
-          <Field
-            label="Максимальный вес"
-            value={p.max_weight}
-            onChange={(value) => updatePack({ max_weight: toNumber(value) })}
+          <SelectField
+            label="Единица"
+            value={p.weight_unit_id}
+            options={measureOptions(dictionaries?.weight_units ?? [])}
+            onChange={(value) => updatePack({ weight_unit_id: value })}
+            hint="Единица веса"
           />
-          <Field
-            label="Объем упаковки"
-            value={p.packing_volume}
-            onChange={(value) => updatePack({ packing_volume: toNumber(value) })}
-          />
-          <Field
-            label="Высота упаковки"
-            value={p.packing_height}
-            onChange={(value) => updatePack({ packing_height: toNumber(value) })}
-          />
-          <Field
-            label="Диапазон высоты"
-            value={p.packing_height_margin}
-            onChange={(value) => updatePack({ packing_height_margin: toNumber(value) })}
-          />
-          <Field
-            label="Номер SSCC"
-            value={p.sscc_code}
-            onChange={(value) => updatePack({ sscc_code: toInteger(value) })}
-            disabled={!p.container}
-            hint="Доступно только при признаке «Единица хранения»"
-          />
+          <div className="uc-pack__empty-dims">
+            <Flag
+              label="Размеры пустой упаковки"
+              checked={p.empty_dimensions}
+              onChange={(checked) => updatePack({ empty_dimensions: checked })}
+            />
+          </div>
+          <div className="uc-pack__geometry">
+            <SelectField
+              label="Форма"
+              value={p.geometry_id}
+              options={dictionaries?.geometries ?? []}
+              onChange={(value) => updatePack({ geometry_id: value })}
+              hint="Смена формы обнуляет габариты и объем"
+            />
+          </div>
         </div>
-        <div className="pc-grid-3">
-          <Flag
-            label="Единица хранения"
-            checked={p.container}
-            onChange={(checked) => updatePack({ container: checked })}
-          />
-          <Flag
-            label="Размеры пустой упаковки"
-            checked={p.empty_dimensions}
-            onChange={(checked) => updatePack({ empty_dimensions: checked })}
-          />
-          <Flag
-            label="Единое содержимое"
-            checked={p.single_content}
-            onChange={(checked) => updatePack({ single_content: checked })}
-            disabled={!p.container}
-          />
-          <Flag
-            label="Не удалять пустой"
-            checked={p.retain_empty}
-            onChange={(checked) => updatePack({ retain_empty: checked })}
-            disabled={!p.container}
-          />
-          <Flag
-            label="Разрешить смешанное содержимое"
-            checked={p.mixed}
-            onChange={(checked) => updatePack({ mixed: checked })}
-          />
-          <Flag
-            label="Тип упаковки"
-            checked={p.packing_pack_type}
-            onChange={(checked) => updatePack({ packing_pack_type: checked })}
-          />
-          <Flag
-            label="Множество биллинговых упаковок"
-            checked={p.multiple_billing_packs}
-            onChange={(checked) => updatePack({ multiple_billing_packs: checked })}
-            disabled={!p.packing_pack_type}
-          />
-          <Flag
-            label="Транспортировочный контейнер"
-            checked={p.transport_container}
-            onChange={(checked) => updatePack({ transport_container: checked })}
-          />
-          <Flag
-            label="Хранение одного товара"
-            checked={p.single_item}
-            onChange={(checked) => updatePack({ single_item: checked })}
-            disabled={!p.container}
-          />
+
+        <div className="uc-pack__cols">
+          <div className="uc-pack__col uc-pack__col--left">
+            <div className="uc-pack__checks">
+              <Flag
+                label="Единица хранения"
+                checked={p.container}
+                onChange={(checked) => updatePack({ container: checked })}
+              />
+              <Flag
+                label="Единое содержимое"
+                checked={p.single_content}
+                onChange={(checked) => updatePack({ single_content: checked })}
+                disabled={!p.container}
+              />
+              <Flag
+                label="Не удалять пустой"
+                checked={p.retain_empty}
+                onChange={(checked) => updatePack({ retain_empty: checked })}
+                disabled={!p.container}
+              />
+              <Flag
+                label="Разрешить смешанное содержимое"
+                checked={p.mixed}
+                onChange={(checked) => updatePack({ mixed: checked })}
+              />
+              <Flag
+                label="Тип упаковки"
+                checked={p.packing_pack_type}
+                onChange={(checked) => updatePack({ packing_pack_type: checked })}
+              />
+              <Flag
+                label="Множество биллинговых упаковок"
+                checked={p.multiple_billing_packs}
+                onChange={(checked) => updatePack({ multiple_billing_packs: checked })}
+                disabled={!p.packing_pack_type}
+              />
+              <Flag
+                label="Транспортировочный контейнер"
+                checked={p.transport_container}
+                onChange={(checked) => updatePack({ transport_container: checked })}
+              />
+              <Flag
+                label="Хранение одного товара"
+                checked={p.single_item}
+                onChange={(checked) => updatePack({ single_item: checked })}
+                disabled={!p.container}
+              />
+              <Flag
+                label="Нестандартная тара"
+                checked={g.variable_dead_weight}
+                onChange={(checked) => updateGeneral("variable_dead_weight", checked)}
+              />
+            </div>
+            <div className="uc-pack__sscc">
+              <Field
+                label="Номер SSCC"
+                value={p.sscc_code}
+                onChange={(value) => updatePack({ sscc_code: toInteger(value) })}
+                width={218}
+                disabled={!p.container}
+                hint="Доступно только при признаке «Единица хранения»"
+              />
+            </div>
+            <label
+              className="uc-pack__single-attr"
+              title="Единый атрибут для товара (sdp_SingleAttrPerItem)"
+            >
+              <span className="visually-hidden">Единый атрибут для товара</span>
+              <input
+                className="ps-input"
+                aria-label="Единый атрибут для товара"
+                value={p.single_attr_per_item ?? ""}
+                maxLength={512}
+                onChange={(event) => updatePack({ single_attr_per_item: event.target.value })}
+              />
+            </label>
+          </div>
+
+          <div className="uc-pack__col uc-pack__col--right">
+            <div className="uc-pack__metrics">
+              <Field
+                label="Макс. Вес"
+                value={p.max_weight}
+                onChange={(value) => updatePack({ max_weight: toNumber(value) })}
+              />
+              <Field
+                label="Максимальный объем"
+                value={p.packing_volume}
+                onChange={(value) => updatePack({ packing_volume: toNumber(value) })}
+              />
+              <Field
+                label="Высота упаковки"
+                value={p.packing_height}
+                onChange={(value) => updatePack({ packing_height: toNumber(value) })}
+              />
+              <label
+                className="pc-field uc-pack__margin"
+                title="Диапазон отклонения высоты упаковки, %"
+              >
+                <span className="ps-label">Диапазон</span>
+                <span className="uc-pack__margin-box">
+                  <input
+                    className="ps-input"
+                    aria-label="Диапазон"
+                    inputMode="decimal"
+                    value={p.packing_height_margin ?? ""}
+                    onChange={(event) =>
+                      updatePack({ packing_height_margin: toNumber(event.target.value) })
+                    }
+                  />
+                  <span className="uc-pack__percent" aria-hidden="true">
+                    %
+                  </span>
+                </span>
+              </label>
+              <Field
+                label="Лимит колебания веса"
+                value={p.weight_deviation}
+                onChange={(value) => updatePack({ weight_deviation: toNumber(value) })}
+                hint="Допустимое отклонение веса (sdp_WeightDeviation)"
+              />
+              <label
+                className="ps-check pc-flag uc-pack__wdev-check"
+                title="Лимит колебания веса задан в процентах"
+              >
+                <input
+                  type="checkbox"
+                  checked={p.wdev_percent}
+                  onChange={(event) => updatePack({ wdev_percent: event.target.checked })}
+                />
+                <span>в %</span>
+              </label>
+            </div>
+            <label className="pc-field uc-pack__bond" title="Возвращаемый товар (sdp_BondItemID)">
+              <span className="ps-label">Возвращаемый</span>
+              <select
+                className="ps-input ps-select"
+                aria-label="Возвращаемый"
+                value={p.bond_item_id ?? ""}
+                onChange={(event) =>
+                  updatePack({
+                    bond_item_id: event.target.value ? Number(event.target.value) : null,
+                  })
+                }
+              >
+                <option value="" />
+                {bondProducts.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.label}
+                  </option>
+                ))}
+                {p.bond_item_id !== null &&
+                  !bondProducts.some((option) => option.id === p.bond_item_id) && (
+                    <option value={p.bond_item_id}>#{p.bond_item_id}</option>
+                  )}
+              </select>
+            </label>
+            <div className="uc-pack__monitor">
+              <Flag
+                label="Отслеживать пустую тару в ячейке"
+                checked={p.keep_empty_bond_in_loc}
+                onChange={(checked) => updatePack({ keep_empty_bond_in_loc: checked })}
+              />
+            </div>
+          </div>
         </div>
-        <p className="pc-hint">
-          Строка типа упаковки создаётся при заданном базовом типе упаковки или атрибутах;
-          SSCC и флаги содержимого доступны только для единицы хранения.
-        </p>
       </div>
     );
   }
@@ -745,97 +845,136 @@ export default function UnitCardScreen({
     if (!detail) return null;
     const attributes = dictionaries?.product_attributes ?? [];
     return (
-      <div>
-        <table className="pc-table" aria-label="Атрибуты упаковки единицы">
-          <thead>
-            <tr>
-              <th>Атрибут</th>
-              <th>Код</th>
-              <th>Значение</th>
-              <th aria-label="Действия" />
-            </tr>
-          </thead>
-          <tbody>
-            {detail.attributes.map((row, index) => {
-              const dictionary = attributes.find((item) => item.id === row.attribute_id);
-              const options = dictionary?.options ?? [];
-              const value = row.value ?? "";
-              return (
-                <tr key={row.id}>
-                  <td>
-                    <select
-                      className="ps-input ps-select"
-                      aria-label="Атрибут"
-                      value={row.attribute_id === null ? "" : String(row.attribute_id)}
-                      onChange={(event) =>
-                        changeAttribute(index, event.target.value ? Number(event.target.value) : null)
-                      }
-                    >
-                      <option value="">—</option>
-                      {attributes.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.label}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td>{value}</td>
-                  <td>
-                    {options.length > 0 ? (
+      <div className="uc-attr">
+        <div className="ps-attr-wrap">
+          <table className="ps-attr-grid" aria-label="Атрибуты упаковки единицы">
+            <colgroup>
+              <col style={{ width: "20px" }} />
+              <col style={{ width: "220px" }} />
+              <col style={{ width: "250px" }} />
+              <col style={{ width: "170px" }} />
+              <col style={{ width: "28px" }} />
+              <col />
+            </colgroup>
+            <thead>
+              <tr>
+                <th className="ps-attr-grid__marker" aria-label="Текущая строка" />
+                <th>Название атрибута</th>
+                <th>Код</th>
+                <th>Значение</th>
+                <th className="ps-attr-grid__actions" aria-label="Действия" />
+                <th className="ps-attr-grid__filler" aria-hidden="true" />
+              </tr>
+            </thead>
+            <tbody>
+              {detail.attributes.map((row, index) => {
+                const dictionary = attributes.find((item) => item.id === row.attribute_id);
+                const options = dictionary?.options ?? [];
+                const value = row.value ?? "";
+                const hasOption = options.some((option) => option.value === value);
+                return (
+                  <tr key={row.id} className="ps-attr-grid__row">
+                    <td className="ps-attr-grid__marker">
+                      {row.id === activeAttrKey ? "▶" : ""}
+                    </td>
+                    <td>
                       <select
-                        className="ps-input ps-select"
-                        aria-label="Значение атрибута"
-                        value={value}
-                        onChange={(event) => updateAttribute(index, { value: event.target.value })}
+                        className="ps-grid-select"
+                        aria-label="Название атрибута"
+                        value={row.attribute_id === null ? "" : String(row.attribute_id)}
+                        onFocus={() => setActiveAttrKey(row.id)}
+                        onChange={(event) =>
+                          changeAttribute(
+                            index,
+                            event.target.value ? Number(event.target.value) : null,
+                          )
+                        }
                       >
-                        <option value="">—</option>
-                        {options.map((option) => (
-                          <option key={option.value} value={option.value}>
-                            {option.label}
+                        <option value="" />
+                        {attributes.map((item) => (
+                          <option key={item.id} value={String(item.id)}>
+                            {item.label}
                           </option>
                         ))}
-                        {value && !options.some((option) => option.value === value) && (
-                          <option value={value}>{value}</option>
-                        )}
+                        {row.attribute_id !== null &&
+                          !attributes.some((item) => item.id === row.attribute_id) && (
+                            <option value={String(row.attribute_id)}>
+                              {row.attribute ?? `#${row.attribute_id}`}
+                            </option>
+                          )}
                       </select>
-                    ) : (
+                    </td>
+                    <td>
+                      {row.attribute_id === null ? null : options.length === 0 ? (
+                        <span
+                          className="ps-grid-muted"
+                          title="Для атрибута нет списка значений — введите значение вручную"
+                        >
+                          —
+                        </span>
+                      ) : (
+                        <select
+                          className="ps-grid-select"
+                          aria-label="Код атрибута"
+                          value={hasOption ? value : ""}
+                          onFocus={() => setActiveAttrKey(row.id)}
+                          onChange={(event) =>
+                            updateAttribute(index, { value: event.target.value })
+                          }
+                        >
+                          <option value="">—</option>
+                          {options.map((option, optionIndex) => (
+                            <option key={`${option.value}-${optionIndex}`} value={option.value}>
+                              {option.label}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </td>
+                    <td>
                       <input
-                        className="ps-input"
+                        className="ps-grid-input"
                         aria-label="Значение атрибута"
                         value={value}
                         maxLength={256}
-                        onChange={(event) => updateAttribute(index, { value: event.target.value })}
+                        onFocus={() => setActiveAttrKey(row.id)}
+                        onChange={(event) =>
+                          updateAttribute(index, { value: event.target.value })
+                        }
                       />
-                    )}
-                  </td>
-                  <td>
-                    <button
-                      type="button"
-                      className="ps-grid-remove"
-                      title="Удалить строку атрибута"
-                      aria-label="Удалить строку атрибута"
-                      onClick={() => removeAttribute(index)}
-                    >
-                      ×
-                    </button>
-                  </td>
-                </tr>
-              );
-            })}
-            {detail.attributes.length === 0 && (
-              <tr>
-                <td colSpan={4}>Атрибутов нет</td>
+                    </td>
+                    <td className="ps-attr-grid__actions">
+                      <button
+                        type="button"
+                        className="ps-grid-remove"
+                        title="Удалить строку атрибута"
+                        aria-label="Удалить строку атрибута"
+                        onClick={() => removeAttribute(index)}
+                      >
+                        ×
+                      </button>
+                    </td>
+                    <td className="ps-attr-grid__filler" aria-hidden="true" />
+                  </tr>
+                );
+              })}
+              <tr className="ps-attr-grid__add-row">
+                <td className="ps-attr-grid__marker">
+                  <button
+                    type="button"
+                    className="uc-attr__add"
+                    title="Добавить строку атрибута"
+                    aria-label="Добавить строку атрибута"
+                    onClick={addAttribute}
+                  >
+                    *
+                  </button>
+                </td>
+                <td colSpan={5} />
               </tr>
-            )}
-          </tbody>
-        </table>
-        <button type="button" className="ps-attr-grid__add" onClick={addAttribute}>
-          Добавить атрибут
-        </button>
-        <p className="pc-hint">
-          Атрибуты привязаны к типу упаковки единицы (LV_PackProdAttrValue) и заменяются
-          целиком при сохранении.
-        </p>
+            </tbody>
+          </table>
+        </div>
       </div>
     );
   }

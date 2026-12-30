@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   createProductUnit,
   fetchProductUnit,
+  fetchUnitDetail,
   saveProductUnit,
   type DictionaryOption,
+  OPEN_UNIT_EVENT,
   type ProductDictionaries,
   type ProductUnitDetail,
   type ProductUnitExtra,
@@ -14,7 +16,7 @@ import {
   type ProductUnitSavePayload,
 } from "./api";
 import { Field, Flag, SelectField, errorText, text, toInteger, toNumber } from "./CardFields";
-import { ExitIcon, NewIcon } from "./ProductIcons";
+import { ExitIcon, HelpIcon, NewIcon, ResetIcon } from "./ProductIcons";
 import { Toast, ToastStack } from "./Toasts";
 
 type UnitTab = "general" | "extra" | "pack";
@@ -42,6 +44,9 @@ function emptyUnit(): ProductUnitDetail {
       is_porder_default: false,
       is_min_receiving: false,
       is_input: false,
+      record_per_unit: false,
+      record_in_trans_type_id: null,
+      record_in_trans_type: null,
     },
     extra: {
       pick_whole: false,
@@ -83,6 +88,8 @@ export default function ProductUnitForm({
   unitId,
   units,
   dictionaries,
+  ensureProductId,
+  onNavigate,
   onClose,
   onSaved,
 }: {
@@ -90,6 +97,8 @@ export default function ProductUnitForm({
   unitId: number;
   units: ProductUnitRow[];
   dictionaries: ProductDictionaries;
+  ensureProductId: () => Promise<number>;
+  onNavigate: (unitId: number) => void;
   onClose: () => void;
   onSaved: (notice: string) => void;
 }) {
@@ -99,6 +108,23 @@ export default function ProductUnitForm({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
+  const [hierSel, setHierSel] = useState<number | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [exitMenu, setExitMenu] = useState(false);
+  const exitRef = useRef<HTMLDivElement | null>(null);
+  const unitFillToken = useRef(0);
+  const unitInfo = useRef(new Map<number, { code: string | null; description: string | null }>());
+
+  useEffect(() => {
+    if (!exitMenu) return;
+    function onDocMouseDown(event: MouseEvent) {
+      if (exitRef.current && !exitRef.current.contains(event.target as Node)) {
+        setExitMenu(false);
+      }
+    }
+    document.addEventListener("mousedown", onDocMouseDown);
+    return () => document.removeEventListener("mousedown", onDocMouseDown);
+  }, [exitMenu]);
 
   useEffect(() => {
     let cancelled = false;
@@ -111,6 +137,7 @@ export default function ProductUnitForm({
         if (cancelled) return;
         setForm(unit);
         setDirty(false);
+        setHierSel(null);
       })
       .catch((err) => {
         if (!cancelled) setError(errorText(err, "Не удалось загрузить единицу товара"));
@@ -121,7 +148,7 @@ export default function ProductUnitForm({
     return () => {
       cancelled = true;
     };
-  }, [productId, unitId]);
+  }, [productId, unitId, reloadKey]);
 
   function updateGeneral<K extends keyof ProductUnitGeneral>(key: K, value: ProductUnitGeneral[K]) {
     setForm((current) =>
@@ -144,12 +171,86 @@ export default function ProductUnitForm({
     setDirty(true);
   }
 
+  // Выбор единицы в 013 автоподставляет способ использования и признаки
+  // хранения из справочника (VERIFIED 2026-12-29): все вендорские строки
+  // LV_ItemUnit.itu_UseLevelID = 1 («Иерархия типов упаковки»); «Единица
+  // хранения» и номер SSCC берутся из LV_StandardPackType выбранной единицы
+  // (BOX: SSCC 2, PCS: кода нет — признак снимается). Только при выборе
+  // пользователем, не при загрузке сохранённой единицы товара.
+  async function handleUnitChange(value: number | null) {
+    updateGeneral("unit_id", value);
+    const token = ++unitFillToken.current;
+    if (value === null) {
+      updateGeneral("use_level_id", null);
+      updatePack("container", false);
+      updatePack("sscc_code", null);
+      return;
+    }
+    try {
+      const unit = await fetchUnitDetail(value);
+      if (unitFillToken.current !== token) return;
+      unitInfo.current.set(value, {
+        code: unit.general.code,
+        description: unit.general.description,
+      });
+      const hasSscc = unit.pack_type.container && unit.pack_type.sscc_code !== null;
+      setForm((current) =>
+        current
+          ? {
+              ...current,
+              general: { ...current.general, use_level_id: 1, alternate_stock: false },
+              pack_type: {
+                ...current.pack_type,
+                container: hasSscc,
+                sscc_code: hasSscc ? unit.pack_type.sscc_code : null,
+              },
+            }
+          : current
+      );
+      setDirty(true);
+    } catch (err) {
+      if (unitFillToken.current === token) {
+        setNotice(errorText(err, "Не удалось прочитать единицу измерения"));
+      }
+    }
+  }
+
+  // Двойной щелчок по списку «Единица» открывает собственное окно единицы
+  // (021) вкладкой рабочей области — как в оригинале (INFERRED 2026-12-29).
+  function openUnitCard() {
+    if (!form || form.general.unit_id === null) return;
+    const id = form.general.unit_id;
+    const info = unitInfo.current.get(id);
+    const option = dictionaries.units.find((unit) => unit.id === id);
+    window.dispatchEvent(
+      new CustomEvent(OPEN_UNIT_EVENT, {
+        detail: {
+          id,
+          code: info?.code ?? null,
+          description: info?.description ?? option?.label ?? null,
+        },
+      })
+    );
+  }
+
+  // *-строка иерархии материализуется при выборе единицы; ключ строки — index,
+  // чтобы DOM-инпут и фокус сохранялись при превращении черновика в строку.
   function updateHierarchy(index: number, patch: Partial<ProductUnitHierarchyRow>) {
     setForm((current) => {
       if (!current) return current;
       const rows = current.hierarchy.map((row, rowIndex) =>
         rowIndex === index ? { ...row, ...patch } : row
       );
+      if (index === current.hierarchy.length) {
+        rows.push({
+          id: -Date.now(),
+          child_item_unit_id: null,
+          child: null,
+          quantity: 1,
+          layers: null,
+          ...patch,
+        });
+      }
       return { ...current, hierarchy: rows };
     });
     setDirty(true);
@@ -169,32 +270,6 @@ export default function ProductUnitForm({
         id: unit.id,
         label: unit.label ? `${text(unit.code)} - ${unit.label}` : text(unit.code),
       }));
-  }
-
-  function addHierarchy() {
-    const free = childOptions(-1)[0];
-    if (!free) {
-      setNotice("Нет свободных единиц товара для вложения");
-      return;
-    }
-    setForm((current) =>
-      current
-        ? {
-            ...current,
-            hierarchy: [
-              ...current.hierarchy,
-              {
-                id: -Date.now(),
-                child_item_unit_id: free.id,
-                child: free.label,
-                quantity: 1,
-                layers: null,
-              },
-            ],
-          }
-        : current
-    );
-    setDirty(true);
   }
 
   function removeHierarchy(index: number) {
@@ -219,7 +294,7 @@ export default function ProductUnitForm({
     }
     for (const row of form.hierarchy) {
       if (row.child_item_unit_id === null || row.quantity === null || row.quantity <= 0) {
-        setNotice("Заполните коробку и количество в иерархии типов упаковки");
+        setNotice("Заполните единицу и количество в иерархии типов упаковки");
         return;
       }
     }
@@ -235,6 +310,8 @@ export default function ProductUnitForm({
       is_porder_default: general.is_porder_default,
       is_min_receiving: general.is_min_receiving,
       is_input: general.is_input,
+      record_per_unit: general.record_per_unit,
+      record_in_trans_type_id: general.record_per_unit ? general.record_in_trans_type_id : null,
       pick_whole: form.extra.pick_whole,
       pick_from_stock: form.extra.pick_from_stock,
       qty_not_defaulted: form.extra.qty_not_defaulted,
@@ -257,12 +334,38 @@ export default function ProductUnitForm({
         await saveProductUnit(productId, unitId, payload);
         onSaved("Единица сохранена");
       } else {
-        await createProductUnit(productId, payload);
-        onSaved("Единица создана");
+        // На несохранённом товаре окно открыто сразу (как в оригинале):
+        // сначала создаётся товар, затем его единица.
+        let targetProductId = productId;
+        let productCreated = false;
+        if (targetProductId <= 0) {
+          try {
+            targetProductId = await ensureProductId();
+            productCreated = true;
+          } catch (err) {
+            setNotice(errorText(err, "Не удалось создать товар"));
+            return;
+          }
+        }
+        await createProductUnit(targetProductId, payload);
+        onSaved(productCreated ? "Товар создан, единица добавлена" : "Единица создана");
       }
     } catch (err) {
       setNotice(errorText(err, "Не удалось сохранить единицу товара"));
     }
+  }
+
+  const unitIndex = units.findIndex((unit) => unit.id === unitId);
+  const canNavigate = unitId > 0 && unitIndex >= 0 && units.length > 1;
+
+  function navigateTo(index: number) {
+    if (!canNavigate || index < 0 || index >= units.length || index === unitIndex) return;
+    if (dirty && !window.confirm("Закрыть форму без сохранения?")) return;
+    onNavigate(units[index].id);
+  }
+
+  function handleReset() {
+    setReloadKey((key) => key + 1);
   }
 
   function handleClose() {
@@ -274,26 +377,47 @@ export default function ProductUnitForm({
     if (!form) return null;
     const general = form.general;
     const pack = form.pack_type;
+    // Синяя полоса иерархии: «Иерархия типов упаковки - <имя единицы>»
+    // (скриншот оригинала 013 с выбранной BOX, VERIFIED 2026-12-29).
+    const unitOption =
+      general.unit_id !== null
+        ? dictionaries.units.find((unit) => unit.id === general.unit_id)
+        : undefined;
+    const unitName = unitOption?.label?.trim() ?? "";
+    const barText = unitOption
+      ? unitName
+        ? `Иерархия типов упаковки - ${unitName}`
+        : "Иерархия типов упаковки"
+      : "";
+    const hierarchyDraft: ProductUnitHierarchyRow = {
+      id: 0,
+      child_item_unit_id: null,
+      child: null,
+      quantity: null,
+      layers: null,
+    };
+    const hierarchyRows = [...form.hierarchy, hierarchyDraft];
     return (
       <div className="pc-tab-body">
-        <div className="pc-grid-2">
-          <SelectField
-            label="Единица"
-            value={general.unit_id}
-            options={dictionaries.units}
-            width={220}
-            onChange={(value) => updateGeneral("unit_id", value)}
-          />
-          <SelectField
-            label="Способ использования единицы"
-            value={general.use_level_id}
-            options={dictionaries.unit_use_levels}
-            width={260}
-            onChange={(value) => updateGeneral("use_level_id", value)}
-          />
-        </div>
-        <div className="pc-grid-3 pc-grid-3--top">
-          <div className="pc-column">
+        <div className="pu-general">
+          <div className="pu-general__left">
+            <div onDoubleClick={openUnitCard}>
+              <SelectField
+                label="Единица"
+                value={general.unit_id}
+                options={dictionaries.units}
+                width={170}
+                hint="Двойной щелчок открывает карточку единицы (021)"
+                onChange={handleUnitChange}
+              />
+            </div>
+            <SelectField
+              label="Способ использования единицы измерения"
+              value={general.use_level_id}
+              options={dictionaries.unit_use_levels}
+              width={170}
+              onChange={(value) => updateGeneral("use_level_id", value)}
+            />
             <Flag
               label="Держать на складе"
               checked={general.alternate_stock}
@@ -301,6 +425,26 @@ export default function ProductUnitForm({
               hint="Недоступно при способе использования «Иерархия типов упаковки» (013)"
               onChange={(checked) => updateGeneral("alternate_stock", checked)}
             />
+            <fieldset className="pc-group pu-group">
+              <legend className="pc-group__title">
+                <Flag
+                  label="Ввести на единицу"
+                  checked={general.record_per_unit}
+                  onChange={(checked) => updateGeneral("record_per_unit", checked)}
+                />
+              </legend>
+              <SelectField
+                label="Тип складской операции"
+                value={general.record_in_trans_type_id}
+                options={dictionaries.transaction_types}
+                width={170}
+                disabled={!general.record_per_unit}
+                hint="Доступно только при признаке «Ввести на единицу» (013)"
+                onChange={(value) => updateGeneral("record_in_trans_type_id", value)}
+              />
+            </fieldset>
+          </div>
+          <fieldset className="pc-group pu-flags">
             <Flag
               label="Минимальная единица"
               checked={general.is_minimum}
@@ -312,7 +456,7 @@ export default function ProductUnitForm({
               onChange={(checked) => updateGeneral("is_ship", checked)}
             />
             <Flag
-              label="По умолчанию в расходном заказе"
+              label="По умолчанию в расходном зак"
               checked={general.is_order_default}
               onChange={(checked) => updateGeneral("is_order_default", checked)}
             />
@@ -322,36 +466,40 @@ export default function ProductUnitForm({
               onChange={(checked) => updateGeneral("is_receiving_default", checked)}
             />
             <Flag
-              label="Наименьшая единица в приходе"
-              checked={general.is_min_receiving}
-              onChange={(checked) => updateGeneral("is_min_receiving", checked)}
-            />
-          </div>
-          <div className="pc-column">
-            <Flag
               label="Единица баланса склада"
               checked={general.is_balance}
               onChange={(checked) => updateGeneral("is_balance", checked)}
             />
             <Flag
-              label="По умолчанию в заказах на поставку"
+              label="По умолчанию в заказе на пост"
               checked={general.is_porder_default}
               onChange={(checked) => updateGeneral("is_porder_default", checked)}
+            />
+            <Flag
+              label="Наименьшая единица в приход"
+              checked={general.is_min_receiving}
+              onChange={(checked) => updateGeneral("is_min_receiving", checked)}
             />
             <Flag
               label="Входной тип упаковки"
               checked={general.is_input}
               onChange={(checked) => updateGeneral("is_input", checked)}
             />
+          </fieldset>
+        </div>
+        <fieldset className="pc-group pu-storage">
+          <legend className="pc-group__title">
             <Flag
               label="Единица хранения"
               checked={pack.container}
               onChange={(checked) => updatePack("container", checked)}
             />
+          </legend>
+          <div className="pu-storage__row">
             <Field
               label="Номер SSCC"
               value={pack.sscc_code}
-              width={140}
+              width={150}
               disabled={!pack.container}
               hint="Доступно только при признаке «Единица хранения» (013)"
               onChange={(value) => updatePack("sscc_code", toInteger(value))}
@@ -359,89 +507,107 @@ export default function ProductUnitForm({
             <Field
               label="Коэффициент укладки"
               value={pack.stowage_factor}
-              width={140}
+              width={150}
               disabled={!pack.container}
               hint="Доступно только при признаке «Единица хранения» (013)"
               onChange={(value) => updatePack("stowage_factor", toInteger(value))}
             />
           </div>
-        </div>
-        <div className="pc-section">
-          <div className="pc-section__title">Иерархия типов упаковки</div>
-          <div className="pc-inline pc-inline--gap">
-            <button type="button" className="pc-button" onClick={addHierarchy}>
-              Добавить коробку
-            </button>
-          </div>
-          <div className="pc-table-wrap">
-            <table className="pc-table" aria-label="Иерархия типов упаковки">
+        </fieldset>
+        <div className="pu-hierarchy">
+          <div className="uc-conv__bar pu-hierarchy__bar">{barText}</div>
+          <div className="uc-conv__wrap pu-hierarchy__wrap">
+            <table className="pc-table uc-conv__table" aria-label="Иерархия типов упаковки">
               <thead>
                 <tr>
-                  <th>Коробка</th>
+                  <th className="pc-table__marker" aria-label="Маркер строки" />
+                  <th>Единица</th>
                   <th>Количество</th>
                   <th>Уровни</th>
-                  <th>&nbsp;</th>
                 </tr>
               </thead>
               <tbody>
-                {form.hierarchy.length === 0 && (
-                  <tr>
-                    <td className="pc-table__empty" colSpan={4}>
-                      Нет записей
-                    </td>
-                  </tr>
-                )}
-                {form.hierarchy.map((row, index) => (
-                  <tr key={row.id}>
-                    <td>
-                      <select
-                        className="ps-input"
-                        value={row.child_item_unit_id ?? ""}
-                        onChange={(event) =>
-                          updateHierarchy(index, {
-                            child_item_unit_id: event.target.value
+                {hierarchyRows.map((row, index) => {
+                  const isDraft = index === form.hierarchy.length;
+                  return (
+                    <tr
+                      key={index}
+                      onClick={() => {
+                        if (!isDraft) setHierSel(index);
+                      }}
+                    >
+                      <td
+                        className="pc-table__marker"
+                        tabIndex={isDraft ? -1 : 0}
+                        aria-label={isDraft ? "Новая строка" : "Маркер строки"}
+                        onClick={() => {
+                          if (!isDraft) setHierSel(index);
+                        }}
+                        onKeyDown={(event) => {
+                          if (!isDraft && event.key === "Delete") {
+                            event.preventDefault();
+                            removeHierarchy(index);
+                            setHierSel(null);
+                          }
+                        }}
+                      >
+                        {isDraft ? "*" : hierSel === index ? "▶" : ""}
+                      </td>
+                      <td>
+                        <select
+                          className="ps-grid-select"
+                          aria-label="Единица"
+                          value={row.child_item_unit_id ?? ""}
+                          onChange={(event) => {
+                            const childId = event.target.value
                               ? Number(event.target.value)
-                              : null,
-                          })
-                        }
-                      >
-                        <option value="">—</option>
-                        {childOptions(index).map((option) => (
-                          <option key={option.id} value={option.id}>
-                            {option.label}
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                    <td>
-                      <input
-                        className="ps-input"
-                        type="number"
-                        value={text(row.quantity)}
-                        onChange={(event) =>
-                          updateHierarchy(index, { quantity: toNumber(event.target.value) })
-                        }
-                      />
-                    </td>
-                    <td>
-                      <input
-                        className="ps-input"
-                        type="number"
-                        value={text(row.layers)}
-                        onChange={(event) =>
-                          updateHierarchy(index, { layers: toInteger(event.target.value) })
-                        }
-                      />
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className="pc-button"
-                        onClick={() => removeHierarchy(index)}
-                      >
-                        Удалить
-                      </button>
-                    </td>
+                              : null;
+                            const option = childOptions(index).find((o) => o.id === childId);
+                            updateHierarchy(index, {
+                              child_item_unit_id: childId,
+                              child: option?.label ?? null,
+                            });
+                          }}
+                        >
+                          <option value="" />
+                          {childOptions(index).map((option) => (
+                            <option key={option.id} value={option.id}>
+                              {option.label}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td>
+                        <input
+                          className="ps-grid-input uc-conv__num"
+                          aria-label="Количество"
+                          inputMode="decimal"
+                          value={row.quantity ?? ""}
+                          onChange={(event) =>
+                            updateHierarchy(index, { quantity: toNumber(event.target.value) })
+                          }
+                        />
+                      </td>
+                      <td>
+                        <input
+                          className="ps-grid-input uc-conv__num"
+                          aria-label="Уровни"
+                          inputMode="numeric"
+                          value={row.layers ?? ""}
+                          onChange={(event) =>
+                            updateHierarchy(index, { layers: toInteger(event.target.value) })
+                          }
+                        />
+                      </td>
+                    </tr>
+                  );
+                })}
+                {[0, 1].map((filler) => (
+                  <tr key={`filler-${filler}`} className="pc-table__filler" aria-hidden="true">
+                    <td className="pc-table__marker">&nbsp;</td>
+                    <td>&nbsp;</td>
+                    <td>&nbsp;</td>
+                    <td>&nbsp;</td>
                   </tr>
                 ))}
               </tbody>
@@ -621,10 +787,7 @@ export default function ProductUnitForm({
     }
   }
 
-  const title =
-    unitId > 0
-      ? `Единицы измерения - Управление : ${form?.general.unit ?? `#${unitId}`}`
-      : "Единицы измерения - Управление : новая";
+  const title = "Единицы измерения - Управление";
 
   return (
     <div className="lk-overlay">
@@ -650,10 +813,97 @@ export default function ProductUnitForm({
             <NewIcon />
             <span>Сохранить</span>
           </button>
-          <button type="button" className="ps-tool" onClick={handleClose}>
-            <ExitIcon />
-            <span>Выход</span>
+          <button type="button" className="ps-tool" onClick={handleReset}>
+            <ResetIcon />
+            <span>Сброс</span>
           </button>
+          <button
+            type="button"
+            className="ps-tool"
+            onClick={() =>
+              setNotice("Справка по единицам измерения товара: docs/modules/01-product.md")
+            }
+          >
+            <HelpIcon />
+            <span>Помощь</span>
+          </button>
+          <div className="pu-exit" ref={exitRef}>
+            <button type="button" className="ps-tool" onClick={handleClose}>
+              <ExitIcon />
+              <span>Выход</span>
+            </button>
+            <button
+              type="button"
+              className="ps-tool pu-exit__arrow"
+              aria-label="Варианты выхода"
+              aria-expanded={exitMenu}
+              onClick={() => setExitMenu((open) => !open)}
+            >
+              ▾
+            </button>
+            {exitMenu && (
+              <div className="pu-exit__menu" role="menu" aria-label="Варианты выхода">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setExitMenu(false);
+                    void handleSave();
+                  }}
+                >
+                  Сохранить и выйти
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setExitMenu(false);
+                    onClose();
+                  }}
+                >
+                  Выход без сохранения
+                </button>
+              </div>
+            )}
+          </div>
+          <div className="pu-nav" role="group" aria-label="Навигация по единицам товара">
+            <button
+              type="button"
+              className="ps-tool pu-nav__btn"
+              aria-label="Первая единица"
+              disabled={!canNavigate || unitIndex <= 0}
+              onClick={() => navigateTo(0)}
+            >
+              |◀
+            </button>
+            <button
+              type="button"
+              className="ps-tool pu-nav__btn"
+              aria-label="Предыдущая единица"
+              disabled={!canNavigate || unitIndex <= 0}
+              onClick={() => navigateTo(unitIndex - 1)}
+            >
+              ◀
+            </button>
+            <button
+              type="button"
+              className="ps-tool pu-nav__btn"
+              aria-label="Следующая единица"
+              disabled={!canNavigate || unitIndex >= units.length - 1}
+              onClick={() => navigateTo(unitIndex + 1)}
+            >
+              ▶
+            </button>
+            <button
+              type="button"
+              className="ps-tool pu-nav__btn"
+              aria-label="Последняя единица"
+              disabled={!canNavigate || unitIndex >= units.length - 1}
+              onClick={() => navigateTo(units.length - 1)}
+            >
+              ▶|
+            </button>
+          </div>
         </div>
         <ToastStack>
           {notice && <Toast text={notice} onClose={() => setNotice(null)} />}

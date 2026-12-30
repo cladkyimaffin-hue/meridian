@@ -85,6 +85,8 @@ function emptyDetail(): UnitDetail {
       rounding: 0,
       is_base: false,
       variable_dead_weight: false,
+      is_dimension_base: false,
+      dimension_base_unit: null,
     },
     pack_type: emptyPack(),
     attributes: [],
@@ -157,9 +159,11 @@ function payloadFrom(detail: UnitDetail): UnitSavePayload {
 export default function UnitCardScreen({
   unitId,
   onClose,
+  onOpenSearch,
 }: {
   unitId: number;
   onClose: () => void;
+  onOpenSearch?: () => void;
 }) {
   const [activeTab, setActiveTab] = useState<CardTab>("general");
   const [detail, setDetail] = useState<UnitDetail | null>(null);
@@ -173,6 +177,13 @@ export default function UnitCardScreen({
   const [dirtyNotice, setDirtyNotice] = useState(false);
   const [activeAttrKey, setActiveAttrKey] = useState<number | null>(null);
   const nextAttrKeyRef = useRef(-1);
+  // Стрелки навигации листают справочник внутри окна (как в оригинале 021),
+  // не трогая вкладку рабочей области.
+  const [viewId, setViewId] = useState(unitId);
+
+  useEffect(() => {
+    setViewId(unitId);
+  }, [unitId]);
 
   useEffect(() => {
     setDirtyNotice(dirty);
@@ -183,7 +194,7 @@ export default function UnitCardScreen({
     setLoading(true);
     setError(null);
     const cardPromise =
-      unitId > 0 ? fetchUnitDetail(unitId) : Promise.resolve(emptyDetail());
+      viewId > 0 ? fetchUnitDetail(viewId) : Promise.resolve(emptyDetail());
     Promise.all([cardPromise, fetchUnitDictionaries()])
       .then(([card, dicts]) => {
         if (cancelled) return;
@@ -200,7 +211,7 @@ export default function UnitCardScreen({
     return () => {
       cancelled = true;
     };
-  }, [unitId, reloadKey]);
+  }, [viewId, reloadKey]);
 
   function updateGeneral<K extends keyof UnitGeneral>(key: K, value: UnitGeneral[K]) {
     setDetail((current) =>
@@ -370,6 +381,7 @@ export default function UnitCardScreen({
       try {
         const created = await createUnit(payload);
         setDetail(created);
+        setViewId(created.general.unt_id);
         setNotice("Единица создана");
         setDirty(false);
         window.dispatchEvent(new Event(UNITS_CHANGED_EVENT));
@@ -411,6 +423,16 @@ export default function UnitCardScreen({
     setNotice(null);
   }
 
+  const navUnits = dictionaries?.units ?? [];
+  const navIndex = navUnits.findIndex((unit) => unit.id === (detail?.general.unt_id ?? 0));
+  const canNavigate = navIndex >= 0 && navUnits.length > 1;
+
+  function navigateTo(index: number) {
+    if (!canNavigate || index < 0 || index >= navUnits.length || index === navIndex) return;
+    if (dirty && !window.confirm("Закрыть карточку без сохранения?")) return;
+    setViewId(navUnits[index].id);
+  }
+
   function renderGeneral() {
     if (!detail) return null;
     const g = detail.general;
@@ -429,12 +451,32 @@ export default function UnitCardScreen({
           label="Описание"
           value={g.description}
           onChange={(value) => updateGeneral("description", value)}
+          suffix={
+            <button
+              type="button"
+              className="pc-field__ellipsis"
+              title="Открыть «Единица - Поиск»"
+              onClick={onOpenSearch}
+            >
+              ...
+            </button>
+          }
         />
         <Field
           label="Краткое описание"
           value={g.short_description}
           onChange={(value) => updateGeneral("short_description", value)}
           hint="untl_ShortDescription — nvarchar(8)"
+          suffix={
+            <button
+              type="button"
+              className="pc-field__ellipsis"
+              title="Открыть «Единица - Поиск»"
+              onClick={onOpenSearch}
+            >
+              ...
+            </button>
+          }
         />
         <SelectField
           label="Тип"
@@ -448,12 +490,19 @@ export default function UnitCardScreen({
           options={dictionaries?.dimensions ?? []}
           onChange={(value) => updateGeneral("dimension_id", value)}
         />
-        <Field
-          label="Коэффициент преобразования"
-          value={g.conversion}
-          onChange={(value) => updateGeneral("conversion", toNumber(value))}
-          hint="Коэффициент к базовой единице размерности"
-        />
+        <div className="uc-coeff">
+          <Field
+            label="Коэффициент преобразования к опорной единице"
+            value={g.conversion}
+            onChange={(value) => updateGeneral("conversion", toNumber(value))}
+            hint="Коэффициент к базовой единице размерности"
+            suffix={
+              g.dimension_base_unit ? (
+                <span className="uc-basehint">{g.dimension_base_unit}</span>
+              ) : undefined
+            }
+          />
+        </div>
         <Field
           label="Степень 10"
           value={g.conv_exponent}
@@ -470,9 +519,16 @@ export default function UnitCardScreen({
           <span className="ps-label">Признаки</span>
           <Flag
             label="Базовая единица"
+            checked={g.is_dimension_base}
+            disabled
+            onChange={() => undefined}
+            hint="Базовая единица размерности (LV_Dimension.dim_BaseUnitID) — только чтение"
+          />
+          <Flag
+            label="Единица по умолчанию"
             checked={g.is_base}
             onChange={(checked) => updateGeneral("is_base", checked)}
-            hint="Базовая единица размерности (unt_DefaultLED + dim_BaseUnitID)"
+            hint="unt_DefaultLED; при сохранении синхронизируется dim_BaseUnitID"
           />
         </div>
         </div>
@@ -993,15 +1049,11 @@ export default function UnitCardScreen({
       <div className="ps-toolbar" role="toolbar" aria-label="Команды экрана Единица - Управление">
         <button type="button" className="ps-tool" onClick={handleSave}>
           <NewIcon />
-          <span>Сохранить</span>
+          <span>Внести изменения</span>
         </button>
         <button type="button" className="ps-tool" onClick={handleReset}>
           <ResetIcon />
           <span>Сброс</span>
-        </button>
-        <button type="button" className="ps-tool" onClick={() => window.print()}>
-          <PrintIcon />
-          <span>Печать</span>
         </button>
         <button
           type="button"
@@ -1015,11 +1067,63 @@ export default function UnitCardScreen({
           <ExitIcon />
           <span>Выход</span>
         </button>
-        <button type="button" className="ps-tool ps-tool--icon" onClick={handleDelete}>
-          <DeleteIcon />
-          <span className="visually-hidden">Удалить</span>
+        <button
+          type="button"
+          className="ps-tool ps-tool--icon"
+          aria-label="Печать"
+          title="Печать"
+          onClick={() => window.print()}
+        >
+          <PrintIcon />
           <span className="ps-caret" aria-hidden="true" />
         </button>
+        <button
+          type="button"
+          className="ps-tool ps-tool--icon"
+          aria-label="Удалить"
+          title="Удалить"
+          onClick={handleDelete}
+        >
+          <DeleteIcon />
+        </button>
+        <div className="pu-nav" role="group" aria-label="Навигация по справочнику единиц">
+          <button
+            type="button"
+            className="ps-tool pu-nav__btn"
+            aria-label="Первая единица"
+            disabled={!canNavigate || navIndex <= 0}
+            onClick={() => navigateTo(0)}
+          >
+            |◀
+          </button>
+          <button
+            type="button"
+            className="ps-tool pu-nav__btn"
+            aria-label="Предыдущая единица"
+            disabled={!canNavigate || navIndex <= 0}
+            onClick={() => navigateTo(navIndex - 1)}
+          >
+            ◀
+          </button>
+          <button
+            type="button"
+            className="ps-tool pu-nav__btn"
+            aria-label="Следующая единица"
+            disabled={!canNavigate || navIndex >= navUnits.length - 1}
+            onClick={() => navigateTo(navIndex + 1)}
+          >
+            ▶
+          </button>
+          <button
+            type="button"
+            className="ps-tool pu-nav__btn"
+            aria-label="Последняя единица"
+            disabled={!canNavigate || navIndex >= navUnits.length - 1}
+            onClick={() => navigateTo(navUnits.length - 1)}
+          >
+            ▶|
+          </button>
+        </div>
       </div>
 
       <ToastStack>

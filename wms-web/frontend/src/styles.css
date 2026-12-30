@@ -2649,7 +2649,7 @@ body.ps-resizing {
 /* ---------- Форма «Единицы измерения - Управление» (013) ---------- */
 
 .pu-window {
-  width: min(860px, 100%);
+  width: min(520px, 100%);
 }
 
 .pu-panel {
@@ -3151,6 +3151,254 @@ body.ps-resizing {
 .uc-conv__add:focus-visible {
   outline: 1px solid #1b3fa6;
   outline-offset: -1px;
+}
+
+.pc-extra-groups {
+  display: grid;
+  grid-template-columns: 2fr 3fr;
+  gap: 10px;
+  margin-top: 6px;
+  align-items: stretch;
+}
+
+.pc-group {
+  margin: 6px 0 0;
+  padding: 4px 8px 8px;
+  border: 1px solid #828790;
+  min-width: 0;
+}
+
+.pc-extra-groups .pc-group {
+  margin-top: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pc-extra-groups .pc-table-wrap {
+  flex: 1;
+}
+
+.pc-group__title {
+  padding: 0 4px;
+  color: #1e3d75;
+  font-weight: 600;
+}
+
+.pc-group .pc-table-wrap {
+  max-height: 220px;
+}
+
+.pc-table thead th.pc-table__marker,
+.pc-table tbody td.pc-table__marker {
+  width: 20px;
+  min-width: 20px;
+  padding: 0 2px;
+  text-align: center;
+  cursor: default;
+  user-select: none;
+}
+
+.pc-table tbody td.pc-table__marker:focus-visible {
+  outline: 1px solid #1b3fa6;
+  outline-offset: -1px;
+}
+
+/* Вкладка «Единицы измерения» товара (012): панель, дерево во всю высоту,
+   линованные пустые строки, блок «Преобразование единиц». */
+.pc-units {
+  gap: 0;
+}
+
+.pc-units .ps-toolbar {
+  border-top: 0;
+}
+
+.pc-units__split {
+  display: flex;
+  flex-direction: row;
+  flex: 1;
+  min-height: 0;
+}
+
+.pc-units__tree {
+  width: 230px;
+  overflow: auto;
+}
+
+.pc-units__right {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: #f0f0f0;
+}
+
+.pc-units__grid {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: none;
+}
+
+.pc-table__filler td {
+  color: transparent;
+}
+
+.pc-units__conv-bar {
+  border-top: 0;
+  margin-top: 6px;
+}
+
+.pc-units__conv {
+  max-height: 180px;
+}
+
+/* Форма 013: узкое окно как в оригинале — левая колонка, рамка признаков
+   справа, «Единица хранения» во всю ширину, иерархия под пустой синей полосой. */
+.pu-general {
+  display: flex;
+  align-items: flex-start;
+  gap: 20px;
+  margin-top: 6px;
+}
+
+.pu-general__left {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 230px;
+  min-width: 230px;
+}
+
+.pu-flags {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 0;
+  padding: 8px;
+}
+
+.pu-group {
+  margin-top: 4px;
+}
+
+.pu-group .pc-field {
+  margin: 4px 0 2px;
+}
+
+.pu-storage {
+  margin-top: 12px;
+}
+
+.pu-storage__row {
+  display: flex;
+  gap: 24px;
+  margin-top: 2px;
+}
+
+.pu-hierarchy {
+  margin-top: 12px;
+}
+
+.pu-hierarchy__bar {
+  min-height: 20px;
+  padding: 0 6px;
+}
+
+.pu-hierarchy__wrap {
+  width: 100%;
+  max-height: 220px;
+}
+
+.pu-hierarchy__wrap th:nth-child(3),
+.pu-hierarchy__wrap th:nth-child(4) {
+  width: 90px;
+}
+
+.pu-exit {
+  position: relative;
+  display: flex;
+}
+
+.pu-exit__arrow {
+  padding: 2px 5px;
+  font-size: 10px;
+}
+
+.pu-exit__menu {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  min-width: 190px;
+  border: 1px solid #828790;
+  background: #fff;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.25);
+}
+
+.pu-exit__menu button {
+  appearance: none;
+  border: 0;
+  background: #fff;
+  padding: 4px 10px;
+  text-align: left;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.pu-exit__menu button:hover {
+  background: #cce4f7;
+}
+
+.pu-nav {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.pu-nav__btn {
+  padding: 2px 6px;
+  color: #1e3d75;
+  font-size: 11px;
+  letter-spacing: -1px;
+}
+
+/* Кнопка «...» у описаний и подпись опорной единицы в 021 (скриншот 2). */
+.pc-field__row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pc-field__row .ps-input {
+  flex: 1;
+  min-width: 0;
+}
+.pc-field__ellipsis {
+  flex: none;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid #7a7a7a;
+  background: #e8ebf0;
+  color: #000;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+.pc-field__ellipsis:hover {
+  background: #cce4f7;
+}
+.uc-basehint {
+  flex: none;
+  font-size: 11px;
+  color: #333;
+  white-space: nowrap;
+}
+/* Подпись коэффициента в оригинале обрезана по ширине поля («…к опор»). */
+.uc-coeff .ps-label {
+  max-width: 190px;
+  overflow: hidden;
 }
 
 /* Карточка «Единица - Управление»: вкладка «Параметры типа упаковки» */

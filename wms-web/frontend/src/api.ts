@@ -109,14 +109,25 @@ export interface ProductAttributeDictionary {
   options: AttributeListOption[];
 }
 
+export interface LogisticSiteOption extends DictionaryOption {
+  default_lu_id: number | null;
+}
+
+export interface LogisticUnitOption extends DictionaryOption {
+  site_id: number | null;
+}
+
 export interface ProductDictionaries {
   depositors: DictionaryOption[];
-  logistic_sites: DictionaryOption[];
+  logistic_sites: LogisticSiteOption[];
   units: DictionaryOption[];
   templates: DictionaryOption[];
   item_types: DictionaryOption[];
   product_attributes: ProductAttributeDictionary[];
   stock_attributes: DictionaryOption[];
+  reserve_reasons: DictionaryOption[];
+  storage_systems: DictionaryOption[];
+  logistic_units: LogisticUnitOption[];
   barcode_types: DictionaryOption[];
   unit_types: DictionaryOption[];
   dimensions: DictionaryOption[];
@@ -125,6 +136,7 @@ export interface ProductDictionaries {
   length_units: DictionaryOption[];
   volume_units: DictionaryOption[];
   weight_units: DictionaryOption[];
+  transaction_types: DictionaryOption[];
 }
 
 export interface SupplierOut {
@@ -319,6 +331,8 @@ export interface ProductDetailExtra {
   put_by_fifo: boolean;
   try_put_in_picking_sector: boolean;
   merge_dif_alt_qty: boolean;
+  receipt_reserve_reason_id: number | null;
+  qty_per_order_label: number | null;
 }
 
 export interface ProductDetailLSRow {
@@ -336,16 +350,57 @@ export interface ProductDetailLSRow {
   replenishment_qty: number | null;
   replenishment_unit: string | null;
   replenishment_unit_id: number | null;
+  default_lu_id: number | null;
+  default_lu: string | null;
+}
+
+export interface ProductStoreSysRow {
+  id: number;
+  storage_system_id: number | null;
+  storage_system: string | null;
+  priority: number | null;
+}
+
+export interface ProductRetainRow {
+  id: number;
+  attribute_id: number | null;
+  attribute: string | null;
+  code: string | null;
+  value: string | null;
+}
+
+export interface ProductSaveStoreSysRow {
+  id: number | null;
+  storage_system_id: number | null;
+  priority: number | null;
+}
+
+export interface ProductSaveRetainRow {
+  id: number | null;
+  attribute_id: number | null;
+  code: string | null;
+  value: string | null;
 }
 
 export interface ProductUnitRow {
   id: number;
+  unit_id: number | null;
   code: string | null;
   label: string | null;
   use_level: string | null;
   is_minimum: boolean;
   parent_id: number | null;
   parent_quantity: number | null;
+}
+
+export interface ProductUnitConversionRow {
+  id: number;
+  converted_unit_id: number | null;
+  converted_unit: string | null;
+  reference_unit_id: number | null;
+  reference_unit: string | null;
+  conversion: number | null;
+  conv_exponent: number | null;
 }
 
 export interface ProductAttributeRow {
@@ -420,7 +475,10 @@ export interface ProductDetail {
   validation: { script: string | null; use_local: boolean };
   owners: Array<{ id: number; depositor_id: number; label: string }>;
   ls_rows: ProductDetailLSRow[];
+  store_sys_rows: ProductStoreSysRow[];
+  retain_rows: ProductRetainRow[];
   units: ProductUnitRow[];
+  unit_conversions: ProductUnitConversionRow[];
   attributes: ProductAttributeRow[];
   stock_attributes: ProductStockAttributeRow[];
   barcodes: ProductBarcodeRow[];
@@ -431,7 +489,7 @@ export interface ProductDetail {
 
 // Строки таблиц карточки при сохранении; id <= 0 — новая строка.
 export interface ProductSaveLSRow {
-  id: number;
+  id: number | null;
   logistic_site_id: number | null;
   track_serial: boolean;
   sn_top_pack: boolean;
@@ -443,6 +501,7 @@ export interface ProductSaveLSRow {
   po_lead_time: number | null;
   replenishment_qty: number | null;
   replenishment_unit_id: number | null;
+  default_lu_id: number | null;
 }
 
 export interface ProductSaveAttributeRow {
@@ -477,6 +536,14 @@ export interface ProductSaveBarcodeRow {
   use_in_cont_label: boolean;
 }
 
+export interface ProductSaveUnitConversionRow {
+  id: number | null;
+  converted_unit_id: number;
+  reference_unit_id: number;
+  conversion: number;
+  conv_exponent: number | null;
+}
+
 // Поля карточки со статусом edit из спецификации главы 1.
 export interface ProductSavePayload {
   primary_code: string | null;
@@ -503,15 +570,20 @@ export interface ProductSavePayload {
   put_by_fifo: boolean;
   try_put_in_picking_sector: boolean;
   merge_dif_alt_qty: boolean;
+  receipt_reserve_reason_id: number | null;
+  qty_per_order_label: number | null;
   lot_formula: string | null;
   lot_last_seq_ref_val: string | null;
   validation: string | null;
   use_local_validation: boolean;
   owners: number[];
   ls_rows: ProductSaveLSRow[];
+  store_sys_rows: ProductSaveStoreSysRow[];
+  retain_rows: ProductSaveRetainRow[];
   attributes: ProductSaveAttributeRow[];
   stock_attributes: ProductSaveStockAttributeRow[];
   barcodes: ProductSaveBarcodeRow[];
+  unit_conversion_rows: ProductSaveUnitConversionRow[];
 }
 
 async function parseErrorDetail(response: Response): Promise<string> {
@@ -721,6 +793,9 @@ export interface ProductUnitGeneral {
   is_porder_default: boolean;
   is_min_receiving: boolean;
   is_input: boolean;
+  record_per_unit: boolean;
+  record_in_trans_type_id: number | null;
+  record_in_trans_type: string | null;
 }
 
 export interface ProductUnitExtra {
@@ -780,6 +855,8 @@ export interface ProductUnitSavePayload {
   is_porder_default: boolean;
   is_min_receiving: boolean;
   is_input: boolean;
+  record_per_unit: boolean;
+  record_in_trans_type_id: number | null;
   pick_whole: boolean;
   pick_from_stock: boolean;
   qty_not_defaulted: boolean;
@@ -1046,6 +1123,8 @@ export interface UnitGeneral {
   rounding: number | null;
   is_base: boolean;
   variable_dead_weight: boolean;
+  is_dimension_base: boolean;
+  dimension_base_unit: string | null;
 }
 
 export interface UnitPackType {
@@ -1131,6 +1210,10 @@ export interface UnitSavePayload {
 /** Событие окна после сохранения/удаления единицы: окно «Единица - Поиск»
  * перечитывает список, чтобы новая запись появилась без ручного поиска. */
 export const UNITS_CHANGED_EVENT = "wms:units-changed";
+
+/** Двойной щелчок по списку «Единица» в окне 013 открывает карточку 021
+ * вкладкой рабочей области (как в оригинале, INFERRED 2026-12-29). */
+export const OPEN_UNIT_EVENT = "wms:open-unit";
 
 export async function fetchUnitSearch(
   filters: UnitFilters,

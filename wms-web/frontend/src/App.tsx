@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { fetchMe, fetchReadableForms, fetchServerState, logout, type LoginResponse } from "./api";
+import { fetchMe, fetchReadableForms, fetchServerState, logout, OPEN_UNIT_EVENT, type LoginResponse } from "./api";
 import LoginDialog from "./LoginDialog";
 import ProductCardScreen from "./ProductCardScreen";
 import ProductsScreen from "./ProductsScreen";
@@ -167,6 +167,17 @@ export default function App() {
     }
   }
 
+  // Двойной щелчок по списку «Единица» в окне 013 открывает карточку 021
+  // вкладкой рабочей области (событие из ProductUnitForm).
+  useEffect(() => {
+    function onOpenUnit(event: Event) {
+      const unit = (event as CustomEvent<UnitSearchRow>).detail;
+      if (unit && unit.id > 0) handleOpenUnit(unit);
+    }
+    window.addEventListener(OPEN_UNIT_EVENT, onOpenUnit);
+    return () => window.removeEventListener(OPEN_UNIT_EVENT, onOpenUnit);
+  }, []);
+
   function handleSelectItem(item: string) {
     if (!user) return;
     const tab = makeTab(item);
@@ -273,7 +284,13 @@ export default function App() {
       );
     }
     if (tab.unitId !== undefined) {
-      return <UnitCardScreen unitId={tab.unitId} onClose={() => handleCloseTab(tab.id)} />;
+      return (
+        <UnitCardScreen
+          unitId={tab.unitId}
+          onClose={() => handleCloseTab(tab.id)}
+          onOpenSearch={() => handleSelectItem("Единицы измерения")}
+        />
+      );
     }
     if (tab.menuItem === "Товар") {
       return (

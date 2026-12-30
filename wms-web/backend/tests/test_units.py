@@ -213,6 +213,7 @@ def test_get_unit_maps_three_tabs():
             ],
             "FROM dbo.LV_StandardPackType WHERE sdp_UnitID": [pack],
             "FROM dbo.LV_PackProdAttrValue ppv": [(5, 3, "COLOR", "Цвет", "RED")],
+            "FROM dbo.LV_Dimension d": [(24, "европаллета")],
         }
     )
     data = get_unit(conn, 24)
@@ -228,6 +229,8 @@ def test_get_unit_maps_three_tabs():
         "rounding": 0,
         "is_base": False,
         "variable_dead_weight": True,
+        "is_dimension_base": True,
+        "dimension_base_unit": "европаллета",
     }
     assert data["pack_type"]["base_pack_type_id"] == 1
     assert data["pack_type"]["volume"] == 0.144
@@ -261,6 +264,36 @@ def test_get_unit_without_pack_row_gives_defaults():
     assert response.pack_type.container is False
     assert response.pack_type.length is None
     assert response.general.is_base is True
+
+
+def test_get_unit_dimension_base_fields():
+    from app.repositories.units_repo import get_unit
+
+    # E-PAL — базовая единица размерности 6 (dim_BaseUnitID = 24).
+    conn = _DictConn(
+        {
+            "SELECT u.unt_ID, u.unt_Code, ul.untl_Description, ul.untl_ShortDescription": [
+                (24, "E-PAL", "евро-паллета", "E-PAL", 1, 6, 1.0, 0, 0, 1, 0)
+            ],
+            "FROM dbo.LV_Dimension d": [(24, "евро-паллета")],
+        }
+    )
+    data = get_unit(conn, 24)
+    assert data["general"]["is_dimension_base"] is True
+    assert data["general"]["dimension_base_unit"] == "евро-паллета"
+
+    # BOX не базовая в размерности 6: признак снят, подпись опорной единицы есть.
+    conn = _DictConn(
+        {
+            "SELECT u.unt_ID, u.unt_Code, ul.untl_Description, ul.untl_ShortDescription": [
+                (6, "BOX", "короб агрегации", "BOX", 2, 6, 1.0, 0, 0, 0, 0)
+            ],
+            "FROM dbo.LV_Dimension d": [(24, "евро-паллета")],
+        }
+    )
+    data = get_unit(conn, 6)
+    assert data["general"]["is_dimension_base"] is False
+    assert data["general"]["dimension_base_unit"] == "евро-паллета"
 
 
 def test_get_unit_maps_conversions():

@@ -73,6 +73,8 @@ class UnitGeneral(BaseModel):
     rounding: int | None
     is_base: bool
     variable_dead_weight: bool
+    is_dimension_base: bool = False
+    dimension_base_unit: str | None = None
 
 
 class UnitConversionRow(BaseModel):

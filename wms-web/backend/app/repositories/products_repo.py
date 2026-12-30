@@ -290,12 +290,47 @@ def list_dictionaries(conn) -> dict:
         depositors.append({"id": dep_id, "label": format_label(code, name) or f"#{dep_id}"})
 
     logistic_sites = []
-    for site_id, code, description in cur.execute(
-        "SELECT los_ID, los_Code, los_Description "
+    for site_id, code, description, default_lu_id in cur.execute(
+        "SELECT los_ID, los_Code, los_Description, los_WMSLogisticUnitID "
         "FROM dbo.COM_LogisticSite ORDER BY los_ID"
     ).fetchall():
         logistic_sites.append(
-            {"id": site_id, "label": format_label(code, description) or f"#{site_id}"}
+            {
+                "id": site_id,
+                "label": format_label(code, description) or f"#{site_id}",
+                "default_lu_id": default_lu_id,
+            }
+        )
+
+    reserve_reasons = []
+    for reason_id, code, description in cur.execute(
+        "SELECT srr_ID, srr_Code, srr_Description "
+        "FROM dbo.LV_StockReserveReason ORDER BY srr_Code, srr_ID"
+    ).fetchall():
+        reserve_reasons.append(
+            {"id": reason_id, "label": format_label(code, description) or f"#{reason_id}"}
+        )
+
+    storage_systems = []
+    for system_id, code, description in cur.execute(
+        "SELECT sts_ID, sts_Code, sts_Description "
+        "FROM dbo.LV_StorageSystems ORDER BY sts_ID"
+    ).fetchall():
+        storage_systems.append(
+            {"id": system_id, "label": format_label(code, description) or f"#{system_id}"}
+        )
+
+    logistic_units = []
+    for unit_id, code, name, site_id in cur.execute(
+        "SELECT lou_ID, lou_Code, lou_Name, lou_LogisticSiteID "
+        "FROM dbo.COM_LogisticUnit ORDER BY lou_Code, lou_ID"
+    ).fetchall():
+        logistic_units.append(
+            {
+                "id": unit_id,
+                "label": format_label(code, name) or f"#{unit_id}",
+                "site_id": site_id,
+            }
         )
 
     units = []
@@ -468,6 +503,23 @@ def list_dictionaries(conn) -> dict:
         label = _text(message) or (str(code).strip() if code is not None else "") or f"#{level_id}"
         unit_use_levels.append({"id": level_id, "label": label})
 
+    # Фильтр trt_OperationLED = 1 — INFERRED (NEEDS HUMAN VERIFICATION):
+    # операции склада, а не типы заданий.
+    transaction_types = []
+    for trt_id, code, message in cur.execute(
+        "SELECT trt.trt_ID, trt.trt_Code, m.msg_Greek "
+        "FROM dbo.LV_TransactionType trt "
+        "OUTER APPLY ("
+        "SELECT TOP 1 msg.msg_Greek FROM dbo.LV_Messages msg "
+        "WHERE msg.msg_code = trt.trt_MessageCode AND msg.msg_languageID = 4 "
+        "ORDER BY msg.msg_ID"
+        ") m "
+        "WHERE trt.trt_OperationLED = 1 "
+        "ORDER BY trt.trt_ID"
+    ).fetchall():
+        label = _text(message) or (str(code).strip() if code is not None else "") or f"#{trt_id}"
+        transaction_types.append({"id": trt_id, "label": label})
+
     geometries = []
     for geometry_id, code, message in cur.execute(
         "SELECT g.gmt_ID, g.gmt_Code, m.msg_Greek "
@@ -490,10 +542,14 @@ def list_dictionaries(conn) -> dict:
         "item_types": item_types,
         "product_attributes": product_attributes,
         "stock_attributes": stock_attributes,
+        "reserve_reasons": reserve_reasons,
+        "storage_systems": storage_systems,
+        "logistic_units": logistic_units,
         "barcode_types": barcode_types,
         "unit_types": unit_types,
         "dimensions": dimensions,
         "unit_use_levels": unit_use_levels,
+        "transaction_types": transaction_types,
         "geometries": geometries,
         "length_units": length_units,
         "volume_units": volume_units,
@@ -1463,7 +1519,8 @@ def get_product_detail(conn, prd_id: int) -> dict | None:
         "p.prd_AllocateQCStockLED, p.prd_KeepKitInvLED, p.prd_NoAccountStockLED, "
         "p.prd_KeepPickTasksInSULED, p.prd_PutByFIFOLED, p.prd_TryPutInPickingSectorLED, "
         "p.prd_MergeDifAltQtyLED, p.prd_LotFormula, p.prd_LotSeq, p.prd_LotLastSeqRefVal, "
-        "p.prd_Validation, p.prd_UseLocalValidationLED "
+        "p.prd_Validation, p.prd_UseLocalValidationLED, "
+        "p.prd_ReceiptReserveReasonID, p.prd_QtyPerOrderLabel "
         "FROM dbo.LV_Product p "
         "LEFT JOIN dbo.LV_ProductLang pl ON pl.prdl_ProductID = p.prd_ID AND pl.prdl_LanguageID = 4 "
         "LEFT JOIN dbo.LV_ProductTemplate rt ON rt.ptn_ID = p.prd_TemplateID "
@@ -1510,6 +1567,8 @@ def get_product_detail(conn, prd_id: int) -> dict | None:
         "put_by_fifo": _flag(row[26]),
         "try_put_in_picking_sector": _flag(row[27]),
         "merge_dif_alt_qty": _flag(row[28]),
+        "receipt_reserve_reason_id": row[34],
+        "qty_per_order_label": row[35],
     }
     formula = {
         "lot_formula": row[29],
@@ -1549,19 +1608,60 @@ def get_product_detail(conn, prd_id: int) -> dict | None:
             "replenishment_qty": r[12],
             "replenishment_unit": (r[14] or r[13]),
             "replenishment_unit_id": r[15],
+            "default_lu_id": r[16],
+            "default_lu": format_label(r[17], r[18]),
         }
         for r in cur.execute(
             "SELECT pls.pls_ID, pls.pls_LogisticSiteID, lo.los_Code, lo.los_Description, "
             "pls.pls_SNLED, pls.pls_TopQtySNLED, pls.pls_SNPerSSCCLED, pls.pls_SafetyStock, "
             "pls.pls_RetentionPercentage, pls.pls_SUValue, pls.pls_ReorderReviewPeriod, "
             "pls.pls_POLeadTime, pls.pls_MinReplQty, u.unt_Code, ul.untl_Description, "
-            "pls.pls_ReplItemUnitID "
+            "pls.pls_ReplItemUnitID, pls.pls_DefaultLUID, lu.lou_Code, lu.lou_Name "
             "FROM dbo.LV_ProductLS pls "
             "LEFT JOIN dbo.COM_LogisticSite lo ON lo.los_ID = pls.pls_LogisticSiteID "
+            "LEFT JOIN dbo.COM_LogisticUnit lu ON lu.lou_ID = pls.pls_DefaultLUID "
             "LEFT JOIN dbo.LV_ItemUnit rui ON rui.itu_ID = pls.pls_ReplItemUnitID "
             "LEFT JOIN dbo.LV_Unit u ON u.unt_ID = rui.itu_UnitID "
             + _UNIT_LABEL
             + "WHERE pls.pls_ProductID = ? ORDER BY pls.pls_ID",
+            prd_id,
+        ).fetchall()
+    ]
+
+    store_sys_rows = [
+        {
+            "id": r[0],
+            "storage_system_id": r[1],
+            "storage_system": format_label(r[2], r[3]),
+            "priority": r[4],
+        }
+        for r in cur.execute(
+            "SELECT pss.pss_ID, pss.pss_StorageSystemID, sts.sts_Code, sts.sts_Description, "
+            "pss.pss_Priority "
+            "FROM dbo.LV_ProductStoreSys pss "
+            "LEFT JOIN dbo.LV_StorageSystems sts ON sts.sts_ID = pss.pss_StorageSystemID "
+            "WHERE pss.pss_ProductID = ? ORDER BY pss.pss_Priority, pss.pss_ID",
+            prd_id,
+        ).fetchall()
+    ]
+
+    retain_rows = [
+        {
+            "id": r[0],
+            "attribute_id": r[1],
+            "attribute": (r[3] or r[2]),
+            "code": r[4],
+            "value": r[5],
+        }
+        for r in cur.execute(
+            "SELECT psr.psr_ID, psr.psr_AttributeID, sa.sat_Code, al.atl_Label, "
+            "psr.psr_Code, psr.psr_Value "
+            "FROM dbo.LV_ProdStockAttrValRetain psr "
+            "LEFT JOIN dbo.LV_StockAttributes sa ON sa.sat_ID = psr.psr_AttributeID "
+            "OUTER APPLY (SELECT TOP 1 a.atl_Label FROM dbo.LV_AttributeLabel a "
+            "WHERE a.atl_StkAttrID = psr.psr_AttributeID AND a.atl_LanguageID = 4 "
+            "ORDER BY a.atl_ID) al "
+            "WHERE psr.psr_ProductID = ? ORDER BY psr.psr_ID",
             prd_id,
         ).fetchall()
     ]
@@ -1575,11 +1675,12 @@ def get_product_detail(conn, prd_id: int) -> dict | None:
             "is_minimum": _flag(r[6]),
             "parent_id": r[7],
             "parent_quantity": r[8],
+            "unit_id": r[9],
         }
         for r in cur.execute(
             "SELECT itu.itu_ID, u.unt_Code, ul.untl_Description, ul.untl_ShortDescription, "
             "iuu.iuu_Message_Code, m.msg_Greek, itu.itu_ConsumerUnitLED, "
-            "h.iph_ParentItemUnitID, h.iph_Quantity "
+            "h.iph_ParentItemUnitID, h.iph_Quantity, u.unt_ID "
             "FROM dbo.LV_ItemUnit itu "
             "LEFT JOIN dbo.LV_Unit u ON u.unt_ID = itu.itu_UnitID "
             + _UNIT_LABEL
@@ -1591,6 +1692,32 @@ def get_product_detail(conn, prd_id: int) -> dict | None:
             "FROM dbo.LV_ItemPackTypeHierarchy iph "
             "WHERE iph.iph_ChildItemUnitID = itu.itu_ID ORDER BY iph.iph_ID) h "
             "WHERE itu.itu_ProductID = ? ORDER BY itu.itu_ID",
+            prd_id,
+        ).fetchall()
+    ]
+
+    unit_conversions = [
+        {
+            "id": r[0],
+            "converted_unit_id": r[1],
+            "converted_unit": format_label(r[2], r[3]) or _text(r[2]),
+            "reference_unit_id": r[4],
+            "reference_unit": format_label(r[5], r[6]) or _text(r[5]),
+            "conversion": r[7],
+            "conv_exponent": r[8],
+        }
+        for r in cur.execute(
+            "SELECT iuc.iuc_ID, iuc.iuc_ConvertedUnitID, cu.unt_Code, cul.untl_Description, "
+            "iuc.iuc_ReferenceUnitID, ru.unt_Code, rul.untl_Description, "
+            "iuc.iuc_Conversion, iuc.iuc_ConvExponent "
+            "FROM dbo.LV_ItemUnitConversion iuc "
+            "LEFT JOIN dbo.LV_Unit cu ON cu.unt_ID = iuc.iuc_ConvertedUnitID "
+            "LEFT JOIN dbo.LV_UnitLang cul ON cul.untl_UnitID = cu.unt_ID "
+            "AND cul.untl_LanguageID = 4 "
+            "LEFT JOIN dbo.LV_Unit ru ON ru.unt_ID = iuc.iuc_ReferenceUnitID "
+            "LEFT JOIN dbo.LV_UnitLang rul ON rul.untl_UnitID = ru.unt_ID "
+            "AND rul.untl_LanguageID = 4 "
+            "WHERE iuc.iuc_ProductID = ? ORDER BY iuc.iuc_ID",
             prd_id,
         ).fetchall()
     ]
@@ -1757,7 +1884,10 @@ def get_product_detail(conn, prd_id: int) -> dict | None:
         "validation": validation,
         "owners": owners,
         "ls_rows": ls_rows,
+        "store_sys_rows": store_sys_rows,
+        "retain_rows": retain_rows,
         "units": units,
+        "unit_conversions": unit_conversions,
         "attributes": attributes,
         "stock_attributes": stock_attributes,
         "barcodes": barcodes,
@@ -1831,6 +1961,8 @@ _PRODUCT_EDIT_COLUMNS = (
     "prd_LotLastSeqRefVal",
     "prd_Validation",
     "prd_UseLocalValidationLED",
+    "prd_ReceiptReserveReasonID",
+    "prd_QtyPerOrderLabel",
 )
 
 
@@ -1861,6 +1993,8 @@ def _product_edit_values(data) -> tuple:
         data.lot_last_seq_ref_val,
         data.validation,
         _bit(data.use_local_validation),
+        data.receipt_reserve_reason_id,
+        data.qty_per_order_label,
     )
 
 
@@ -1872,6 +2006,125 @@ def _check_stock_attribute_flags(data) -> None:
                 "Атрибут хранения не может одновременно использоваться "
                 "в учёте запаса и в расширенном учёте"
             )
+
+
+def _check_extra_refs(cur, data) -> None:
+    """Ссылочные стражи вкладки «Дополнительно» (решение 2026-12-28)."""
+    if data.receipt_reserve_reason_id is not None:
+        found = cur.execute(
+            "SELECT 1 FROM dbo.LV_StockReserveReason WHERE srr_ID = ?",
+            data.receipt_reserve_reason_id,
+        ).fetchone()
+        if found is None:
+            raise ProductSaveConflict("Причина блокировки прихода не найдена")
+    seen_sites: set[int] = set()
+    for ls in data.ls_rows:
+        if ls.logistic_site_id is not None:
+            if ls.logistic_site_id in seen_sites:
+                raise ProductSaveConflict(
+                    "Складской комплекс уже указан в другой строке"
+                )
+            seen_sites.add(ls.logistic_site_id)
+            found = cur.execute(
+                "SELECT 1 FROM dbo.COM_LogisticSite WHERE los_ID = ?",
+                ls.logistic_site_id,
+            ).fetchone()
+            if found is None:
+                raise ProductSaveConflict("Складской комплекс не найден")
+        if ls.default_lu_id is None:
+            continue
+        row = cur.execute(
+            "SELECT lou_LogisticSiteID FROM dbo.COM_LogisticUnit WHERE lou_ID = ?",
+            ls.default_lu_id,
+        ).fetchone()
+        if row is None:
+            raise ProductSaveConflict("Подразделение не найдено")
+        if ls.logistic_site_id is not None and row[0] != ls.logistic_site_id:
+            raise ProductSaveConflict(
+                "Подразделение не принадлежит выбранному складскому комплексу"
+            )
+    if any(item.storage_system_id is not None for item in data.store_sys_rows):
+        valid = {
+            r[0] for r in cur.execute("SELECT sts_ID FROM dbo.LV_StorageSystems").fetchall()
+        }
+        for item in data.store_sys_rows:
+            if item.storage_system_id is not None and item.storage_system_id not in valid:
+                raise ProductSaveConflict("Тип ячейки не найден")
+    if any(item.attribute_id is not None for item in data.retain_rows):
+        valid = {
+            r[0] for r in cur.execute("SELECT sat_ID FROM dbo.LV_StockAttributes").fetchall()
+        }
+        for item in data.retain_rows:
+            if item.attribute_id is not None and item.attribute_id not in valid:
+                raise ProductSaveConflict("Атрибут блокировки запаса не найден")
+
+
+def _sync_unit_conversions(cur, prd_id: int, rows, domain_id: int) -> None:
+    """«Преобразование единиц» вкладки «Единицы измерения» (012):
+    LV_ItemUnitConversion, строки товара. Единица строки — единица товара,
+    базовая — любая единица справочника (FK на LV_Unit). Направление и
+    обратные поля — как в units_repo._replace_unit_conversions (INFERRED)."""
+    product_units = {r[0] for r in cur.execute(
+        "SELECT itu_UnitID FROM dbo.LV_ItemUnit WHERE itu_ProductID = ?", prd_id
+    ).fetchall()}
+    conv_ids = {r[0] for r in cur.execute(
+        "SELECT iuc_ID FROM dbo.LV_ItemUnitConversion WHERE iuc_ProductID = ?",
+        prd_id,
+    ).fetchall()}
+    kept: set[int] = set()
+    seen_pairs: set[tuple[int, int]] = set()
+    for item in rows:
+        if item.converted_unit_id not in product_units:
+            raise ProductSaveConflict(
+                "Единица преобразования должна быть единицей товара"
+            )
+        if item.converted_unit_id == item.reference_unit_id:
+            raise ProductSaveConflict(
+                "Единица и базовая единица преобразования должны различаться"
+            )
+        pair = (item.converted_unit_id, item.reference_unit_id)
+        if pair in seen_pairs:
+            raise ProductSaveConflict(
+                "Преобразование этой пары единиц уже указано в другой строке"
+            )
+        seen_pairs.add(pair)
+        if cur.execute(
+            "SELECT 1 FROM dbo.LV_Unit WHERE unt_ID = ?", item.reference_unit_id
+        ).fetchone() is None:
+            raise ProductSaveConflict("Базовая единица отсутствует в справочнике")
+        values = (
+            item.converted_unit_id,
+            item.reference_unit_id,
+            item.conversion,
+            item.conv_exponent,
+        )
+        if item.id is not None and item.id in conv_ids and item.id not in kept:
+            cur.execute(
+                "UPDATE dbo.LV_ItemUnitConversion SET iuc_ConvertedUnitID = ?, "
+                "iuc_ReferenceUnitID = ?, iuc_Conversion = ?, iuc_ConvExponent = ? "
+                "WHERE iuc_ID = ? AND iuc_ProductID = ?",
+                *values,
+                item.id,
+                prd_id,
+            )
+            kept.add(item.id)
+        else:
+            cur.execute(
+                "INSERT INTO dbo.LV_ItemUnitConversion (iuc_ID, iuc_ProductID, "
+                "iuc_ConvertedUnitID, iuc_ReferenceUnitID, iuc_Conversion, "
+                "iuc_ConvExponent, iuc_DomainID) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                _next_id(cur, "LV_ItemUnitConversion", "iuc_ID"),
+                prd_id,
+                *values,
+                domain_id,
+            )
+    for conv_id in conv_ids - kept:
+        cur.execute(
+            "DELETE FROM dbo.LV_ItemUnitConversion "
+            "WHERE iuc_ID = ? AND iuc_ProductID = ?",
+            conv_id,
+            prd_id,
+        )
 
 
 def save_product(conn, prd_id: int, data) -> bool:
@@ -1900,6 +2153,7 @@ def save_product(conn, prd_id: int, data) -> bool:
             if duplicate is not None:
                 raise ProductSaveConflict("Код товара уже занят: " + data.primary_code)
         _check_stock_attribute_flags(data)
+        _check_extra_refs(cur, data)
 
         cur.execute(
             "UPDATE dbo.LV_Product SET "
@@ -1954,16 +2208,16 @@ def save_product(conn, prd_id: int, data) -> bool:
                     domain_id,
                 )
 
-        # Складские комплексы: строки задаёт сервер, меняются поля, включая комплекс.
+        # Складские комплексы: строки добавляются (*-строка) и удаляются (Delete).
+        ls_ids = {r[0] for r in cur.execute(
+            "SELECT pls_ID FROM dbo.LV_ProductLS WHERE pls_ProductID = ?",
+            prd_id,
+        ).fetchall()}
+        kept_ls: set[int] = set()
         for ls in data.ls_rows:
-            cur.execute(
-                "UPDATE dbo.LV_ProductLS SET pls_LogisticSiteID = ?, "
-                "pls_SafetyStock = ?, pls_SNLED = ?, "
-                "pls_TopQtySNLED = ?, pls_SNPerSSCCLED = ?, "
-                "pls_RetentionPercentage = ?, pls_SUValue = ?, "
-                "pls_ReorderReviewPeriod = ?, pls_POLeadTime = ?, "
-                "pls_MinReplQty = ?, pls_ReplItemUnitID = ? "
-                "WHERE pls_ID = ? AND pls_ProductID = ?",
+            if ls.logistic_site_id is None:
+                continue
+            values = (
                 ls.logistic_site_id,
                 ls.safety_stock,
                 _bit(ls.track_serial),
@@ -1975,7 +2229,145 @@ def save_product(conn, prd_id: int, data) -> bool:
                 ls.po_lead_time,
                 ls.replenishment_qty,
                 ls.replenishment_unit_id,
-                ls.id,
+                ls.default_lu_id,
+            )
+            if ls.id is not None and ls.id in ls_ids and ls.id not in kept_ls:
+                cur.execute(
+                    "UPDATE dbo.LV_ProductLS SET pls_LogisticSiteID = ?, "
+                    "pls_SafetyStock = ?, pls_SNLED = ?, "
+                    "pls_TopQtySNLED = ?, pls_SNPerSSCCLED = ?, "
+                    "pls_RetentionPercentage = ?, pls_SUValue = ?, "
+                    "pls_ReorderReviewPeriod = ?, pls_POLeadTime = ?, "
+                    "pls_MinReplQty = ?, pls_ReplItemUnitID = ?, pls_DefaultLUID = ? "
+                    "WHERE pls_ID = ? AND pls_ProductID = ?",
+                    *values,
+                    ls.id,
+                    prd_id,
+                )
+                kept_ls.add(ls.id)
+            else:
+                cur.execute(
+                    "INSERT INTO dbo.LV_ProductLS (pls_ID, pls_ProductID, "
+                    "pls_LogisticSiteID, pls_SNLED, pls_TopQtySNLED, pls_SNPerSSCCLED, "
+                    "pls_SafetyStock, pls_RetentionPercentage, pls_SUValue, "
+                    "pls_ReorderReviewPeriod, pls_POLeadTime, pls_MinReplQty, "
+                    "pls_ReplItemUnitID, pls_DefaultLUID, pls_DomainID) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    _next_id(cur, "LV_ProductLS", "pls_ID"),
+                    prd_id,
+                    *values,
+                    domain_id,
+                )
+        for ls_id in ls_ids - kept_ls:
+            site_row = cur.execute(
+                "SELECT pls_LogisticSiteID FROM dbo.LV_ProductLS "
+                "WHERE pls_ID = ? AND pls_ProductID = ?",
+                ls_id,
+                prd_id,
+            ).fetchone()
+            site_id = site_row[0] if site_row else None
+            used = cur.execute(
+                "SELECT TOP 1 1 FROM dbo.LV_Stock WHERE stk_ProductID = ?",
+                prd_id,
+            ).fetchone()
+            if used is None and site_id is not None:
+                used = cur.execute(
+                    "SELECT TOP 1 1 FROM dbo.LV_OrderItem oi "
+                    "JOIN dbo.LV_Order o ON o.ord_ID = oi.ori_OrderID "
+                    "WHERE oi.ori_ProductID = ? AND o.ord_LogisticSiteID = ?",
+                    prd_id,
+                    site_id,
+                ).fetchone()
+            if used is None and site_id is not None:
+                used = cur.execute(
+                    "SELECT TOP 1 1 FROM dbo.LV_ReceiptItem ri "
+                    "JOIN dbo.LV_Receipt r ON r.rct_ID = ri.rci_ReceiptID "
+                    "WHERE ri.rci_ProductID = ? AND r.rct_LogisticSiteID = ?",
+                    prd_id,
+                    site_id,
+                ).fetchone()
+            if used is not None:
+                raise ProductSaveConflict(
+                    "Нельзя удалить строку складского комплекса: "
+                    "по товару есть остатки или документы этого комплекса"
+                )
+            cur.execute(
+                "DELETE FROM dbo.LV_ProductLS WHERE pls_ID = ? AND pls_ProductID = ?",
+                ls_id,
+                prd_id,
+            )
+
+        # Приоритет типов ячеек: «Приоритеты» — редактируемая колонка pss_Priority.
+        store_ids = {r[0] for r in cur.execute(
+            "SELECT pss_ID FROM dbo.LV_ProductStoreSys WHERE pss_ProductID = ?",
+            prd_id,
+        ).fetchall()}
+        kept_store: set[int] = set()
+        for item in data.store_sys_rows:
+            if item.storage_system_id is None:
+                continue
+            if item.id is not None and item.id in store_ids and item.id not in kept_store:
+                cur.execute(
+                    "UPDATE dbo.LV_ProductStoreSys SET pss_StorageSystemID = ?, "
+                    "pss_Priority = ? WHERE pss_ID = ? AND pss_ProductID = ?",
+                    item.storage_system_id,
+                    item.priority,
+                    item.id,
+                    prd_id,
+                )
+                kept_store.add(item.id)
+            else:
+                cur.execute(
+                    "INSERT INTO dbo.LV_ProductStoreSys (pss_ID, pss_ProductID, "
+                    "pss_StorageSystemID, pss_Priority, pss_DomainID) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    _next_id(cur, "LV_ProductStoreSys", "pss_ID"),
+                    prd_id,
+                    item.storage_system_id,
+                    item.priority,
+                    domain_id,
+                )
+        for store_id in store_ids - kept_store:
+            cur.execute(
+                "DELETE FROM dbo.LV_ProductStoreSys WHERE pss_ID = ? AND pss_ProductID = ?",
+                store_id,
+                prd_id,
+            )
+
+        # Значения атрибутов для блокировки товарного запаса.
+        retain_ids = {r[0] for r in cur.execute(
+            "SELECT psr_ID FROM dbo.LV_ProdStockAttrValRetain WHERE psr_ProductID = ?",
+            prd_id,
+        ).fetchall()}
+        kept_retain: set[int] = set()
+        for item in data.retain_rows:
+            if item.attribute_id is None:
+                continue
+            values = (item.attribute_id, item.code, item.value)
+            if item.id is not None and item.id in retain_ids and item.id not in kept_retain:
+                cur.execute(
+                    "UPDATE dbo.LV_ProdStockAttrValRetain SET psr_AttributeID = ?, "
+                    "psr_Code = ?, psr_Value = ? WHERE psr_ID = ? AND psr_ProductID = ?",
+                    *values,
+                    item.id,
+                    prd_id,
+                )
+                kept_retain.add(item.id)
+            else:
+                cur.execute(
+                    "INSERT INTO dbo.LV_ProdStockAttrValRetain (psr_ID, psr_ProductID, "
+                    "psr_AttributeID, psr_Code, psr_Value, psr_DomainID) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    _next_id(cur, "LV_ProdStockAttrValRetain", "psr_ID"),
+                    prd_id,
+                    *values,
+                    domain_id,
+                )
+        for retain_id in retain_ids - kept_retain:
+            cur.execute(
+                "DELETE FROM dbo.LV_ProdStockAttrValRetain "
+                "WHERE psr_ID = ? AND psr_ProductID = ?",
+                retain_id,
                 prd_id,
             )
 
@@ -2126,6 +2518,7 @@ def save_product(conn, prd_id: int, data) -> bool:
                 prd_id,
             )
 
+        _sync_unit_conversions(cur, prd_id, data.unit_conversion_rows, domain_id)
         conn.commit()
         return True
     except Exception:
@@ -2173,10 +2566,8 @@ _PRODUCT_REF_CHECKS = (
     ("LV_OrderItem", "ori_ProductID"),
     ("LV_OrderShipGroupItem", "ogi_ProductID"),
     ("LV_OverridenLocationLog", "oll_ProductID"),
-    ("LV_ProdStockAttrValRetain", "psr_ProductID"),
     ("LV_ProductBond", "pbd_BondProductID"),
     ("LV_ProductBond", "pbd_ProductID"),
-    ("LV_ProductStoreSys", "pss_ProductID"),
     ("LV_ProductSubstitute", "psu_ProductID"),
     ("LV_ProductSubstitute", "psu_SubstProductID"),
     ("LV_ProductSupplier", "prs_ProductID"),
@@ -2318,7 +2709,8 @@ def create_product(conn, data) -> int:
 
     data — app.schemas.products.ProductCreateRequest. Строки складских
     комплексов создаются по одной на каждый COM_LogisticSite (как у
-    существующих товаров, проверено 2026-12-24); ls_rows из тела не используются.
+    существующих товаров, проверено 2026-12-24); значения строк из ls_rows
+    применяются по logistic_site_id (2026-12-28).
     Единицы измерения создаются отдельно: create_product_unit (форма 013).
     При нарушении проверок — ProductSaveConflict.
     """
@@ -2338,6 +2730,7 @@ def create_product(conn, data) -> int:
             ).fetchone()
             if tpl is None:
                 raise ProductSaveConflict("Шаблон товара не найден")
+        _check_extra_refs(cur, data)
 
         new_id = _next_id(cur, "LV_Product", "prd_ID")
         # Домен 0 — как у подавляющего большинства товаров базы (2026-12-24).
@@ -2372,16 +2765,61 @@ def create_product(conn, data) -> int:
                 depositor_id,
                 domain_id,
             )
+        ls_by_site: dict[int, object] = {}
+        for ls in data.ls_rows:
+            if ls.logistic_site_id is not None and ls.logistic_site_id not in ls_by_site:
+                ls_by_site[ls.logistic_site_id] = ls
         for (site_id,) in cur.execute(
             "SELECT los_ID FROM dbo.COM_LogisticSite ORDER BY los_ID"
         ).fetchall():
+            ls = ls_by_site.get(site_id)
             cur.execute(
                 "INSERT INTO dbo.LV_ProductLS (pls_ID, pls_ProductID, "
                 "pls_LogisticSiteID, pls_SNLED, pls_TopQtySNLED, pls_SNPerSSCCLED, "
-                "pls_DomainID) VALUES (?, ?, ?, 0, 0, 0, ?)",
+                "pls_SafetyStock, pls_RetentionPercentage, pls_SUValue, "
+                "pls_ReorderReviewPeriod, pls_POLeadTime, pls_MinReplQty, "
+                "pls_ReplItemUnitID, pls_DefaultLUID, pls_DomainID) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 _next_id(cur, "LV_ProductLS", "pls_ID"),
                 new_id,
                 site_id,
+                _bit(ls.track_serial) if ls else 0,
+                _bit(ls.sn_top_pack) if ls else 0,
+                _bit(ls.sn_per_sscc) if ls else 0,
+                ls.safety_stock if ls else 0,
+                ls.retention_percent if ls else 0,
+                ls.ship_price if ls else 0,
+                ls.reorder_review_period if ls else None,
+                ls.po_lead_time if ls else None,
+                ls.replenishment_qty if ls else None,
+                ls.replenishment_unit_id if ls else None,
+                ls.default_lu_id if ls else None,
+                domain_id,
+            )
+        for item in data.store_sys_rows:
+            if item.storage_system_id is None:
+                continue
+            cur.execute(
+                "INSERT INTO dbo.LV_ProductStoreSys (pss_ID, pss_ProductID, "
+                "pss_StorageSystemID, pss_Priority, pss_DomainID) VALUES (?, ?, ?, ?, ?)",
+                _next_id(cur, "LV_ProductStoreSys", "pss_ID"),
+                new_id,
+                item.storage_system_id,
+                item.priority,
+                domain_id,
+            )
+        for item in data.retain_rows:
+            if item.attribute_id is None:
+                continue
+            cur.execute(
+                "INSERT INTO dbo.LV_ProdStockAttrValRetain (psr_ID, psr_ProductID, "
+                "psr_AttributeID, psr_Code, psr_Value, psr_DomainID) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                _next_id(cur, "LV_ProdStockAttrValRetain", "psr_ID"),
+                new_id,
+                item.attribute_id,
+                item.code,
+                item.value,
                 domain_id,
             )
 
@@ -2445,6 +2883,7 @@ def create_product(conn, data) -> int:
                 _bit(item.use_in_cont_label),
                 domain_id,
             )
+        _sync_unit_conversions(cur, new_id, data.unit_conversion_rows, domain_id)
         conn.commit()
         return new_id
     except Exception:
@@ -2487,6 +2926,10 @@ def delete_product(conn, prd_id: int) -> bool:
 
         cur.execute("DELETE FROM dbo.LV_ProductBarcode WHERE pbc_ProductID = ?", prd_id)
         cur.execute("DELETE FROM dbo.LV_ProductLS WHERE pls_ProductID = ?", prd_id)
+        cur.execute("DELETE FROM dbo.LV_ProductStoreSys WHERE pss_ProductID = ?", prd_id)
+        cur.execute(
+            "DELETE FROM dbo.LV_ProdStockAttrValRetain WHERE psr_ProductID = ?", prd_id
+        )
         cur.execute(
             "DELETE FROM dbo.LV_ProductAttributesValues WHERE pav_ProductID = ?", prd_id
         )
@@ -2534,6 +2977,8 @@ _UNIT_EDIT_COLUMNS = (
     "itu_POrderUnitLED",
     "itu_MinReceivingUnitLED",
     "itu_InputUnitLED",
+    "itu_RecordPerUnitLED",
+    "itu_RecordInTransTypeID",
     "itu_PickWholeLED",
     "itu_PickFromStockLED",
     "itu_QtyNotDefaultedLED",
@@ -2596,6 +3041,8 @@ def _unit_edit_values(data) -> tuple:
         _bit(data.is_porder_default),
         _bit(data.is_min_receiving),
         _bit(data.is_input),
+        _bit(data.record_per_unit),
+        data.record_in_trans_type_id if data.record_per_unit else None,
         _bit(data.pick_whole),
         _bit(data.pick_from_stock),
         _bit(data.qty_not_defaulted),
@@ -2640,6 +3087,12 @@ def _check_unit_dictionaries(cur, prd_id: int, itu_id: int | None, data) -> None
         "SELECT 1 FROM dbo.LV_ItemUnitUseLevel WHERE iuu_ID = ?", data.use_level_id
     ).fetchone() is None:
         raise ProductSaveConflict("Неизвестный способ использования единицы")
+    if data.record_per_unit and data.record_in_trans_type_id is not None:
+        if cur.execute(
+            "SELECT 1 FROM dbo.LV_TransactionType WHERE trt_ID = ?",
+            data.record_in_trans_type_id,
+        ).fetchone() is None:
+            raise ProductSaveConflict("Неизвестный тип складской операции")
     duplicate_sql = (
         "SELECT 1 FROM dbo.LV_ItemUnit WHERE itu_ProductID = ? AND itu_UnitID = ?"
     )
@@ -2754,7 +3207,8 @@ def get_product_unit(conn, prd_id: int, itu_id: int) -> dict | None:
         "itu.itu_PickWholeLED, itu.itu_PickFromStockLED, itu.itu_QtyNotDefaultedLED, "
         "itu.itu_StockControlLED, itu.itu_VarUpperLimit, itu.itu_VarLowerLimit, "
         "itu.itu_VarPercentLED, itu.itu_UseAsNetWeightLED, itu.itu_VariableDeadWeightLED, "
-        "itu.itu_ExceedOrderLimit "
+        "itu.itu_ExceedOrderLimit, itu.itu_RecordPerUnitLED, "
+        "itu.itu_RecordInTransTypeID, trt.trt_Code, mt.msg_Greek "
         "FROM dbo.LV_ItemUnit itu "
         "LEFT JOIN dbo.LV_Unit u ON u.unt_ID = itu.itu_UnitID "
         + _UNIT_LABEL
@@ -2762,6 +3216,10 @@ def get_product_unit(conn, prd_id: int, itu_id: int) -> dict | None:
         "OUTER APPLY (SELECT TOP 1 msg.msg_Greek FROM dbo.LV_Messages msg "
         "WHERE msg.msg_code = iuu.iuu_Message_Code AND msg.msg_languageID = 4 "
         "ORDER BY msg.msg_ID) m "
+        "LEFT JOIN dbo.LV_TransactionType trt ON trt.trt_ID = itu.itu_RecordInTransTypeID "
+        "OUTER APPLY (SELECT TOP 1 msg.msg_Greek FROM dbo.LV_Messages msg "
+        "WHERE msg.msg_code = trt.trt_MessageCode AND msg.msg_languageID = 4 "
+        "ORDER BY msg.msg_ID) mt "
         "WHERE itu.itu_ID = ? AND itu.itu_ProductID = ?",
         itu_id,
         prd_id,
@@ -2784,6 +3242,9 @@ def get_product_unit(conn, prd_id: int, itu_id: int) -> dict | None:
         "is_porder_default": _flag(row[13]),
         "is_min_receiving": _flag(row[14]),
         "is_input": _flag(row[15]),
+        "record_per_unit": _flag(row[26]),
+        "record_in_trans_type_id": row[27],
+        "record_in_trans_type": _text(row[29]) or _text(row[28]),
     }
     extra = {
         "pick_whole": _flag(row[16]),
@@ -2997,13 +3458,13 @@ def save_product_unit(conn, prd_id: int, itu_id: int, data) -> bool:
 
 
 def delete_product_unit(conn, prd_id: int, itu_id: int) -> bool:
-    """Удаляет единицу товара одной транзакцией вместе с типом упаковки и
-    строками иерархии. False — единицы нет; ссылки или минимальная единица
-    при других единицах — ProductSaveConflict."""
+    """Удаляет единицу товара одной транзакцией вместе с типом упаковки,
+    строками иерархии и преобразованиями единиц товара. False — единицы нет;
+    ссылки или минимальная единица при других единицах — ProductSaveConflict."""
     cur = conn.cursor()
     try:
         row = cur.execute(
-            "SELECT itu_ConsumerUnitLED FROM dbo.LV_ItemUnit WITH (UPDLOCK, ROWLOCK) "
+            "SELECT itu_ConsumerUnitLED, itu_UnitID FROM dbo.LV_ItemUnit WITH (UPDLOCK, ROWLOCK) "
             "WHERE itu_ID = ? AND itu_ProductID = ?",
             itu_id,
             prd_id,
@@ -3039,6 +3500,13 @@ def delete_product_unit(conn, prd_id: int, itu_id: int) -> bool:
         )
         cur.execute("DELETE FROM dbo.LV_ItemPackType WHERE ipt_ItemUnitID = ?", itu_id)
         cur.execute("DELETE FROM dbo.LV_ItemUnitPacking WHERE iup_ItemUnitID = ?", itu_id)
+        cur.execute(
+            "DELETE FROM dbo.LV_ItemUnitConversion "
+            "WHERE iuc_ProductID = ? AND (iuc_ConvertedUnitID = ? OR iuc_ReferenceUnitID = ?)",
+            prd_id,
+            row[1],
+            row[1],
+        )
         cur.execute(
             "DELETE FROM dbo.LV_ItemUnit WHERE itu_ID = ? AND itu_ProductID = ?",
             itu_id,

@@ -1471,14 +1471,14 @@ export default function ProductsScreen({
           reloadEvent={UNITS_CHANGED_EVENT}
           onNew={() =>
             onOpenLookup("Единица - Управление : новый", (cardClose) => (
-              <UnitCardScreen unitId={0} onClose={cardClose} />
+              <UnitCardScreen unitId={0} onClose={cardClose} onOpenSearch={() => openLookup("unit")} />
             ))
           }
           onEdit={(row) =>
             onOpenLookup(
               `Единица - Управление : ${optionLabel(row, "code", "description")}`,
               (cardClose) => (
-                <UnitCardScreen unitId={row.id} onClose={cardClose} />
+                <UnitCardScreen unitId={row.id} onClose={cardClose} onOpenSearch={() => openLookup("unit")} />
               ),
             )
           }

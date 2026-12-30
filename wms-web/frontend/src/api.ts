@@ -1122,6 +1122,8 @@ export interface UnitGeneral {
   rounding: number | null;
   is_base: boolean;
   variable_dead_weight: boolean;
+  is_dimension_base: boolean;
+  dimension_base_unit: string | null;
 }
 
 export interface UnitPackType {
@@ -1202,6 +1204,10 @@ export interface UnitSavePayload {
 /** Событие окна после сохранения/удаления единицы: окно «Единица - Поиск»
  * перечитывает список, чтобы новая запись появилась без ручного поиска. */
 export const UNITS_CHANGED_EVENT = "wms:units-changed";
+
+/** Двойной щелчок по списку «Единица» в окне 013 открывает карточку 021
+ * вкладкой рабочей области (как в оригинале, INFERRED 2026-12-29). */
+export const OPEN_UNIT_EVENT = "wms:open-unit";
 
 export async function fetchUnitSearch(
   filters: UnitFilters,

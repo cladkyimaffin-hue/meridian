@@ -1,5 +1,6 @@
 // Общие поля карточек «Товар - Управление» и «Единицы измерения - Управление».
 // Статусы полей — docs/…/AGENT-EDITABLE-vs-DISPLAY.md, глава 1.
+import type { ReactNode } from "react";
 import type { DictionaryOption } from "./api";
 
 export function errorText(err: unknown, fallback: string): string {
@@ -31,6 +32,7 @@ export function Field({
   disabled,
   readOnly,
   hint,
+  suffix,
 }: {
   label: string;
   value: string | number | null | undefined;
@@ -39,17 +41,28 @@ export function Field({
   disabled?: boolean;
   readOnly?: boolean;
   hint?: string;
+  suffix?: ReactNode;
 }) {
+  const input = (
+    <input
+      className="ps-input"
+      value={text(value)}
+      readOnly={readOnly}
+      disabled={disabled}
+      onChange={(event) => onChange(event.target.value)}
+    />
+  );
   return (
     <label className="pc-field" style={width ? { width } : undefined} title={hint}>
       <span className="ps-label">{label}</span>
-      <input
-        className="ps-input"
-        value={text(value)}
-        readOnly={readOnly}
-        disabled={disabled}
-        onChange={(event) => onChange(event.target.value)}
-      />
+      {suffix ? (
+        <span className="pc-field__row">
+          {input}
+          {suffix}
+        </span>
+      ) : (
+        input
+      )}
     </label>
   );
 }

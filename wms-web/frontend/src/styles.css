@@ -3269,3 +3269,39 @@ body.ps-resizing {
   font-size: 11px;
   letter-spacing: -1px;
 }
+
+/* Кнопка «...» у описаний и подпись опорной единицы в 021 (скриншот 2). */
+.pc-field__row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pc-field__row .ps-input {
+  flex: 1;
+  min-width: 0;
+}
+.pc-field__ellipsis {
+  flex: none;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid #7a7a7a;
+  background: #e8ebf0;
+  color: #000;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+.pc-field__ellipsis:hover {
+  background: #cce4f7;
+}
+.uc-basehint {
+  flex: none;
+  font-size: 11px;
+  color: #333;
+  white-space: nowrap;
+}
+/* Подпись коэффициента в оригинале обрезана по ширине поля («…к опор»). */
+.uc-coeff .ps-label {
+  max-width: 190px;
+  overflow: hidden;
+}

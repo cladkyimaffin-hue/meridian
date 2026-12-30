@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import {
   createProductUnit,
   fetchProductUnit,
+  fetchUnitDetail,
   saveProductUnit,
   type DictionaryOption,
+  OPEN_UNIT_EVENT,
   type ProductDictionaries,
   type ProductUnitDetail,
   type ProductUnitExtra,
@@ -110,6 +112,8 @@ export default function ProductUnitForm({
   const [reloadKey, setReloadKey] = useState(0);
   const [exitMenu, setExitMenu] = useState(false);
   const exitRef = useRef<HTMLDivElement | null>(null);
+  const unitFillToken = useRef(0);
+  const unitInfo = useRef(new Map<number, { code: string | null; description: string | null }>());
 
   useEffect(() => {
     if (!exitMenu) return;
@@ -165,6 +169,68 @@ export default function ProductUnitForm({
       current ? { ...current, pack_type: { ...current.pack_type, [key]: value } } : current
     );
     setDirty(true);
+  }
+
+  // Выбор единицы в 013 автоподставляет способ использования и признаки
+  // хранения из справочника (VERIFIED 2026-12-29): все вендорские строки
+  // LV_ItemUnit.itu_UseLevelID = 1 («Иерархия типов упаковки»); «Единица
+  // хранения» и номер SSCC берутся из LV_StandardPackType выбранной единицы
+  // (BOX: SSCC 2, PCS: кода нет — признак снимается). Только при выборе
+  // пользователем, не при загрузке сохранённой единицы товара.
+  async function handleUnitChange(value: number | null) {
+    updateGeneral("unit_id", value);
+    const token = ++unitFillToken.current;
+    if (value === null) {
+      updateGeneral("use_level_id", null);
+      updatePack("container", false);
+      updatePack("sscc_code", null);
+      return;
+    }
+    try {
+      const unit = await fetchUnitDetail(value);
+      if (unitFillToken.current !== token) return;
+      unitInfo.current.set(value, {
+        code: unit.general.code,
+        description: unit.general.description,
+      });
+      const hasSscc = unit.pack_type.container && unit.pack_type.sscc_code !== null;
+      setForm((current) =>
+        current
+          ? {
+              ...current,
+              general: { ...current.general, use_level_id: 1, alternate_stock: false },
+              pack_type: {
+                ...current.pack_type,
+                container: hasSscc,
+                sscc_code: hasSscc ? unit.pack_type.sscc_code : null,
+              },
+            }
+          : current
+      );
+      setDirty(true);
+    } catch (err) {
+      if (unitFillToken.current === token) {
+        setNotice(errorText(err, "Не удалось прочитать единицу измерения"));
+      }
+    }
+  }
+
+  // Двойной щелчок по списку «Единица» открывает собственное окно единицы
+  // (021) вкладкой рабочей области — как в оригинале (INFERRED 2026-12-29).
+  function openUnitCard() {
+    if (!form || form.general.unit_id === null) return;
+    const id = form.general.unit_id;
+    const info = unitInfo.current.get(id);
+    const option = dictionaries.units.find((unit) => unit.id === id);
+    window.dispatchEvent(
+      new CustomEvent(OPEN_UNIT_EVENT, {
+        detail: {
+          id,
+          code: info?.code ?? null,
+          description: info?.description ?? option?.label ?? null,
+        },
+      })
+    );
   }
 
   // *-строка иерархии материализуется при выборе единицы; ключ строки — index,
@@ -311,6 +377,18 @@ export default function ProductUnitForm({
     if (!form) return null;
     const general = form.general;
     const pack = form.pack_type;
+    // Синяя полоса иерархии: «Иерархия типов упаковки - <имя единицы>»
+    // (скриншот оригинала 013 с выбранной BOX, VERIFIED 2026-12-29).
+    const unitOption =
+      general.unit_id !== null
+        ? dictionaries.units.find((unit) => unit.id === general.unit_id)
+        : undefined;
+    const unitName = unitOption?.label?.trim() ?? "";
+    const barText = unitOption
+      ? unitName
+        ? `Иерархия типов упаковки - ${unitName}`
+        : "Иерархия типов упаковки"
+      : "";
     const hierarchyDraft: ProductUnitHierarchyRow = {
       id: 0,
       child_item_unit_id: null,
@@ -323,13 +401,16 @@ export default function ProductUnitForm({
       <div className="pc-tab-body">
         <div className="pu-general">
           <div className="pu-general__left">
-            <SelectField
-              label="Единица"
-              value={general.unit_id}
-              options={dictionaries.units}
-              width={170}
-              onChange={(value) => updateGeneral("unit_id", value)}
-            />
+            <div onDoubleClick={openUnitCard}>
+              <SelectField
+                label="Единица"
+                value={general.unit_id}
+                options={dictionaries.units}
+                width={170}
+                hint="Двойной щелчок открывает карточку единицы (021)"
+                onChange={handleUnitChange}
+              />
+            </div>
             <SelectField
               label="Способ использования единицы измерения"
               value={general.use_level_id}
@@ -434,7 +515,7 @@ export default function ProductUnitForm({
           </div>
         </fieldset>
         <div className="pu-hierarchy">
-          <div className="uc-conv__bar pu-hierarchy__bar" aria-hidden="true" />
+          <div className="uc-conv__bar pu-hierarchy__bar">{barText}</div>
           <div className="uc-conv__wrap pu-hierarchy__wrap">
             <table className="pc-table uc-conv__table" aria-label="Иерархия типов упаковки">
               <thead>

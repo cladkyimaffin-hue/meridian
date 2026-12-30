@@ -227,6 +227,20 @@ def get_unit(conn, unt_id: int) -> dict | None:
         "variable_dead_weight": _flag(row[10]),
     }
 
+    # Признаки 021: «Базовая единица» — производный от dim_BaseUnitID (только
+    # чтение), «Единица по умолчанию» — unt_DefaultLED. Подпись коэффициента —
+    # имя базовой единицы размерности (VERIFIED 2026-12-29: dim 6 → E-PAL).
+    dim = cur.execute(
+        "SELECT d.dim_BaseUnitID, bl.untl_Description "
+        "FROM dbo.LV_Dimension d "
+        "LEFT JOIN dbo.LV_UnitLang bl ON bl.untl_UnitID = d.dim_BaseUnitID "
+        "AND bl.untl_LanguageID = 4 "
+        "WHERE d.dim_ID = ?",
+        row[5],
+    ).fetchone()
+    general["is_dimension_base"] = dim is not None and dim[0] == row[0]
+    general["dimension_base_unit"] = _text(dim[1]) if dim is not None else None
+
     # Строка типа упаковки есть не у всех единиц (16 строк на 28 единиц,
     # VERIFIED 2026-12-24). Нет строки — пустые значения (схема даст defaults).
     pack_type: dict = {}
